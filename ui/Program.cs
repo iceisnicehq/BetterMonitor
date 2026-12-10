@@ -17,7 +17,7 @@ namespace BetterMonitor
         {
             if (args != null && args.Length > 0 && String.Equals(args[0], "--trafficmonitor", StringComparison.OrdinalIgnoreCase)) {
                 if (args.Length != 3 || String.IsNullOrWhiteSpace(args[1]) || String.IsNullOrWhiteSpace(args[2])) return;
-                PluginHost.Run(args[1], args[2], LoadOpenAiGeometry());
+                PluginHost.Run(args[1], args[2], LoadLogoGeometry("Codex"));
                 return;
             }
             if (IsDefaultSettingsDirectory() && LegacyInstanceRunning()) {
@@ -34,7 +34,7 @@ namespace BetterMonitor
                 using (var request = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\BetterMonitor.Settings." + identity, out eventCreated))
                 {
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                var view = new MonitorView(LoadOpenAiGeometry());
+                var view = new MonitorView(LoadLogoGeometry("OpenAi"));
                 var shell = new Shell(view);
                 app.Exit += delegate { shell.Dispose(); };
                 var listener = new Thread(delegate() {
@@ -84,14 +84,14 @@ namespace BetterMonitor
             }
         }
 
-        private static string LoadOpenAiGeometry()
+        private static string LoadLogoGeometry(string asset)
         {
             try
             {
                 Assembly assembly = Assembly.GetExecutingAssembly();
                 string resource = null;
                 foreach (string name in assembly.GetManifestResourceNames())
-                    if (name.EndsWith(".OpenAi.svg", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".openai.svg", StringComparison.OrdinalIgnoreCase)) { resource = name; break; }
+                    if (name.EndsWith("." + asset + ".svg", StringComparison.OrdinalIgnoreCase)) { resource = name; break; }
                 if (resource != null)
                 {
                     using (Stream stream = assembly.GetManifestResourceStream(resource))
@@ -104,7 +104,7 @@ namespace BetterMonitor
                         if (path != null && path.Attributes["d"] != null) return path.Attributes["d"].Value;
                     }
                 }
-                string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "openai.svg");
+                string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", asset.ToLowerInvariant() + ".svg");
                 if (File.Exists(file))
                 {
                     var doc = new XmlDocument(); doc.Load(file);

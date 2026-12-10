@@ -6,6 +6,8 @@ The complete portable package includes the unmodified TrafficMonitor V1.86 x64 L
 * [Official upstream release](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86)
 * [Original license](https://github.com/zhongyang219/TrafficMonitor/blob/V1.86/LICENSE)
 
-The Codex indicator uses the OpenAI mark from [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/openai.svg), also rendered as a small coverage mask for native drawing. Simple Icons distributes its collection under [CC0](https://github.com/simple-icons/simple-icons/blob/11.15.0/LICENSE.md). The mark identifies the provider.
+The plugin displays the Codex mark from LobeHub Icons, copyright 2023 LobeHub. The taskbar uses a coverage mask generated from the same vector used in the popup. Each package includes the MIT license in `LICENSE-LobeHub.txt`. [Pinned artwork](https://github.com/lobehub/lobe-icons/blob/7b99c6da401e58a966f9f6f3373b000be01b14ba/packages/static-svg/icons/codex.svg) · [License](assets/LICENSE-LobeHub.txt)
+
+The legacy standalone UI uses the OpenAI mark from Simple Icons 11.15.0 under CC0. [Artwork](https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/openai.svg) · [License](https://github.com/simple-icons/simple-icons/blob/11.15.0/LICENSE.md)
 
 [CodeNotch](https://github.com/vinzdg/codenotch) inspired the allowance indicator. [Vorssaint Utils](https://github.com/vorssaint/vorssaint-utils) informed the provider integrations and agent dashboard. [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) documented Windows Claude Desktop history locations. BetterMonitor is an independent project.

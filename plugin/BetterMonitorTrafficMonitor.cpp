@@ -18,13 +18,7 @@
 #include <vector>
 
 #include "vendor/PluginInterface.h"
-#if __has_include("mark.h")
 #include "mark.h"
-#define BM_HAS_AGENT_MARK 1
-#else
-#define BM_HAS_AGENT_MARK 0
-#endif
-
 namespace {
 constexpr std::uint32_t kMagic = 0x424D3033;
 constexpr std::size_t kMappingSize = 128;
@@ -68,36 +62,6 @@ HMODULE g_module{};
 int clamp_setting(LONG value, int lo, int hi, int fallback) {
     if (value < lo || value > hi) return fallback;
     return static_cast<int>(value);
-}
-
-COLORREF dim_color(COLORREF color, unsigned factor) {
-    return RGB(GetRValue(color) * factor / 100,
-               GetGValue(color) * factor / 100,
-               GetBValue(color) * factor / 100);
-}
-
-double linear_channel(BYTE value) {
-    const double c = value / 255.0;
-    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-}
-
-double relative_luminance(COLORREF color) {
-    return 0.2126 * linear_channel(GetRValue(color)) +
-           0.7152 * linear_channel(GetGValue(color)) +
-           0.0722 * linear_channel(GetBValue(color));
-}
-
-COLORREF readable_blue_accent(bool darkMode) {
-    const COLORREF background = darkMode ? RGB(48, 48, 48) : RGB(245, 245, 245);
-    const COLORREF system = GetSysColor(COLOR_HOTLIGHT);
-    const bool blueHue = GetBValue(system) > GetRValue(system) &&
-                         GetBValue(system) * 10 >= GetGValue(system) * 9;
-    const double systemLuminance = relative_luminance(system);
-    const double backgroundLuminance = relative_luminance(background);
-    const double systemContrast = (std::max(systemLuminance, backgroundLuminance) + 0.05) /
-                                  (std::min(systemLuminance, backgroundLuminance) + 0.05);
-    if (blueHue && systemContrast >= 3.0) return system;
-    return darkMode ? RGB(88, 164, 255) : RGB(0, 88, 184);
 }
 
 struct SelectedFont {
@@ -237,7 +201,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.3.0";
+        case TMI_VERSION: return L"0.4.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -462,82 +426,206 @@ void publish_rect(SharedState* state, bool quota, int x, int y, int w, int h) {
     InterlockedExchange(stamp, tick ? tick : 1);
 }
 
-void draw_ring(HDC dc, int cx, int cy, int diameter, int percent, COLORREF trackColor, COLORREF progressColor) {
-    if (diameter < 8) return;
-    const int inset = 1;
-    const int left = cx - diameter / 2 + inset;
-    const int top = cy - diameter / 2 + inset;
-    const int right = cx + diameter / 2 - inset;
-    const int bottom = cy + diameter / 2 - inset;
-    const int penWidth = std::max(1, diameter / 12);
-    HPEN track = CreatePen(PS_SOLID, penWidth, trackColor);
-    HGDIOBJ oldPen = SelectObject(dc, track);
-    HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
-    Ellipse(dc, left, top, right, bottom);
-    if (percent >= 0) {
-        HPEN progress = CreatePen(PS_SOLID, penWidth, progressColor);
-        SelectObject(dc, progress);
-        if (percent >= 100) {
-            Ellipse(dc, left, top, right, bottom);
-        } else if (percent > 0) {
-            const int mx = (left + right) / 2, my = (top + bottom) / 2;
-            const double angle = percent * 3.6 * 3.14159265358979323846 / 180.0;
-            // Arc uses its endpoints as radial directions. A pixel-radius endpoint
-            // quantizes 1% to the top pixel and can be mistaken for a full circle.
-            constexpr double directionRadius = 4096.0;
-            const int sx = mx;
-            const int sy = my - static_cast<int>(directionRadius);
-            const int ex = mx + static_cast<int>(std::lround(directionRadius * sin(angle)));
-            const int ey = my - static_cast<int>(std::lround(directionRadius * cos(angle)));
-            const int oldDirection = SetArcDirection(dc, AD_CLOCKWISE);
-            Arc(dc, left, top, right, bottom, sx, sy, ex, ey);
-            SetArcDirection(dc, oldDirection);
-        }
-        SelectObject(dc, track);
-        DeleteObject(progress);
-    }
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
-    DeleteObject(track);
+struct Rgb { double r, g, b; };
+
+Rgb rgb(COLORREF c) { return {double(GetRValue(c)), double(GetGValue(c)), double(GetBValue(c))}; }
+Rgb mix(Rgb a, Rgb b, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+Rgb quota_color(int percent, bool darkMode) {
+    if (percent < 0) return darkMode ? Rgb{170, 179, 190} : Rgb{92, 102, 113};
+    const Rgb red{239, 68, 68}, amber{245, 158, 11}, green{34, 197, 94};
+    const double level = std::clamp(percent, 0, 100) / 100.0;
+    return level < 0.5 ? mix(red, amber, level * 2.0) : mix(amber, green, (level - 0.5) * 2.0);
+}
+double segment_distance(double x, double y, double x1, double y1, double x2, double y2) {
+    const double dx = x2 - x1, dy = y2 - y1;
+    const double length2 = dx * dx + dy * dy;
+    const double t = length2 > 0 ? std::clamp(((x - x1) * dx + (y - y1) * dy) / length2, 0.0, 1.0) : 0.0;
+    return std::hypot(x - (x1 + t * dx), y - (y1 + t * dy));
 }
 
-void draw_mark(HDC dc, int left, int top, int size, COLORREF color, unsigned opacity = 255) {
-#if BM_HAS_AGENT_MARK
-    if (size <= 0) return;
+struct CachedGlyph {
+    int diameter{};
+    int percent{};
+    COLORREF hueColor{};
+    COLORREF markColor{};
+    bool animated{};
+    int frame{};
+    HBITMAP bitmap{};
+    HDC dc{};
+    std::uint64_t used{};
+};
+
+struct GlyphCache {
+    std::mutex mutex;
+    std::vector<CachedGlyph> entries;
+    std::uint64_t clock{};
+    ~GlyphCache() {
+        for (auto& entry : entries) {
+            if (entry.dc) DeleteDC(entry.dc);
+            if (entry.bitmap) DeleteObject(entry.bitmap);
+        }
+    }
+};
+
+// Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
+// idle states as DIBs: the host repaints this surface ten times per second.
+void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
+                      COLORREF hueColor, COLORREF markColor, bool animated) {
+    if (!dc || diameter < 8) return;
+    constexpr int frameCount = 18;
+    const int frame = animated ? static_cast<int>((GetTickCount64() / 100) % frameCount) : 0;
+    static GlyphCache cache;
+    std::lock_guard<std::mutex> cacheGuard(cache.mutex);
+    ++cache.clock;
+    for (auto& entry : cache.entries) {
+        if (entry.diameter == diameter && entry.percent == percent &&
+            entry.hueColor == hueColor && entry.markColor == markColor &&
+            entry.animated == animated && entry.frame == frame) {
+            entry.used = cache.clock;
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            AlphaBlend(dc, left, top, diameter, diameter, entry.dc, 0, 0, diameter, diameter, blend);
+            return;
+        }
+    }
+    constexpr int scale = 4;
+    const int samples = scale * scale;
+    const int side = diameter * scale;
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(diameter) * diameter);
+    const double center = side / 2.0;
+    const double outer = std::max(2.0, center - scale * 0.72);
+    const double stroke = std::max(4.0, diameter * scale * 0.105);
+    const double radius = outer - stroke / 2.0;
+    const Rgb hue = rgb(hueColor);
+    const Rgb rail = percent == 0
+        ? mix(hue, {112, 42, 45}, 0.38)
+        : (percent < 0 ? mix(hue, {104, 109, 116}, 0.36)
+                       : Rgb{88, 92, 99});
+    const Rgb fill = mix(hue, {255, 255, 255}, 0.12);
+    const double quota = percent < 0 ? 0.0 : std::clamp(percent, 0, 100) / 100.0;
+    const double orbitCenter = animated ? frame * (2.0 * 3.14159265358979323846 / frameCount) : 0.0;
+    const double orbitHalfWidth = 0.48;
+    const Rgb gleam = mix(hue, {255, 255, 255}, percent < 0 ? 0.72 : 0.82);
+    // At useful sizes draw the licensed Codex silhouette; the tiny standalone
+    // quota ring keeps a crisp >_ mark once the glyph falls below 13 pixels.
+    const double markSize = diameter * 0.60;
+    const double markLeft = (side - markSize * scale) / 2.0;
+    const double markTop = (side - markSize * scale) / 2.0;
+    const bool simpleGlyph = markSize <= 13.0;
+    const Rgb logoColor = rgb(markColor);
+    const double glyphScale = diameter / 20.0;
+    const double gx = center + 0.35 * scale * glyphScale;
+    const double gy = center;
+    const double ax = gx - 2.0 * scale * glyphScale;
+    const double ay = gy - 1.5 * scale * glyphScale;
+    const double bx = gx - 0.45 * scale * glyphScale;
+    const double by = gy;
+    const double cx = ax;
+    const double cy = gy + 1.5 * scale * glyphScale;
+    const double cursorX1 = gx - 1.6 * scale * glyphScale;
+    const double cursorX2 = gx - 0.35 * scale * glyphScale;
+    const double cursorY = gy + 2.3 * scale * glyphScale;
+    const double glyphStroke = std::max(2.6, diameter * scale * 0.10);
+    const double tau = 2.0 * 3.14159265358979323846;
+
+    for (int py = 0; py < diameter; ++py) {
+        for (int px = 0; px < diameter; ++px) {
+            double ar = 0, ag = 0, ab = 0, aa = 0;
+            for (int sy = 0; sy < scale; ++sy) for (int sx = 0; sx < scale; ++sx) {
+                const double x = px * scale + sx + 0.5;
+                const double y = py * scale + sy + 0.5;
+                const double dx = x - center, dy = y - center;
+                const double dist = std::hypot(dx, dy);
+                const double theta = std::atan2(dx, -dy);
+                const double angle = theta < 0 ? theta + tau : theta;
+                Rgb color{};
+                double alpha = 0;
+                if (std::abs(dist - radius) <= stroke / 2.0) {
+                    color = rail;
+                    alpha = percent == 0 ? 0.94 : 0.82;
+                    if (percent >= 0 && angle <= quota * tau) {
+                        color = fill;
+                        alpha = 1.0;
+                    }
+                    if (animated) {
+                        double delta = std::remainder(angle - orbitCenter, tau);
+                        const double distance = std::abs(delta);
+                        if (distance < orbitHalfWidth) {
+                            const double intensity = (0.25 + 0.75 * std::cos(distance / orbitHalfWidth * 1.5707963267948966));
+                            color = mix(color, gleam, intensity);
+                            alpha = std::min(1.0, alpha + 0.08 + 0.25 * intensity);
+                        }
+                    }
+                }
+                double logoAlpha = 0;
+                if (!simpleGlyph) {
+                    const double maxCoordinate = kCodexMarkSize - 1.0;
+                    const double u = (x - markLeft) / (markSize * scale) * maxCoordinate;
+                    const double v = (y - markTop) / (markSize * scale) * maxCoordinate;
+                    if (u >= 0 && u <= maxCoordinate && v >= 0 && v <= maxCoordinate) {
+                        const int x0 = static_cast<int>(u), y0 = static_cast<int>(v);
+                        const int x1 = std::min(kCodexMarkSize - 1, x0 + 1);
+                        const int y1 = std::min(kCodexMarkSize - 1, y0 + 1);
+                        const double fx = u - x0, fy = v - y0;
+                        const double a00 = kCodexMarkAlpha[y0 * kCodexMarkSize + x0];
+                        const double a10 = kCodexMarkAlpha[y0 * kCodexMarkSize + x1];
+                        const double a01 = kCodexMarkAlpha[y1 * kCodexMarkSize + x0];
+                        const double a11 = kCodexMarkAlpha[y1 * kCodexMarkSize + x1];
+                        logoAlpha = ((a00 * (1 - fx) + a10 * fx) * (1 - fy) +
+                                     (a01 * (1 - fx) + a11 * fx) * fy) / 255.0;
+                    }
+                } else {
+                    const double gd = std::min({segment_distance(x, y, ax, ay, bx, by),
+                                                segment_distance(x, y, bx, by, cx, cy),
+                                                segment_distance(x, y, cursorX1, cursorY, cursorX2, cursorY)});
+                    logoAlpha = gd <= glyphStroke / 2.0 ? 1.0 : 0.0;
+                }
+                if (logoAlpha > 0) {
+                    const double baseAlpha = alpha;
+                    const double outputAlpha = logoAlpha + baseAlpha * (1.0 - logoAlpha);
+                    if (outputAlpha > 0) {
+                        color = {(logoColor.r * logoAlpha + color.r * baseAlpha * (1.0 - logoAlpha)) / outputAlpha,
+                                 (logoColor.g * logoAlpha + color.g * baseAlpha * (1.0 - logoAlpha)) / outputAlpha,
+                                 (logoColor.b * logoAlpha + color.b * baseAlpha * (1.0 - logoAlpha)) / outputAlpha};
+                        alpha = outputAlpha;
+                    }
+                }
+                ar += color.r * alpha; ag += color.g * alpha; ab += color.b * alpha; aa += alpha;
+            }
+            const double a = aa / samples;
+            if (a <= 0) continue;
+            const unsigned A = static_cast<unsigned>(std::lround(a * 255.0));
+            const unsigned R = static_cast<unsigned>(std::lround(ar / samples));
+            const unsigned G = static_cast<unsigned>(std::lround(ag / samples));
+            const unsigned B = static_cast<unsigned>(std::lround(ab / samples));
+            pixels[static_cast<std::size_t>(py) * diameter + px] = (A << 24) | (R << 16) | (G << 8) | B;
+        }
+    }
+
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = 24;
-    bmi.bmiHeader.biHeight = -24;
+    bmi.bmiHeader.biWidth = diameter;
+    bmi.bmiHeader.biHeight = -diameter;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
     void* bits{};
     HBITMAP bitmap = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (!bitmap || !bits) { if (bitmap) DeleteObject(bitmap); return; }
-    auto* px = static_cast<std::uint32_t*>(bits);
-    for (int i = 0; i < 24*24; ++i) {
-        const unsigned a = kAgentMarkAlpha[i] * opacity / 255;
-        px[i] = (a << 24) | ((GetRValue(color)*a/255) << 16) |
-                ((GetGValue(color)*a/255) << 8) | (GetBValue(color)*a/255);
+    std::copy(pixels.begin(), pixels.end(), static_cast<std::uint32_t*>(bits));
+    HDC memoryDc = CreateCompatibleDC(nullptr);
+    if (!memoryDc) { DeleteObject(bitmap); return; }
+    HGDIOBJ old = SelectObject(memoryDc, bitmap);
+    if (cache.entries.size() >= 36) {
+        auto oldest = std::min_element(cache.entries.begin(), cache.entries.end(), [](const CachedGlyph& a, const CachedGlyph& b) { return a.used < b.used; });
+        if (oldest != cache.entries.end()) { DeleteDC(oldest->dc); DeleteObject(oldest->bitmap); cache.entries.erase(oldest); }
     }
-    HDC mem = CreateCompatibleDC(dc);
-    HGDIOBJ old = SelectObject(mem, bitmap);
+    cache.entries.push_back({diameter, percent, hueColor, markColor, animated, frame, bitmap, memoryDc, cache.clock});
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    AlphaBlend(dc, left, top, size, size, mem, 0, 0, 24, 24, blend);
-    SelectObject(mem, old);
-    DeleteDC(mem);
-    DeleteObject(bitmap);
-#else
-    const int m = std::max(1, size / 3);
-    HPEN p = CreatePen(PS_SOLID, std::max(1, size / 8), opacity < 255 ? dim_color(color, opacity * 100 / 255) : color);
-    HGDIOBJ old = SelectObject(dc, p);
-    MoveToEx(dc, left + m, top + m, nullptr);
-    LineTo(dc, left + size - m, top + size - m);
-    MoveToEx(dc, left + size - m, top + m, nullptr);
-    LineTo(dc, left + m, top + size - m);
-    SelectObject(dc, old);
-    DeleteObject(p);
-#endif
+    AlphaBlend(dc, left, top, diameter, diameter, memoryDc, 0, 0, diameter, diameter, blend);
+    (void)old;
 }
 
 void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode) {
@@ -579,19 +667,16 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
         const int percent = remaining();
-        COLORREF progressColor = item.kind_ == ItemKind::Status ? readable_blue_accent(darkMode) : color;
-        const bool activeAnimation = animations() && active_count() > 0;
-        unsigned markOpacity = 255;
-        if (activeAnimation) {
-            // Pulse the quota arc during usage; pulse the mark when no arc can show activity.
-            const int phase = static_cast<int>((GetTickCount() / 100) % 20);
-            const unsigned factor = static_cast<unsigned>(90 + (phase <= 10 ? phase : 20 - phase));
-            progressColor = dim_color(progressColor, factor);
-            if (percent <= 0) markOpacity = static_cast<unsigned>(220 + (phase <= 10 ? phase : 20 - phase) * 3);
-        }
-        draw_ring(dc, ringCx, cy, diameter, percent < 0 ? -1 : std::clamp(percent, 0, 100),
-                  dim_color(color, darkMode ? 42 : 55), progressColor);
-        draw_mark(dc, ringCx - diameter / 4, cy - diameter / 4, diameter / 2, color, markOpacity);
+        const int knownPercent = percent < 0 ? -1 : std::clamp(percent, 0, 100);
+        const auto hue = quota_color(knownPercent, darkMode);
+        const COLORREF ringHue = knownPercent < 0
+            ? RGB(146, 156, 169)
+            : RGB(static_cast<BYTE>(hue.r),
+                  static_cast<BYTE>(hue.g),
+                  static_cast<BYTE>(hue.b));
+        const bool running = animations() && active_count() > 0;
+        draw_agent_glyph(dc, ringCx - diameter / 2, cy - diameter / 2, diameter,
+                         knownPercent, ringHue, color, running);
         const std::wstring value = percent < 0 ? L"--%" : std::to_wstring(std::clamp(percent, 0, 100)) + L"%";
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {

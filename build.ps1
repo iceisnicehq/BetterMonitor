@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.3.0'
+    [string]$OutputDirectory = 'dist/v0.4.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +31,8 @@ try {
     $argsCsc = @(
         '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/utf8output',
         '/codepage:65001', '/win32manifest:ui/app.manifest',
-        '/resource:assets/openai.svg,BetterMonitor.OpenAi.svg', "/out:$ui"
+        '/resource:assets/openai.svg,BetterMonitor.OpenAi.svg',
+        '/resource:assets/codex.svg,BetterMonitor.Codex.svg', "/out:$ui"
     )
     $argsCsc += $references | ForEach-Object { "/reference:$(Join-Path $framework $_)" }
     $argsCsc += Get-ChildItem -LiteralPath 'ui' -Filter '*.cs' | ForEach-Object { $_.FullName }
@@ -71,6 +72,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $out 'plugins/BetterMonitorAgents.dll') -Destination (Join-Path $package 'plugins')
         Copy-Item -LiteralPath (Join-Path $out 'README.md'), (Join-Path $out 'NOTICE.md') -Destination $package
         Copy-Item -LiteralPath 'plugin/vendor/LICENSE' -Destination (Join-Path $package 'LICENSE')
+        Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt' -Destination $package
+        $imageDirectory = Join-Path $package 'docs/images'
+        [void][IO.Directory]::CreateDirectory($imageDirectory)
+        Copy-Item -LiteralPath 'docs/images/codex-popup.png' -Destination $imageDirectory
 
         Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force
     } finally {

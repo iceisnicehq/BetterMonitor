@@ -25,9 +25,15 @@ The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 r
 
 1. Extract the complete ZIP into a writable folder such as Downloads. Open the extracted folder before launching.
 2. Exit any other running TrafficMonitor copy, then run **TrafficMonitor\TrafficMonitor.exe**. TrafficMonitor permits one instance per Windows session.
-3. The included preset uses the native notification icon and a transparent two-row taskbar display with **11 pt Segoe UI**. Upload/download, CPU/RAM, GPU/disk and agent status sit in four columns. GPU and disk availability depends on the device's Windows counters.
+3. The portable preset places the readings on the left of a centered Windows 11 taskbar. Upload/download, CPU/RAM, GPU/disk and agent status sit in four columns on the transparent taskbar, in **11 pt Segoe UI**. GPU and disk availability depend on the device's Windows counters.
 
 If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In v0.1, right-click its strip and choose **Exit**. TrafficMonitor starts and stops the new agent helper automatically.
+
+## Move the readings
+
+Open the TrafficMonitor tray menu, choose **Options → Taskbar Window Settings**, then enable **Taskbar window appears to the left of the taskbar**. This changes the position of the whole strip. Use the taskbar window's **Display settings** to reorder individual readings.
+
+On Windows 11, **Settings related to Windows11 → Window horizontal offset** lets you fine-tune the position. Negative values move the strip left. When Windows itself left-aligns the app icons, TrafficMonitor V1.86 keeps its anchor by the notification area and still applies the horizontal offset. If you also run CodeNotch, its separate taskbar indicator can be closed from CodeNotch.
 
 ## Font, spacing and behavior
 
@@ -44,7 +50,11 @@ TrafficMonitor controls the taskbar window's placement, size and notification ic
 
 ## Agent hover
 
-Codex is selected on first use. Choose any combination of the five providers and, if needed, their local data folders in the plugin options. Hovering over agent status opens the agent details panel. Click the agent item to pin or dismiss it. The helper collects agent data while TrafficMonitor collects the system readings.
+![Codex popup with sample quota, history and active chat](docs/images/codex-popup.png)
+
+Hover over the Codex mark to open the dark, rounded usage panel. Move onto the panel to read or scroll. Move away from both the panel and the item to close it. Plugin options control background translucency, animation and hover delay. The quota ring changes from green through amber to red as the remaining allowance falls. A moving highlight indicates that a chat is working.
+
+Codex is the default provider. Its panel shows allowance, resets, usage history and current chats. Other providers appear during active work if you have enabled them. To show recorded usage from an idle provider, turn on **Include usage from idle providers** in the plugin options. This also covers providers whose local files report usage after a session closes.
 
 | Provider | What the local data supplies |
 |---|---|
@@ -66,7 +76,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.3.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.3.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.4.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.4.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.
@@ -74,5 +84,5 @@ The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the 
 ## Credits
 
 * **TrafficMonitor** by Zhong Yang supplies the application, taskbar UI, system monitoring, alerts and plugin ABI. The bundled host is the upstream release. Its original license is included. [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) · [V1.86 release](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86)
-* **Vorssaint Utils** informed local agent activity and quota tracking. **CodeNotch** inspired the remaining-allowance ring. [Vorssaint Utils](https://github.com/vorssaint/vorssaint-utils) · [CodeNotch](https://github.com/vinzdg/codenotch)
-* **ClaudeUsageTray** documented Claude Desktop's Windows history locations. **Simple Icons** supplied the OpenAI mark. [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) · [Asset and license details](NOTICE.md)
+* **Vorssaint Utils** informed local agent detection and the popup's allowance and live-chat layout. **CodeNotch** inspired the remaining-allowance ring. [Vorssaint's agent view](https://github.com/vorssaint/vorssaint-utils/blob/fe2010cc7c76bad6fcaab035b37355da989f7553/Sources/Vorssaint/UI/Notch/NotchAgentsView.swift) · [CodeNotch](https://github.com/vinzdg/codenotch)
+* **LobeHub Icons** supplied the Codex artwork. **Simple Icons** supplied the OpenAI mark used by the legacy standalone UI. **ClaudeUsageTray** documented Claude Desktop's Windows history locations. [Codex artwork](https://lobehub.com/icons/codex) · [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) · [Licenses](NOTICE.md)

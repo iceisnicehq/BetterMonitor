@@ -67,6 +67,9 @@ internal static class PreferencesAndAlerts
         var fresh = Preferences.Load();
         Require(fresh.Placement == "tray" && !fresh.ShowStrip, "New settings should start in the tray.");
         Require(fresh.Thresholds["ram"] == 95, "New settings should alert at 95% memory.");
+        Require(fresh.PluginGlass && !fresh.PluginShowIdleUsage, "The default popup should use glass and hide idle providers.");
+        fresh.PluginGlass = false;
+        fresh.PluginShowIdleUsage = true;
         fresh.Providers = new string[0];
         fresh.Placement = "floating";
         fresh.LockPosition = false;
@@ -74,6 +77,7 @@ internal static class PreferencesAndAlerts
         fresh.Save();
         var saved = Preferences.Load();
         Require(saved.Providers.Length == 0, "System-only selection must persist.");
+        Require(!saved.Clone().PluginGlass && saved.Clone().PluginShowIdleUsage, "Popup preferences did not survive loading and cloning.");
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
     }

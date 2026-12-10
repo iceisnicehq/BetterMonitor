@@ -12,6 +12,8 @@ namespace BetterMonitor
         public bool LockPosition { get; set; }
         public bool HoverDetails { get; set; }
         public bool Animations { get; set; }
+        public bool PluginGlass { get; set; }
+        public bool PluginShowIdleUsage { get; set; }
         public bool ShowNetwork { get; set; }
         public bool ShowCpu { get; set; }
         public bool ShowRam { get; set; }
@@ -35,7 +37,7 @@ namespace BetterMonitor
 
         public Preferences()
         {
-            LockPosition = true; HoverDetails = false; Animations = true;
+            LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
             ShowNetwork = true; ShowCpu = true; ShowRam = true; ShowGpu = true;
             ShowDisk = true; ShowAgents = true; ShowGraph = true; ShowCost = true;
             StripScalePercent = 100;
@@ -52,6 +54,7 @@ namespace BetterMonitor
         {
             return new Preferences {
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
+                PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 ShowNetwork = ShowNetwork, ShowCpu = ShowCpu, ShowRam = ShowRam, ShowGpu = ShowGpu,
                 ShowDisk = ShowDisk, ShowAgents = ShowAgents, ShowGraph = ShowGraph, ShowCost = ShowCost,
                 StripScalePercent = StripScalePercent,

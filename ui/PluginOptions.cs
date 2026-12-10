@@ -15,6 +15,7 @@ namespace BetterMonitor
         private readonly Dictionary<string, CheckBox> _providers = new Dictionary<string, CheckBox>();
         private readonly Dictionary<string, TextBox> _roots = new Dictionary<string, TextBox>();
         private TextBox _padding, _gap, _font, _delay;
+        private readonly CheckBox _animations, _glass, _idleUsage;
 
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
@@ -28,14 +29,18 @@ namespace BetterMonitor
             var cancel = Button("Cancel", false); cancel.Margin = new Thickness(0, 0, 8, 0); cancel.Click += delegate { Close(); };
             footer.Children.Add(cancel); footer.Children.Add(saveButton); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
             var content = new StackPanel(); var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content }; root.Children.Add(scroll);
-            content.Children.Add(Label("Plugin display", 17, true)); content.Children.Add(Label("These options apply to the TrafficMonitor companion popup.", 10, false));
-            _padding = AddNumber(content, "Agent row padding (DIP)", _draft.PluginAgentPadding, "0", "24");
-            _gap = AddNumber(content, "Gap between agent rows (DIP)", _draft.PluginAgentGap, "0", "24");
+            content.Children.Add(Label("Agent display", 17, true));
+            _padding = AddNumber(content, "Side padding (DIP)", _draft.PluginAgentPadding, "0", "24");
+            _gap = AddNumber(content, "Space between icon and text (DIP)", _draft.PluginAgentGap, "0", "24");
             _font = AddNumber(content, "Font override (pt, 0 inherits)", _draft.PluginFontSizePt, "0", "24");
             _delay = AddNumber(content, "Hover delay (ms)", _draft.HoverDelayMs, "0", "5000");
-            var animations = new CheckBox { Content = "Enable popup animations", IsChecked = _draft.Animations, Margin = new Thickness(0, 8, 0, 14), Foreground = Foreground };
-            content.Children.Add(animations); Tag = animations;
+            _animations = new CheckBox { Content = "Animate agent activity and popup", IsChecked = _draft.Animations, Margin = new Thickness(0, 8, 0, 6), Foreground = Foreground };
+            _glass = new CheckBox { Content = "Translucent popup background", IsChecked = _draft.PluginGlass, Margin = new Thickness(0, 0, 0, 14), Foreground = Foreground };
+            content.Children.Add(_animations);
+            content.Children.Add(_glass);
             content.Children.Add(Label("Providers", 14, true));
+            _idleUsage = new CheckBox { Content = "Include usage from idle providers", IsChecked = _draft.PluginShowIdleUsage, Margin = new Thickness(0, 0, 0, 10), Foreground = Foreground };
+            content.Children.Add(_idleUsage);
             string[] ids = { "codex", "claude", "copilot", "cursor", "opencode" };
             string[] names = { "Codex", "Claude Code", "GitHub Copilot", "Cursor", "OpenCode" };
             foreach (string id in ids) {
@@ -61,7 +66,9 @@ namespace BetterMonitor
         {
             try {
                 _draft.PluginAgentPadding = Number(_padding); _draft.PluginAgentGap = Number(_gap); _draft.PluginFontSizePt = Number(_font); _draft.HoverDelayMs = Number(_delay);
-                _draft.Animations = ((CheckBox)Tag).IsChecked == true;
+                _draft.Animations = _animations.IsChecked == true;
+                _draft.PluginGlass = _glass.IsChecked == true;
+                _draft.PluginShowIdleUsage = _idleUsage.IsChecked == true;
                 var selected = new List<string>(); foreach (var item in _providers) if (item.Value.IsChecked == true) selected.Add(item.Key);
                 _draft.Providers = selected.ToArray();
                 foreach (var item in _roots) { string value = item.Value.Text.Trim(); if (value.Length == 0) _draft.Roots.Remove(item.Key); else _draft.Roots[item.Key] = value; }
