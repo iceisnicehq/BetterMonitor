@@ -1,0 +1,570 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <tlhelp32.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "PluginInterface.h"
+
+namespace {
+constexpr wchar_t kWindowTitle[] = L"TrafficMonitorTaskbarWindow";
+constexpr wchar_t kWindowClass[] = L"BetterMonitorNativeAbiHarnessWindow";
+constexpr wchar_t kPopupTitle[] = L"BetterMonitor agents";
+constexpr wchar_t kOptionsTitle[] = L"BetterMonitor plugin options";
+constexpr std::uint32_t kTransparent = 0;
+
+struct ItemSlot {
+    std::wstring id;
+    IPluginItem* item{};
+};
+
+class TestTrafficMonitor final : public ITrafficMonitor {
+public:
+    int GetAPIVersion() override { return 7; }
+    const wchar_t* GetVersion() override { return L"1.86 (native ABI harness)"; }
+    double GetMonitorValue(MonitorItem) override { return 0.0; }
+    const wchar_t* GetMonitorValueString(MonitorItem, int) override { return L"0"; }
+    void ShowNotifyMessage(const wchar_t*) override {}
+    unsigned short GetLanguageId() const override { return 1033; }
+    const wchar_t* GetPluginConfigDir() const override { return L""; }
+    int GetDPI(DPIType) const override { return 96; }
+    unsigned int GetThemeColor() const override { return RGB(32, 32, 32); }
+    const wchar_t* GetStringRes(const wchar_t*, const wchar_t*) override { return L""; }
+};
+
+struct TestState {
+    ITMPlugin* plugin{};
+    std::vector<ItemSlot> items;
+    int windowWidth{520};
+    int windowHeight{64};
+    int agentLeft{170};
+    int agentTop{6};
+    int agentWidth{250};
+    bool combined{};
+};
+
+TestState g_test;
+DWORD g_companionPid{};
+HWND g_hostWindow{};
+bool g_cursorMotionBlocked{};
+std::wstring g_bitmapPath;
+HBRUSH g_backgroundBrush{};
+HFONT g_hostFont{};
+
+void fail(const wchar_t* message) {
+    std::fwprintf(stderr, L"FAIL: %ls\n", message);
+    std::fflush(stderr);
+    ExitProcess(1);
+}
+
+bool equal_id(const std::wstring& left, const wchar_t* right) {
+    return left == right;
+}
+
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(hwnd, &paint);
+        if (dc) {
+            FillRect(dc, &paint.rcPaint, g_backgroundBrush);
+            HGDIOBJ previousFont = g_hostFont ? SelectObject(dc, g_hostFont) : nullptr;
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, RGB(210, 220, 230));
+            RECT neighborTop{8, 4, 156, 30};
+            RECT neighborBottom{8, 30, 156, 58};
+            DrawTextW(dc, L"NETWORK", -1, &neighborTop, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(dc, L"1.0 MB/s", -1, &neighborBottom, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            SetTextColor(dc, RGB(255, 255, 255));
+            if (g_test.combined) {
+                for (const auto& slot : g_test.items) {
+                    if (equal_id(slot.id, L"bm_agents_status")) {
+                        slot.item->DrawItem(dc, g_test.agentLeft, g_test.agentTop,
+                            g_test.agentWidth, 48, true);
+                        break;
+                    }
+                }
+            } else {
+                int row = 0;
+                for (const auto& slot : g_test.items) {
+                    if (!equal_id(slot.id, L"bm_agents_quota") && !equal_id(slot.id, L"bm_agents_active")) continue;
+                    slot.item->DrawItem(dc, g_test.agentLeft, g_test.agentTop + row * 24,
+                        g_test.agentWidth, 24, true);
+                    ++row;
+                }
+            }
+            if (previousFont) SelectObject(dc, previousFont);
+            EndPaint(hwnd, &paint);
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, 1);
+        if (g_backgroundBrush) { DeleteObject(g_backgroundBrush); g_backgroundBrush = nullptr; }
+        if (g_hostFont) { DeleteObject(g_hostFont); g_hostFont = nullptr; }
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void pump_messages() {
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+bool wait_until(bool (*condition)(), DWORD timeoutMs) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    while (GetTickCount64() < deadline) {
+        pump_messages();
+        if (condition()) return true;
+        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    pump_messages();
+    return condition();
+}
+
+struct WindowSearch {
+    const wchar_t* title;
+    DWORD pid;
+    HWND found;
+};
+
+BOOL CALLBACK find_companion_window(HWND hwnd, LPARAM parameter) {
+    auto* search = reinterpret_cast<WindowSearch*>(parameter);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != search->pid) return TRUE;
+    wchar_t title[256]{};
+    GetWindowTextW(hwnd, title, static_cast<int>(std::size(title)));
+    if (wcscmp(title, search->title) == 0) {
+        search->found = hwnd;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+HWND companion_window(const wchar_t* title) {
+    if (!g_companionPid) return nullptr;
+    WindowSearch search{title, g_companionPid, nullptr};
+    EnumWindows(find_companion_window, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+bool window_visible_with_title(const wchar_t* title) {
+    HWND hwnd = companion_window(title);
+    return hwnd && IsWindowVisible(hwnd);
+}
+
+bool popup_visible() { return window_visible_with_title(kPopupTitle); }
+bool options_visible() { return window_visible_with_title(kOptionsTitle); }
+bool popup_hidden() {
+    HWND hwnd = companion_window(kPopupTitle);
+    return !hwnd || !IsWindowVisible(hwnd);
+}
+
+BOOL CALLBACK dump_window(HWND hwnd, LPARAM) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != GetCurrentProcessId() && pid != g_companionPid) return TRUE;
+    wchar_t title[256]{};
+    wchar_t className[128]{};
+    GetWindowTextW(hwnd, title, static_cast<int>(std::size(title)));
+    GetClassNameW(hwnd, className, static_cast<int>(std::size(className)));
+    std::fwprintf(stderr, L"WINDOW pid=%lu visible=%d class=%ls title=%ls\n", pid,
+        IsWindowVisible(hwnd) ? 1 : 0, className, title);
+    return TRUE;
+}
+
+void dump_windows() {
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    HWND under = WindowFromPoint(cursor);
+    wchar_t title[256]{};
+    DWORD pid = 0;
+    GetWindowThreadProcessId(under, &pid);
+    if (pid == GetCurrentProcessId() || pid == g_companionPid) {
+        GetWindowTextW(under, title, static_cast<int>(std::size(title)));
+        std::fwprintf(stderr, L"CURSOR=%ld,%ld HWND=%p pid=%lu title=%ls\n", cursor.x, cursor.y, under, pid, title);
+    } else {
+        std::fwprintf(stderr, L"CURSOR=%ld,%ld HWND=%p is outside the harness process set\n", cursor.x, cursor.y, under);
+    }
+    EnumWindows(dump_window, 0);
+}
+
+std::vector<DWORD> child_companions() {
+    std::vector<DWORD> result;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return result;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (entry.th32ParentProcessID == GetCurrentProcessId() &&
+                _wcsicmp(entry.szExeFile, L"BetterMonitor.exe") == 0) {
+                result.push_back(entry.th32ProcessID);
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return result;
+}
+
+bool wait_child_exit(HANDLE process, DWORD timeoutMs) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    while (GetTickCount64() < deadline) {
+        pump_messages();
+        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return true;
+        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    return WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+}
+
+bool check_dib_pixels(IPluginItem* item, int width, int height) {
+    const int margin = 8;
+    const int bitmapWidth = width + margin * 2;
+    const int bitmapHeight = height + margin * 2;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = bitmapWidth;
+    info.bmiHeader.biHeight = -bitmapHeight;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    HDC screen = GetDC(nullptr);
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HDC dc = bitmap ? CreateCompatibleDC(screen) : nullptr;
+    ReleaseDC(nullptr, screen);
+    if (!bitmap || !bits || !dc) {
+        if (dc) DeleteDC(dc);
+        if (bitmap) DeleteObject(bitmap);
+        return false;
+    }
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    auto* pixels = static_cast<std::uint32_t*>(bits);
+    std::fill(pixels, pixels + bitmapWidth * bitmapHeight, kTransparent);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    item->DrawItem(dc, margin, margin, width, height, true);
+
+    bool outsideTransparent = true;
+    bool sawPainted = false;
+    bool sawTransparentInside = false;
+    for (int y = 0; y < bitmapHeight; ++y) {
+        for (int x = 0; x < bitmapWidth; ++x) {
+            const bool inside = x >= margin && x < margin + width && y >= margin && y < margin + height;
+            const std::uint32_t pixel = pixels[y * bitmapWidth + x];
+            if (!inside && pixel != kTransparent) outsideTransparent = false;
+            if (inside && pixel != kTransparent) sawPainted = true;
+            if (inside && pixel == kTransparent) sawTransparentInside = true;
+        }
+    }
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
+    return outsideTransparent && sawPainted && sawTransparentInside;
+}
+
+bool save_host_bitmap(HWND hwnd, const std::wstring& path) {
+    RECT client{};
+    if (!GetClientRect(hwnd, &client)) return false;
+    const int width = client.right - client.left;
+    const int height = client.bottom - client.top;
+    if (width <= 0 || height <= 0) return false;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    info.bmiHeader.biSizeImage = static_cast<DWORD>(width * height * 4);
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HDC memory = bitmap ? CreateCompatibleDC(screen) : nullptr;
+    ReleaseDC(nullptr, screen);
+    if (!bitmap || !memory || !bits) {
+        if (memory) DeleteDC(memory);
+        if (bitmap) DeleteObject(bitmap);
+        return false;
+    }
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    HDC source = GetDC(hwnd);
+    const bool copied = source && BitBlt(memory, 0, 0, width, height, source, 0, 0, SRCCOPY);
+    if (source) ReleaseDC(hwnd, source);
+    SelectObject(memory, old);
+    DeleteDC(memory);
+    if (!copied) { DeleteObject(bitmap); return false; }
+    BITMAPFILEHEADER fileHeader{};
+    fileHeader.bfType = 0x4D42;
+    fileHeader.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+    fileHeader.bfSize = fileHeader.bfOffBits + info.bmiHeader.biSizeImage;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) { DeleteObject(bitmap); return false; }
+    DWORD written = 0;
+    bool ok = WriteFile(file, &fileHeader, sizeof(fileHeader), &written, nullptr) && written == sizeof(fileHeader);
+    ok = ok && WriteFile(file, &info.bmiHeader, sizeof(info.bmiHeader), &written, nullptr) && written == sizeof(info.bmiHeader);
+    ok = ok && WriteFile(file, bits, info.bmiHeader.biSizeImage, &written, nullptr) && written == info.bmiHeader.biSizeImage;
+    CloseHandle(file);
+    DeleteObject(bitmap);
+    return ok;
+}
+
+bool make_host_window(HINSTANCE instance, HWND* hwnd) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance;
+    wc.lpfnWndProc = WindowProc;
+    wc.lpszClassName = kWindowClass;
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    g_backgroundBrush = CreateSolidBrush(RGB(31, 35, 42));
+    wc.hbrBackground = g_backgroundBrush;
+    g_hostFont = CreateFontW(-MulDiv(11, 96, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        VARIABLE_PITCH, L"Segoe UI");
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+
+    *hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW, kWindowClass, kWindowTitle,
+        WS_POPUP | WS_BORDER, 80, 120,
+        g_test.windowWidth, g_test.windowHeight, nullptr, nullptr, instance, nullptr);
+    if (!*hwnd) return false;
+    SetTimer(*hwnd, 1, 200, nullptr);
+    ShowWindow(*hwnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(*hwnd);
+    return true;
+}
+
+void set_cursor(POINT target) {
+    BOOL moved = SetCursorPos(target.x, target.y);
+    POINT actual{};
+    GetCursorPos(&actual);
+    if (!moved || actual.x != target.x || actual.y != target.y) {
+        const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        const int width = std::max(2, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        const int height = std::max(2, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        INPUT input{};
+        input.type = INPUT_MOUSE;
+        input.mi.dx = static_cast<LONG>((static_cast<long long>(target.x - left) * 65535) / (width - 1));
+        input.mi.dy = static_cast<LONG>((static_cast<long long>(target.y - top) * 65535) / (height - 1));
+        input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        const UINT sent = SendInput(1, &input, sizeof(input));
+        GetCursorPos(&actual);
+        std::fwprintf(stderr,
+            L"Mouse move diagnostic: SetCursorPos=%d SendInput=%u target=%ld,%ld actual=%ld,%ld virtual=%d,%d,%d,%d\n",
+            moved, sent, target.x, target.y, actual.x, actual.y, left, top, width, height);
+        g_cursorMotionBlocked = true;
+    }
+}
+
+void position_host_under_stationary_cursor(HWND hwnd, int clientX, int clientY) {
+    POINT target{clientX, clientY}, cursor{};
+    if (!ClientToScreen(hwnd, &target)) fail(L"Could not locate the native host target area on screen.");
+    GetCursorPos(&cursor);
+    RECT rect{};
+    if (!GetWindowRect(hwnd, &rect)) fail(L"Could not measure the native host window.");
+    const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+    if (!SetWindowPos(hwnd, HWND_TOPMOST, rect.left + cursor.x - target.x,
+        rect.top + cursor.y - target.y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+        fail(L"Could not move the test host beneath the stationary cursor.");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+    if (WindowFromPoint(cursor) != hwnd) fail(L"The test host is not the topmost window under the stationary cursor.");
+}
+
+void collect_items(ITMPlugin* plugin) {
+    bool sawQuota = false, sawActive = false, sawCombined = false;
+    for (int index = 0; index < 8; ++index) {
+        IPluginItem* item = plugin->GetItem(index);
+        if (!item) {
+            if (index == 0) fail(L"Plugin returned no display items.");
+            for (int later = index + 1; later < 8; ++later) {
+                if (plugin->GetItem(later)) fail(L"Plugin item indexes must be contiguous.");
+            }
+            break;
+        }
+        const wchar_t* id = item->GetItemId();
+        if (!id || !*id) fail(L"Plugin returned an empty official item ID.");
+        ItemSlot slot{ id, item };
+        if (equal_id(slot.id, L"bm_agents_quota")) sawQuota = true;
+        else if (equal_id(slot.id, L"bm_agents_active")) sawActive = true;
+        else if (equal_id(slot.id, L"bm_agents_status")) sawCombined = true;
+        else fail(L"Plugin returned an unexpected official item ID.");
+        g_test.items.push_back(std::move(slot));
+    }
+    if (!sawCombined || !sawQuota || !sawActive) {
+        fail(L"Expected the official bm_agents_status, bm_agents_quota, and bm_agents_active item IDs.");
+    }
+    g_test.combined = sawCombined;
+    g_test.agentWidth = 0;
+
+    HDC dc = GetDC(nullptr);
+    for (const auto& slot : g_test.items) {
+        if (!slot.item->IsCustomDraw()) fail(L"Native agent items must use the official custom-draw ABI.");
+        const int width = slot.item->GetItemWidthEx(dc);
+        if (width <= 0) fail(L"GetItemWidthEx returned a non-positive width.");
+        if (equal_id(slot.id, L"bm_agents_status") ||
+            equal_id(slot.id, L"bm_agents_quota") ||
+            equal_id(slot.id, L"bm_agents_active")) {
+            g_test.agentWidth = std::max(g_test.agentWidth, width);
+        }
+        const int itemHeight = equal_id(slot.id, L"bm_agents_status") ? 48 : 24;
+        if (!check_dib_pixels(slot.item, width, itemHeight)) {
+            ReleaseDC(nullptr, dc);
+            fail(L"DrawItem changed pixels outside its clip or failed to preserve transparent DIB pixels.");
+        }
+    }
+    ReleaseDC(nullptr, dc);
+    g_test.windowWidth = std::max(440, g_test.agentLeft + g_test.agentWidth + 24);
+    g_test.windowHeight = 64;
+}
+
+void move_to_agent(HWND hwnd) {
+    g_hostWindow = hwnd;
+    POINT point{g_test.agentLeft + 16, g_test.agentTop + (g_test.combined ? 24 : 12)};
+    if (!ClientToScreen(hwnd, &point)) fail(L"Could not convert the agent row position to screen coordinates.");
+    set_cursor(point);
+    if (g_cursorMotionBlocked) position_host_under_stationary_cursor(hwnd,
+        g_test.agentLeft + g_test.agentWidth / 2, g_test.agentTop + (g_test.combined ? 24 : 12));
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void move_to_neighbor(HWND hwnd) {
+    POINT point{72, 26};
+    if (!ClientToScreen(hwnd, &point)) fail(L"Could not convert the neighboring item position to screen coordinates.");
+    set_cursor(point);
+    if (g_cursorMotionBlocked) position_host_under_stationary_cursor(hwnd, 72, 26);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void close_options_window() {
+    HWND hwnd = companion_window(kOptionsTitle);
+    if (hwnd) SendMessageW(hwnd, WM_CLOSE, 0, 0);
+}
+
+int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
+    g_bitmapPath = bitmapPath ? bitmapPath : L"";
+    HMODULE library = LoadLibraryExW(dllPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!library) {
+        std::fwprintf(stderr, L"LoadLibraryEx failed for %ls: %lu\n", dllPath, GetLastError());
+        return 1;
+    }
+    using GetPlugin = ITMPlugin* (__cdecl*)();
+    auto getPlugin = reinterpret_cast<GetPlugin>(GetProcAddress(library, "TMPluginGetInstance"));
+    if (!getPlugin) { FreeLibrary(library); fail(L"TMPluginGetInstance export is missing."); }
+    ITMPlugin* plugin = getPlugin();
+    if (!plugin || plugin->GetAPIVersion() != 7) { FreeLibrary(library); fail(L"Plugin API version is not the official version 7 ABI."); }
+
+    TestTrafficMonitor host;
+    plugin->OnInitialize(&host);
+    plugin->OnExtenedInfo(ITMPlugin::EI_DRAW_TASKBAR_WND, L"1");
+    plugin->OnExtenedInfo(ITMPlugin::EI_VALUE_TEXT_COLOR, L"16777215");
+    plugin->DataRequired();
+    collect_items(plugin);
+
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    HWND window{};
+    if (!make_host_window(instance, &window)) { FreeLibrary(library); fail(L"Could not create the custom-class test taskbar host window."); }
+    SetForegroundWindow(window);
+
+    const ULONGLONG helperDeadline = GetTickCount64() + 10000;
+    DWORD companionPid = 0;
+    while (GetTickCount64() < helperDeadline && !companionPid) {
+        plugin->DataRequired();
+        pump_messages();
+        const auto children = child_companions();
+        if (!children.empty()) companionPid = children.front();
+        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    if (!companionPid) { DestroyWindow(window); FreeLibrary(library); fail(L"Packaged BetterMonitor.exe companion did not start."); }
+    g_companionPid = companionPid;
+    HANDLE companion = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, companionPid);
+    if (!companion) { DestroyWindow(window); FreeLibrary(library); fail(L"Could not open the harness-owned companion process for exit verification."); }
+
+    move_to_agent(window);
+    if (!wait_until(popup_visible, 12000)) {
+        dump_windows();
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"Moving the mouse over an agent row did not open the packaged companion popup.");
+    }
+    const ULONGLONG frameDeadline = GetTickCount64() + 1800;
+    while (GetTickCount64() < frameDeadline) {
+        pump_messages();
+        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    InvalidateRect(window, nullptr, FALSE);
+    UpdateWindow(window);
+    if (!save_host_bitmap(window, g_bitmapPath)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"Could not save the test-host-only native item bitmap.");
+    }
+    std::wprintf(L"Rendered native item bitmap: %ls\n", g_bitmapPath.c_str());
+    std::fflush(stdout);
+    move_to_neighbor(window);
+    if (!wait_until(popup_hidden, 6000)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"Moving the mouse from an agent row to the neighboring non-agent item did not dismiss the popup.");
+    }
+    move_to_agent(window);
+    if (!wait_until(popup_visible, 12000)) {
+        dump_windows();
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"Moving back over the agent item did not reopen the popup.");
+    }
+
+    const auto optionResult = plugin->ShowOptionsDialog(window);
+    if (optionResult == ITMPlugin::OR_OPTION_NOT_PROVIDED || !wait_until(options_visible, 10000)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"The official ShowOptionsDialog entry point did not open plugin options.");
+    }
+    close_options_window();
+    pump_messages();
+
+    std::wprintf(L"Native ABI passed: API 7; item IDs:");
+    for (const auto& slot : g_test.items) std::wprintf(L" %ls", slot.id.c_str());
+    std::wprintf(L"; helper=%lu; hover open/dismiss/reopen; options opened.\n", companionPid);
+    std::fflush(stdout);
+
+    DestroyWindow(window);
+    if (!FreeLibrary(library)) { CloseHandle(companion); fail(L"FreeLibrary failed for plugin DLL."); }
+    if (!wait_child_exit(companion, 10000)) {
+        TerminateProcess(companion, 1);
+        WaitForSingleObject(companion, 3000);
+        CloseHandle(companion);
+        fail(L"Packaged helper did not exit after the host unloaded the plugin DLL.");
+    }
+    CloseHandle(companion);
+    if (window_visible_with_title(kPopupTitle) || window_visible_with_title(kOptionsTitle)) {
+        fail(L"A plugin companion window remained visible after DLL unload.");
+    }
+    std::wprintf(L"Helper exited after plugin unload; harness finished cleanly.\n");
+    return 0;
+}
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 4 || wcscmp(argv[2], L"--bitmap") != 0) {
+        std::fwprintf(stderr, L"Usage: TrafficMonitorNativeAbi.exe <path-to-BetterMonitorAgents.dll> --bitmap <output-bmp>\n");
+        return 2;
+    }
+    return run(argv[1], argv[3]);
+}

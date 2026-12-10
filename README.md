@@ -11,7 +11,7 @@ TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native *
 
 Both downloads include the same plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
 
-The bundled TrafficMonitor Lite x64 host imports `mfc140u.dll`, `MSVCP140.dll`, and `VCRUNTIME140_1.dll`, so the complete package requires Microsoft's x64 Visual C++ v14 Redistributable; [install the latest x64 package](https://aka.ms/vc14/vc_redist.x64.exe) if it is not already present.
+The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 runtime. If Windows reports a missing runtime DLL, install the x64 package. [Download the Microsoft runtime](https://aka.ms/vc14/vc_redist.x64.exe)
 
 ## Install
 

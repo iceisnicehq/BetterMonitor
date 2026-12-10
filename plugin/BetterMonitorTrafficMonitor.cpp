@@ -76,6 +76,30 @@ COLORREF dim_color(COLORREF color, unsigned factor) {
                GetBValue(color) * factor / 100);
 }
 
+double linear_channel(BYTE value) {
+    const double c = value / 255.0;
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+double relative_luminance(COLORREF color) {
+    return 0.2126 * linear_channel(GetRValue(color)) +
+           0.7152 * linear_channel(GetGValue(color)) +
+           0.0722 * linear_channel(GetBValue(color));
+}
+
+COLORREF readable_blue_accent(bool darkMode) {
+    const COLORREF background = darkMode ? RGB(48, 48, 48) : RGB(245, 245, 245);
+    const COLORREF system = GetSysColor(COLOR_HOTLIGHT);
+    const bool blueHue = GetBValue(system) > GetRValue(system) &&
+                         GetBValue(system) * 10 >= GetGValue(system) * 9;
+    const double systemLuminance = relative_luminance(system);
+    const double backgroundLuminance = relative_luminance(background);
+    const double systemContrast = (std::max(systemLuminance, backgroundLuminance) + 0.05) /
+                                  (std::min(systemLuminance, backgroundLuminance) + 0.05);
+    if (blueHue && systemContrast >= 3.0) return system;
+    return darkMode ? RGB(88, 164, 255) : RGB(0, 88, 184);
+}
+
 struct SelectedFont {
     HDC dc{};
     HGDIOBJ old{};
@@ -264,7 +288,7 @@ public:
         if (kind == ItemKind::Quota) {
             const std::wstring value = L"100%";
             GetTextExtentPoint32W(dc, value.c_str(), static_cast<int>(value.size()), &text);
-            const int diameter = cached_ring_diameter(dc, quotaCacheValid ? cachedQuotaHeight : 0);
+            const int diameter = cached_ring_diameter(dc, quotaCacheValid ? cachedQuotaHeight : 0, 20);
             return pad * 2 + diameter + gap + text.cx;
         }
         const int count = read_value(100);
@@ -295,7 +319,7 @@ public:
             GetTextExtentPoint32W(dc, actualFallback.c_str(), static_cast<int>(actualFallback.size()), &actualFallbackSize);
             content = std::max({content, static_cast<int>(fallbackSize.cx), static_cast<int>(actualFallbackSize.cx)});
         }
-        const int diameter = cached_ring_diameter(dc, cacheValid ? cachedHeight : 0);
+        const int diameter = cached_ring_diameter(dc, cacheValid ? cachedHeight : dip_px(dc, 32), 36);
         return pad * 2 + diameter + gap + content;
     }
     static std::wstring active_label(int count) {
@@ -320,9 +344,9 @@ public:
         return hostDpi > 0 ? hostDpi : (dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96);
     }
     int dip_px(HDC dc, int dips) const { return MulDiv(dips, std::max(1, dpi_taskbar(dc)), 96); }
-    int cached_ring_diameter(HDC dc, int h) const {
-        const int preferred = dip_px(dc, 20);
-        return h > 0 ? std::max(8, std::min(preferred, h - dip_px(dc, 2))) : preferred;
+    int cached_ring_diameter(HDC dc, int h, int preferredDips) const {
+        const int preferred = dip_px(dc, preferredDips);
+        return h > 0 ? std::max(8, std::min(preferred, h - dip_px(dc, 1))) : preferred;
     }
     bool animations() const { return setting(116, 0, 1, 1) != 0; }
     int remaining() const { return read_value(96); }
@@ -438,29 +462,35 @@ void publish_rect(SharedState* state, bool quota, int x, int y, int w, int h) {
     InterlockedExchange(stamp, tick ? tick : 1);
 }
 
-void draw_ring(HDC dc, int cx, int cy, int diameter, int percent, COLORREF fg, bool darkMode) {
+void draw_ring(HDC dc, int cx, int cy, int diameter, int percent, COLORREF trackColor, COLORREF progressColor) {
     if (diameter < 8) return;
-    const int inset = 2;
+    const int inset = 1;
     const int left = cx - diameter / 2 + inset;
     const int top = cy - diameter / 2 + inset;
     const int right = cx + diameter / 2 - inset;
     const int bottom = cy + diameter / 2 - inset;
-    HPEN track = CreatePen(PS_SOLID, std::max(1, diameter / 10), dim_color(fg, darkMode ? 42 : 55));
+    const int penWidth = std::max(1, diameter / 12);
+    HPEN track = CreatePen(PS_SOLID, penWidth, trackColor);
     HGDIOBJ oldPen = SelectObject(dc, track);
     HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
     Ellipse(dc, left, top, right, bottom);
     if (percent >= 0) {
-        HPEN progress = CreatePen(PS_SOLID, std::max(1, diameter / 10), fg);
+        HPEN progress = CreatePen(PS_SOLID, penWidth, progressColor);
         SelectObject(dc, progress);
         if (percent >= 100) {
             Ellipse(dc, left, top, right, bottom);
         } else if (percent > 0) {
             const int mx = (left + right) / 2, my = (top + bottom) / 2;
             const double angle = percent * 3.6 * 3.14159265358979323846 / 180.0;
-            const int ex = mx + static_cast<int>((right-left)/2.0 * sin(angle));
-            const int ey = my - static_cast<int>((bottom-top)/2.0 * cos(angle));
+            // Arc uses its endpoints as radial directions. A pixel-radius endpoint
+            // quantizes 1% to the top pixel and can be mistaken for a full circle.
+            constexpr double directionRadius = 4096.0;
+            const int sx = mx;
+            const int sy = my - static_cast<int>(directionRadius);
+            const int ex = mx + static_cast<int>(std::lround(directionRadius * sin(angle)));
+            const int ey = my - static_cast<int>(std::lround(directionRadius * cos(angle)));
             const int oldDirection = SetArcDirection(dc, AD_CLOCKWISE);
-            Arc(dc, left, top, right, bottom, mx, top, ex, ey);
+            Arc(dc, left, top, right, bottom, sx, sy, ex, ey);
             SetArcDirection(dc, oldDirection);
         }
         SelectObject(dc, track);
@@ -471,7 +501,7 @@ void draw_ring(HDC dc, int cx, int cy, int diameter, int percent, COLORREF fg, b
     DeleteObject(track);
 }
 
-void draw_mark(HDC dc, int left, int top, int size, COLORREF color) {
+void draw_mark(HDC dc, int left, int top, int size, COLORREF color, unsigned opacity = 255) {
 #if BM_HAS_AGENT_MARK
     if (size <= 0) return;
     BITMAPINFO bmi{};
@@ -486,7 +516,7 @@ void draw_mark(HDC dc, int left, int top, int size, COLORREF color) {
     if (!bitmap || !bits) { if (bitmap) DeleteObject(bitmap); return; }
     auto* px = static_cast<std::uint32_t*>(bits);
     for (int i = 0; i < 24*24; ++i) {
-        const unsigned a = kAgentMarkAlpha[i];
+        const unsigned a = kAgentMarkAlpha[i] * opacity / 255;
         px[i] = (a << 24) | ((GetRValue(color)*a/255) << 16) |
                 ((GetGValue(color)*a/255) << 8) | (GetBValue(color)*a/255);
     }
@@ -499,7 +529,7 @@ void draw_mark(HDC dc, int left, int top, int size, COLORREF color) {
     DeleteObject(bitmap);
 #else
     const int m = std::max(1, size / 3);
-    HPEN p = CreatePen(PS_SOLID, std::max(1, size / 8), color);
+    HPEN p = CreatePen(PS_SOLID, std::max(1, size / 8), opacity < 255 ? dim_color(color, opacity * 100 / 255) : color);
     HGDIOBJ old = SelectObject(dc, p);
     MoveToEx(dc, left + m, top + m, nullptr);
     LineTo(dc, left + size - m, top + size - m);
@@ -545,19 +575,23 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         quotaDpi_.store(dpi_taskbar(dc), std::memory_order_relaxed);
     }
     if (item.kind_ != ItemKind::Active) {
-        const int diameter = cached_ring_diameter(dc, h);
+        const int diameter = cached_ring_diameter(dc, h, item.kind_ == ItemKind::Status ? 36 : 20);
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
         const int percent = remaining();
-        COLORREF markColor = color;
-        if (animations() && active_count() > 0) {
-            // Pulse subtly only when the host paints this item; no timer or hook is installed.
+        COLORREF progressColor = item.kind_ == ItemKind::Status ? readable_blue_accent(darkMode) : color;
+        const bool activeAnimation = animations() && active_count() > 0;
+        unsigned markOpacity = 255;
+        if (activeAnimation) {
+            // Pulse the quota arc during usage; pulse the mark when no arc can show activity.
             const int phase = static_cast<int>((GetTickCount() / 100) % 20);
             const unsigned factor = static_cast<unsigned>(90 + (phase <= 10 ? phase : 20 - phase));
-            markColor = dim_color(color, factor);
+            progressColor = dim_color(progressColor, factor);
+            if (percent <= 0) markOpacity = static_cast<unsigned>(220 + (phase <= 10 ? phase : 20 - phase) * 3);
         }
-        draw_ring(dc, ringCx, cy, diameter, percent < 0 ? -1 : std::clamp(percent, 0, 100), markColor, darkMode);
-        draw_mark(dc, ringCx - diameter / 4, cy - diameter / 4, diameter / 2, markColor);
+        draw_ring(dc, ringCx, cy, diameter, percent < 0 ? -1 : std::clamp(percent, 0, 100),
+                  dim_color(color, darkMode ? 42 : 55), progressColor);
+        draw_mark(dc, ringCx - diameter / 4, cy - diameter / 4, diameter / 2, color, markOpacity);
         const std::wstring value = percent < 0 ? L"--%" : std::to_wstring(std::clamp(percent, 0, 100)) + L"%";
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {
