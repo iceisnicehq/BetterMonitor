@@ -11,6 +11,8 @@ TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native *
 
 Both downloads include the same plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
 
+The bundled TrafficMonitor Lite x64 host imports `mfc140u.dll`, `MSVCP140.dll`, and `VCRUNTIME140_1.dll`, so the complete package requires Microsoft's x64 Visual C++ v14 Redistributable; [install the latest x64 package](https://aka.ms/vc14/vc_redist.x64.exe) if it is not already present.
+
 ## Install
 
 **Existing TrafficMonitor V1.86 x64 (standard or Lite)**
@@ -51,6 +53,8 @@ Codex is selected on first use. Choose any combination of the five providers and
 | **GitHub Copilot CLI** | Model usage from local session shutdowns. Totals are attributed to the shutdown date. |
 | **Cursor** | Token counts when an agent transcript includes dated, metered replies. |
 | **OpenCode** | Observed assistant-message tokens from its local SQLite database. Supports the v1 and v2 layouts. |
+
+Vorssaint's pinned [CodexReader.swift](https://github.com/vorssaint/vorssaint-utils/blob/fe2010cc7c76bad6fcaab035b37355da989f7553/Sources/Vorssaint/Services/AgentUsage/Harness/CodexReader.swift) uses task start and finish events to track open turns and rate-limit events to update allowance windows.
 
 The ring represents the primary Codex window's **remaining** percentage. Missing or expired readings appear as dashes. A chat left open and silent can age out of the active count. The Codex cost estimate uses observed tokens at standard API rates for supported models, and may be partial. Chat titles are screened before display. When a safe title is unavailable, the panel uses an agent nickname or short chat ID.
 

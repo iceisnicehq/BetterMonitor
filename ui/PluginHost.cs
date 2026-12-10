@@ -332,7 +332,7 @@ namespace BetterMonitor
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
-        [DllImport("user32.dll")] private static extern uint GetTickCount();
+        [DllImport("kernel32.dll")] private static extern uint GetTickCount();
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
