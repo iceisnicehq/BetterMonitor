@@ -30,6 +30,7 @@ jobs:
           try { ./tests/native/run.ps1 -Archive portable/BetterMonitor-TrafficMonitor-x64.zip *> $log }
           catch {
             Get-Content $log -Tail 16
+            Get-Content $log | Where-Object { $_ -match '^(HOVER phase=|CURSOR=|WINDOW pid=)' } | Select-Object -First 8 | ForEach-Object { Write-Output "::notice title=Hover diagnostics::$_" }
             $failure = Get-Content $log | Where-Object { $_ -match '^FAIL:' } | Select-Object -Last 1
             if ($failure) { Write-Output "::error title=Native hover check::$failure" }
             throw

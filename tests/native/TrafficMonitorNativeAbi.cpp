@@ -229,6 +229,18 @@ void dump_windows() {
     EnumWindows(dump_window, 0);
 }
 
+void dump_hover_state(const wchar_t* phase) {
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    HWND under = WindowFromPoint(cursor);
+    wchar_t underClass[128]{};
+    if (under) GetClassNameW(under, underClass, static_cast<int>(std::size(underClass)));
+    std::fwprintf(stderr, L"HOVER phase=%ls cursor=%ld,%ld under=%p/%ls host=%p tooltip=%p tooltipVisible=%d popup=%p popupVisible=%d\n",
+        phase, cursor.x, cursor.y, under, underClass, g_hostWindow, g_nativeTooltip,
+        g_nativeTooltip && IsWindowVisible(g_nativeTooltip), companion_window(kPopupTitle), popup_visible());
+    dump_windows();
+}
+
 std::vector<DWORD> child_companions() {
     std::vector<DWORD> result;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -603,13 +615,23 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
     HANDLE companion = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, companionPid);
     if (!companion) { DestroyWindow(window); FreeLibrary(library); fail(L"Could not open the harness-owned companion process for exit verification."); }
 
-    move_to_neighbor(window);
-    if (!wait_until(native_tooltip_visible, 2000)) {
+    // Warm the actual helper/collector and verify the popup lifecycle before
+    // using short native-tooltip deadlines. CI startup can take several seconds.
+    move_to_agent(window);
+    if (!wait_until(popup_visible, 12000)) {
+        dump_hover_state(L"warm-agent-open");
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"Natural mouse relaying did not show the native tooltip over a neighboring system reading.");
+        fail(L"The warmed helper did not open on the initial agent hover.");
+    }
+    move_to_neighbor(window);
+    if (!wait_until(popup_hidden, 6000) || !wait_until(native_tooltip_visible, 2000)) {
+        dump_hover_state(L"warm-neighbor-return");
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"The warmed helper did not dismiss and restore the native tooltip over a neighboring reading.");
     }
     move_to_agent(window);
     if (!wait_until(native_tooltip_hidden, 2000)) {
+        dump_hover_state(L"neighbor-to-agent-tooltip");
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"The visible native tooltip stayed open after entering an agent row.");
     }
