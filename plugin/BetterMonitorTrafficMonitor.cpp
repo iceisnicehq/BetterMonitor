@@ -147,9 +147,11 @@ std::wstring make_mapping_name(DWORD pid) {
     GUID guid{};
     if (FAILED(CoCreateGuid(&guid))) return {};
     wchar_t text[64]{};
-    if (!StringFromGUID2(guid, text, static_cast<int>(std::size(text)))) return {};
+    const int written = StringFromGUID2(guid, text, static_cast<int>(std::size(text)));
+    if (written <= 1) return {};
     std::wstring name = L"Local\\BetterMonitorTM-" + std::to_wstring(pid) + L"-";
-    for (const wchar_t ch : text) {
+    for (int i = 0; i < written - 1; ++i) {
+        const wchar_t ch = text[i];
         if (ch != L'{' && ch != L'}') name.push_back(ch);
     }
     return name;
@@ -245,15 +247,24 @@ public:
         const int hostDpi = dpi_taskbar(dc);
         const int cachedHeight = kind == ItemKind::Status ? statusHeight_.load(std::memory_order_relaxed) : 0;
         const bool cacheValid = cachedHeight > 0 && statusDpi_.load(std::memory_order_relaxed) == hostDpi;
+        const int cachedQuotaHeight = kind == ItemKind::Quota ? quotaHeight_.load(std::memory_order_relaxed) : 0;
+        const bool quotaCacheValid = cachedQuotaHeight > 0 && quotaDpi_.load(std::memory_order_relaxed) == hostDpi;
         auto selected = select_plugin_font(dc, font, hostDpi,
                                            cacheValid ? cachedHeight - dip_px(dc, 1) : 0);
+        bool stackedLayout = cacheValid && statusStacked_.load(std::memory_order_relaxed);
+        if (kind == ItemKind::Status && stackedLayout) {
+            TEXTMETRICW tm{};
+            GetTextMetricsW(dc, &tm);
+            stackedLayout = cachedHeight >= dip_px(dc, 28) &&
+                            tm.tmHeight - tm.tmInternalLeading <= cachedHeight / 2;
+        }
         const int pad = dip_px(dc, setting(104, 0, 48, 4));
         const int gap = dip_px(dc, setting(108, 0, 48, 4));
         SIZE text{};
         if (kind == ItemKind::Quota) {
             const std::wstring value = L"100%";
             GetTextExtentPoint32W(dc, value.c_str(), static_cast<int>(value.size()), &text);
-            const int diameter = std::max(12, dip_px(dc, 20));
+            const int diameter = cached_ring_diameter(dc, quotaCacheValid ? cachedQuotaHeight : 0);
             return pad * 2 + diameter + gap + text.cx;
         }
         const int count = read_value(100);
@@ -275,7 +286,7 @@ public:
         GetTextExtentPoint32W(dc, L"999 active", 10, &activeSample);
         const int rightColumn = std::max({static_cast<int>(percentSize.cx), static_cast<int>(activeSize.cx), static_cast<int>(activeSample.cx)});
         int content = rightColumn;
-        if (!cacheValid || !statusStacked_.load(std::memory_order_relaxed)) {
+        if (!stackedLayout) {
             SIZE fallbackSize{};
             const std::wstring fallback = L"100% / 999 active";
             GetTextExtentPoint32W(dc, fallback.c_str(), static_cast<int>(fallback.size()), &fallbackSize);
@@ -284,7 +295,7 @@ public:
             GetTextExtentPoint32W(dc, actualFallback.c_str(), static_cast<int>(actualFallback.size()), &actualFallbackSize);
             content = std::max({content, static_cast<int>(fallbackSize.cx), static_cast<int>(actualFallbackSize.cx)});
         }
-        const int diameter = std::max(12, dip_px(dc, 20));
+        const int diameter = cached_ring_diameter(dc, cacheValid ? cachedHeight : 0);
         return pad * 2 + diameter + gap + content;
     }
     static std::wstring active_label(int count) {
@@ -309,6 +320,10 @@ public:
         return hostDpi > 0 ? hostDpi : (dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96);
     }
     int dip_px(HDC dc, int dips) const { return MulDiv(dips, std::max(1, dpi_taskbar(dc)), 96); }
+    int cached_ring_diameter(HDC dc, int h) const {
+        const int preferred = dip_px(dc, 20);
+        return h > 0 ? std::max(8, std::min(preferred, h - dip_px(dc, 2))) : preferred;
+    }
     bool animations() const { return setting(116, 0, 1, 1) != 0; }
     int remaining() const { return read_value(96); }
     int active_count() const { return read_value(100); }
@@ -392,6 +407,8 @@ private:
     std::atomic<int> statusHeight_{0};
     std::atomic<bool> statusStacked_{false};
     std::atomic<int> statusDpi_{0};
+    std::atomic<int> quotaHeight_{0};
+    std::atomic<int> quotaDpi_{0};
     std::atomic<COLORREF> textColor_{RGB(255,255,255)};
 };
 
@@ -523,8 +540,12 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         statusDpi_.store(dpi_taskbar(dc), std::memory_order_relaxed);
         statusStacked_.store(statusCanStack, std::memory_order_relaxed);
     }
+    if (item.kind_ == ItemKind::Quota && taskbarPaint_.load(std::memory_order_relaxed)) {
+        quotaHeight_.store(h, std::memory_order_relaxed);
+        quotaDpi_.store(dpi_taskbar(dc), std::memory_order_relaxed);
+    }
     if (item.kind_ != ItemKind::Active) {
-        const int diameter = std::max(12, dip_px(dc, 20));
+        const int diameter = cached_ring_diameter(dc, h);
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
         const int percent = remaining();

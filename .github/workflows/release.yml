@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release.yml'
+      - 'tests/test-official-host.ps1'
       - 'portable/BetterMonitor-win-x64.zip'
       - 'portable/BetterMonitor-TrafficMonitor-x64.zip'
   workflow_dispatch:
