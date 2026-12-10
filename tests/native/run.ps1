@@ -1,7 +1,7 @@
 # Build and run the standalone native ABI host against the packaged plugin.
 [CmdletBinding()]
 param(
-    [string]$Archive = 'dist/v0.3.0/BetterMonitor-TrafficMonitor-x64.zip',
+    [string]$Archive = 'dist/v0.4.0/BetterMonitor-TrafficMonitor-x64.zip',
     [switch]$KeepRunDirectory,
     [switch]$CompileOnly
 )
@@ -44,7 +44,7 @@ try {
     $headerDir = Join-Path $repo 'plugin/vendor'
     $compilerArgs = @(
         '/nologo', '/std:c++17', '/EHsc', '/MT', '/O2', '/W4', '/utf-8',
-        "/I$headerDir", "/Fo$hostObject", "/Fe$hostExe", $hostSource, 'user32.lib', 'gdi32.lib'
+        "/I$headerDir", "/Fo$hostObject", "/Fe$hostExe", $hostSource, 'user32.lib', 'gdi32.lib', 'comctl32.lib'
     )
     & cl.exe @compilerArgs
     if ($LASTEXITCODE) { throw 'Native ABI harness compilation failed.' }
@@ -103,7 +103,7 @@ try {
         Providers = @('codex')
         Roots = @{ codex = $codexHome }
         IntervalMs = 1000
-        HoverDelayMs = 80
+        HoverDelayMs = 600
         PluginAgentPadding = 4
         PluginAgentGap = 4
         PluginFontSizePt = 0

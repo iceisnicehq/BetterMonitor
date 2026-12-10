@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <commctrl.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -51,6 +52,7 @@ struct TestState {
 TestState g_test;
 DWORD g_companionPid{};
 HWND g_hostWindow{};
+HWND g_nativeTooltip{};
 bool g_cursorMotionBlocked{};
 std::wstring g_bitmapPath;
 HBRUSH g_backgroundBrush{};
@@ -111,6 +113,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, 1);
+        if (g_nativeTooltip) { DestroyWindow(g_nativeTooltip); g_nativeTooltip = nullptr; }
         if (g_backgroundBrush) { DeleteObject(g_backgroundBrush); g_backgroundBrush = nullptr; }
         if (g_hostFont) { DeleteObject(g_hostFont); g_hostFont = nullptr; }
         PostQuitMessage(0);
@@ -172,9 +175,29 @@ bool window_visible_with_title(const wchar_t* title) {
 
 bool popup_visible() { return window_visible_with_title(kPopupTitle); }
 bool options_visible() { return window_visible_with_title(kOptionsTitle); }
+bool native_tooltip_hidden() { return g_nativeTooltip && !IsWindowVisible(g_nativeTooltip); }
+bool native_tooltip_visible() { return g_nativeTooltip && IsWindowVisible(g_nativeTooltip); }
 bool popup_hidden() {
     HWND hwnd = companion_window(kPopupTitle);
     return !hwnd || !IsWindowVisible(hwnd);
+}
+bool pointer_over_popup() {
+    HWND popup = companion_window(kPopupTitle);
+    POINT cursor{};
+    if (!popup || !IsWindowVisible(popup) || !GetCursorPos(&cursor)) return false;
+    HWND under = WindowFromPoint(cursor);
+    return under && GetAncestor(under, GA_ROOT) == popup;
+}
+bool popup_has_expected_size() {
+    HWND hwnd = companion_window(kPopupTitle);
+    RECT rect{};
+    if (!hwnd || !GetWindowRect(hwnd, &rect)) return false;
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    const int dpi = static_cast<int>(GetDpiForWindow(hwnd));
+    const int expectedWidth = MulDiv(368, dpi > 0 ? dpi : 96, 96);
+    std::wprintf(L"Native popup size: %d x %d pixels\n", width, height);
+    return width >= expectedWidth - 8 && width <= expectedWidth + 24 && height >= 220 && height <= MulDiv(500, dpi > 0 ? dpi : 96, 96);
 }
 
 BOOL CALLBACK dump_window(HWND hwnd, LPARAM) {
@@ -349,6 +372,32 @@ bool make_host_window(HINSTANCE instance, HWND* hwnd) {
     SetTimer(*hwnd, 1, 200, nullptr);
     ShowWindow(*hwnd, SW_SHOWNOACTIVATE);
     UpdateWindow(*hwnd);
+    INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_WIN95_CLASSES };
+    if (!InitCommonControlsEx(&controls)) {
+        std::fwprintf(stderr, L"InitCommonControlsEx failed: %lu\n", GetLastError());
+        return false;
+    }
+    g_nativeTooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+        WS_POPUP | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+        *hwnd, nullptr, instance, nullptr);
+    if (!g_nativeTooltip) {
+        std::fwprintf(stderr, L"CreateWindowExW tooltips_class32 failed: %lu\n", GetLastError());
+        return false;
+    }
+    TOOLINFOW tool{};
+    tool.cbSize = TTTOOLINFOW_V1_SIZE;
+    tool.uFlags = TTF_SUBCLASS;
+    tool.hwnd = *hwnd;
+    tool.uId = 1;
+    GetClientRect(*hwnd, &tool.rect);
+    tool.lpszText = const_cast<LPWSTR>(L"Native network and system readings");
+    if (!SendMessageW(g_nativeTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool))) {
+        std::fwprintf(stderr, L"TTM_ADDTOOLW failed: %lu cbSize=%u sizeof=%zu flags=%u hwnd=%p id=%p\n",
+            GetLastError(), tool.cbSize, sizeof(tool), tool.uFlags, tool.hwnd, reinterpret_cast<void*>(tool.uId));
+        DestroyWindow(g_nativeTooltip); g_nativeTooltip = nullptr;
+        return false;
+    }
+    SendMessageW(g_nativeTooltip, TTM_SETDELAYTIME, TTDT_INITIAL, 100);
     return true;
 }
 
@@ -388,6 +437,7 @@ void position_host_under_stationary_cursor(HWND hwnd, int clientX, int clientY) 
     }
     InvalidateRect(hwnd, nullptr, FALSE);
     UpdateWindow(hwnd);
+    if (g_test.plugin) g_test.plugin->DataRequired();
     if (WindowFromPoint(cursor) != hwnd) fail(L"The test host is not the topmost window under the stationary cursor.");
 }
 
@@ -449,11 +499,63 @@ void move_to_agent(HWND hwnd) {
 }
 
 void move_to_neighbor(HWND hwnd) {
+    if (g_cursorMotionBlocked) {
+        HWND popup = companion_window(kPopupTitle);
+        RECT rect{}; POINT cursor{};
+        if (popup && GetWindowRect(popup, &rect) && GetCursorPos(&cursor)) {
+            int width = rect.right - rect.left, height = rect.bottom - rect.top;
+            int left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            int right = left + GetSystemMetrics(SM_CXVIRTUALSCREEN), bottom = top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            int x = cursor.x < (left + right) / 2 ? right - width : left;
+            int y = cursor.y < (top + bottom) / 2 ? bottom - height : top;
+            SetWindowPos(popup, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
     POINT point{72, 26};
     if (!ClientToScreen(hwnd, &point)) fail(L"Could not convert the neighboring item position to screen coordinates.");
     set_cursor(point);
     if (g_cursorMotionBlocked) position_host_under_stationary_cursor(hwnd, 72, 26);
+    if (g_test.plugin) g_test.plugin->DataRequired();
     InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void click_agent_item(HWND hwnd) {
+    for (const auto& slot : g_test.items) {
+        if (equal_id(slot.id, L"bm_agents_status")) {
+            slot.item->OnMouseEvent(IPluginItem::MT_LCLICKED, g_test.agentLeft + 8,
+                g_test.agentTop + 16, hwnd, IPluginItem::MF_TASKBAR_WND);
+            return;
+        }
+    }
+    fail(L"Could not find the combined agent item to click.");
+}
+
+void nudge_cursor_inside_agent(HWND hwnd) {
+    POINT point{g_test.agentLeft + 20, g_test.agentTop + (g_test.combined ? 24 : 12)};
+    if (!ClientToScreen(hwnd, &point)) fail(L"Could not locate the agent item for a native tooltip reschedule.");
+    set_cursor(point);
+    set_cursor(POINT{ point.x + 2, point.y });
+    set_cursor(point);
+}
+
+void move_into_popup() {
+    HWND popup = companion_window(kPopupTitle);
+    RECT rect{};
+    if (!popup || !GetWindowRect(popup, &rect)) fail(L"Could not measure the open agent popup.");
+    POINT center{rect.left + (rect.right - rect.left) / 2, rect.top + (rect.bottom - rect.top) / 2};
+    if (g_cursorMotionBlocked) {
+        POINT cursor{}; GetCursorPos(&cursor);
+        if (!SetWindowPos(popup, HWND_TOPMOST, cursor.x - (rect.right - rect.left) / 2,
+            cursor.y - (rect.bottom - rect.top) / 2, rect.right - rect.left, rect.bottom - rect.top,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW)) fail(L"Could not place the test-owned popup under the stationary cursor.");
+    } else set_cursor(center);
+    if (!wait_until(pointer_over_popup, 1200)) fail(L"The cursor did not physically enter the popup window.");
+    const ULONGLONG deadline = GetTickCount64() + 500;
+    while (GetTickCount64() < deadline) {
+        pump_messages();
+        if (!popup_visible()) fail(L"The agent popup did not stay open while the pointer rested inside it.");
+        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
 }
 
 void close_options_window() {
@@ -473,6 +575,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
     if (!getPlugin) { FreeLibrary(library); fail(L"TMPluginGetInstance export is missing."); }
     ITMPlugin* plugin = getPlugin();
     if (!plugin || plugin->GetAPIVersion() != 7) { FreeLibrary(library); fail(L"Plugin API version is not the official version 7 ABI."); }
+    g_test.plugin = plugin;
 
     TestTrafficMonitor host;
     plugin->OnInitialize(&host);
@@ -500,12 +603,33 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
     HANDLE companion = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, companionPid);
     if (!companion) { DestroyWindow(window); FreeLibrary(library); fail(L"Could not open the harness-owned companion process for exit verification."); }
 
+    move_to_neighbor(window);
+    if (!wait_until(native_tooltip_visible, 2000)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"Natural mouse relaying did not show the native tooltip over a neighboring system reading.");
+    }
     move_to_agent(window);
+    if (!wait_until(native_tooltip_hidden, 2000)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"The visible native tooltip stayed open after entering an agent row.");
+    }
     if (!wait_until(popup_visible, 12000)) {
         dump_windows();
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"Moving the mouse over an agent row did not open the packaged companion popup.");
     }
+    nudge_cursor_inside_agent(window);
+    if (wait_until(native_tooltip_visible, 600)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"A new native tooltip appeared after natural mouse relaying inside the agent row.");
+    }
+    if (!popup_has_expected_size()) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"The native popup was not sized to its rounded agent content.");
+    }
+    click_agent_item(window);
+    plugin->DataRequired();
+    move_into_popup();
     const ULONGLONG frameDeadline = GetTickCount64() + 1800;
     while (GetTickCount64() < frameDeadline) {
         pump_messages();
@@ -524,6 +648,10 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"Moving the mouse from an agent row to the neighboring non-agent item did not dismiss the popup.");
     }
+    if (!wait_until(native_tooltip_visible, 2000)) {
+        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
+        fail(L"The native TrafficMonitor tooltip did not resume over a neighboring system reading.");
+    }
     move_to_agent(window);
     if (!wait_until(popup_visible, 12000)) {
         dump_windows();
@@ -541,7 +669,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
 
     std::wprintf(L"Native ABI passed: API 7; item IDs:");
     for (const auto& slot : g_test.items) std::wprintf(L" %ls", slot.id.c_str());
-    std::wprintf(L"; helper=%lu; hover open/dismiss/reopen; options opened.\n", companionPid);
+    std::wprintf(L"; helper=%lu; hover open, pane transit, click without latch, dismiss, native tooltip restore, reopen; options opened.\n", companionPid);
     std::fflush(stdout);
 
     DestroyWindow(window);

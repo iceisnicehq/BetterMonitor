@@ -25,7 +25,16 @@ jobs:
           persist-credentials: false
       - name: Check native drawing, hover and plugin options
         shell: pwsh
-        run: ./tests/native/run.ps1 -Archive portable/BetterMonitor-TrafficMonitor-x64.zip
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'native-hover.log'
+          try { ./tests/native/run.ps1 -Archive portable/BetterMonitor-TrafficMonitor-x64.zip *> $log }
+          catch {
+            Get-Content $log -Tail 16
+            $failure = Get-Content $log | Where-Object { $_ -match '^FAIL:' } | Select-Object -Last 1
+            if ($failure) { Write-Output "::error title=Native hover check::$failure" }
+            throw
+          }
+          Get-Content $log -Tail 5
       - name: Exercise the packaged plugin in the official Windows host
         id: smoke
         shell: pwsh
