@@ -1,10 +1,19 @@
-# Build the portable x64 package with Rust and the Windows .NET Framework compiler.
+# Build BetterMonitor and the TrafficMonitor x64 plugin release package.
 [CmdletBinding()]
-param([switch]$Test, [string]$OutputDirectory = 'dist')
+param(
+    [switch]$Test,
+    [string]$OutputDirectory = 'dist/v0.3.0'
+)
+
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $target = 'x86_64-pc-windows-msvc'
+    $out = [System.IO.Path]::GetFullPath(
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+    )
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+
     if ($Test) {
         cargo test --locked --target $target
         if ($LASTEXITCODE) { throw 'Rust tests failed.' }
@@ -13,18 +22,22 @@ try {
     if ($LASTEXITCODE) { throw 'Rust build failed.' }
 
     $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-    $out = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
-    New-Item -ItemType Directory -Force -Path $out | Out-Null
-    $references = @('System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.Web.Extensions.dll',
-                    'System.Xaml.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll',
-                    'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll')
-    $argsCsc = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/utf8output',
-                 '/codepage:65001', '/win32manifest:ui/app.manifest', '/resource:assets/openai.svg,BetterMonitor.OpenAi.svg',
-                 "/out:$out\BetterMonitor.exe")
+    $references = @(
+        'System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.Web.Extensions.dll',
+        'System.Xaml.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll',
+        'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll'
+    )
+    $ui = Join-Path $out 'BetterMonitor.exe'
+    $argsCsc = @(
+        '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/utf8output',
+        '/codepage:65001', '/win32manifest:ui/app.manifest',
+        '/resource:assets/openai.svg,BetterMonitor.OpenAi.svg', "/out:$ui"
+    )
     $argsCsc += $references | ForEach-Object { "/reference:$(Join-Path $framework $_)" }
     $argsCsc += Get-ChildItem -LiteralPath 'ui' -Filter '*.cs' | ForEach-Object { $_.FullName }
     & (Join-Path $framework 'csc.exe') @argsCsc
     if ($LASTEXITCODE) { throw 'Windows UI build failed.' }
+
     if ($Test) {
         $check = Join-Path $PSScriptRoot 'target/preferences-alerts-test.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$check" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll ui\Preferences.cs ui\Alerts.cs tests\PreferencesAndAlerts.cs
@@ -33,11 +46,43 @@ try {
         if ($LASTEXITCODE) { throw 'Settings or alert check failed.' }
     }
 
-    Copy-Item -LiteralPath "target/$target/release/bettermonitor-engine.exe" -Destination $out
-    Copy-Item -LiteralPath 'README.md', 'NOTICE.md' -Destination $out
-    $entries = 'BetterMonitor.exe','bettermonitor-engine.exe','README.md','NOTICE.md' | ForEach-Object { Join-Path $out $_ }
-    Compress-Archive -LiteralPath $entries -DestinationPath "$out/BetterMonitor-win-x64.zip" -Force
-    Write-Output "$out/BetterMonitor-win-x64.zip"
+    Copy-Item -LiteralPath "target/$target/release/bettermonitor-engine.exe" -Destination (Join-Path $out 'bettermonitor-engine.exe') -Force
+    Copy-Item -LiteralPath 'README.md', 'NOTICE.md' -Destination $out -Force
+    Copy-Item -LiteralPath 'plugin/vendor/LICENSE' -Destination (Join-Path $out 'LICENSE-TrafficMonitor.txt') -Force
+
+    & (Join-Path $PSScriptRoot 'tools/build-plugin.ps1') -OutputDirectory $out
+    if ($LASTEXITCODE) { throw 'TrafficMonitor plugin build failed.' }
+
+    $zip = Join-Path $out 'BetterMonitor-TrafficMonitor-x64.zip'
+    $outFull = [System.IO.Path]::GetFullPath($out).TrimEnd('\')
+    $package = Join-Path $out ('.package-' + [Guid]::NewGuid().ToString('N'))
+    $packageFull = [System.IO.Path]::GetFullPath($package)
+    $packageParent = [System.IO.Path]::GetDirectoryName($packageFull).TrimEnd('\')
+    if (-not [string]::Equals($packageParent, $outFull, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Package staging path is not a direct child of the output directory: $packageFull"
+    }
+    if (Test-Path -LiteralPath $packageFull) { throw "Refusing to overwrite package staging directory: $packageFull" }
+    $stageCreated = $false
+    try {
+        $pluginDir = Join-Path $package 'plugins/BetterMonitor'
+        New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
+        $stageCreated = $true
+        Copy-Item -LiteralPath (Join-Path $out 'BetterMonitor.exe'), (Join-Path $out 'bettermonitor-engine.exe') -Destination $pluginDir
+        Copy-Item -LiteralPath (Join-Path $out 'plugins/BetterMonitorAgents.dll') -Destination (Join-Path $package 'plugins')
+        Copy-Item -LiteralPath (Join-Path $out 'README.md'), (Join-Path $out 'NOTICE.md') -Destination $package
+        Copy-Item -LiteralPath 'plugin/vendor/LICENSE' -Destination (Join-Path $package 'LICENSE')
+
+        Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force
+    } finally {
+        if ($stageCreated -and [string]::Equals(
+            [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($package)).TrimEnd('\'),
+            $outFull,
+            [StringComparison]::OrdinalIgnoreCase
+        )) {
+            Remove-Item -LiteralPath $packageFull -Recurse -Force
+        }
+    }
+    Write-Output $zip
 } finally {
     Pop-Location
 }

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'portable/BetterMonitor-win-x64.zip'
+      - 'portable/BetterMonitor-TrafficMonitor-x64.zip'
   workflow_dispatch:
 permissions:
   contents: write
@@ -20,6 +21,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Exercise the packaged plugin in the official Windows host
+        id: smoke
+        shell: pwsh
+        run: |
+          ./tests/test-official-host.ps1
+          "hash=$((Get-FileHash portable/BetterMonitor-win-x64.zip).Hash)" >> $env:GITHUB_OUTPUT
       - name: Locate the immutable release input
         id: source
         shell: pwsh
@@ -47,19 +54,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.source.outputs.tag }}
+          TESTED_HASH: ${{ steps.smoke.outputs.hash }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Select-String '^version = "([^"]+)"$' Cargo.toml | Select-Object -First 1).Matches.Groups[1].Value
           if ($env:TAG -ne "v$version") { throw 'Tag and Cargo.toml version differ' }
           $archive = 'portable/BetterMonitor-win-x64.zip'
+          $addon = 'portable/BetterMonitor-TrafficMonitor-x64.zip'
+          if ((Get-FileHash $archive).Hash -ne $env:TESTED_HASH) { ./tests/test-official-host.ps1 -Archive $archive }
           $notes = "docs/releases/$env:TAG.md"
           $check = Join-Path $env:RUNNER_TEMP 'release-check'
           Expand-Archive -LiteralPath $archive -DestinationPath $check
-          $ui = Get-Item -LiteralPath "$check/BetterMonitor.exe"
+          $pluginDir = Join-Path $check 'TrafficMonitor/plugins'
+          $ui = Get-Item -LiteralPath "$pluginDir/BetterMonitor/BetterMonitor.exe"
           if ($ui.VersionInfo.FileVersion -ne "$version.0") { throw 'UI version mismatch' }
-          $reported = & "$check/bettermonitor-engine.exe" --version
+          $reported = & "$pluginDir/BetterMonitor/bettermonitor-engine.exe" --version
           if ($LASTEXITCODE -ne 0 -or $reported -ne "bettermonitor-engine $version") { throw 'Collector version mismatch' }
-          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  BetterMonitor-win-x64.zip" | Set-Content -Encoding ascii "$archive.sha256"
-          gh release create $env:TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "BetterMonitor $env:TAG" --notes-file $notes
+          Expand-Archive -LiteralPath $addon -DestinationPath "$check/addon"
+          foreach ($file in 'BetterMonitorAgents.dll','BetterMonitor/BetterMonitor.exe','BetterMonitor/bettermonitor-engine.exe') {
+            if ((Get-FileHash "$pluginDir/$file").Hash -ne (Get-FileHash "$check/addon/plugins/$file").Hash) { throw "Package mismatch: $file" }
+          }
+          foreach ($asset in $archive,$addon) {
+            $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $asset)" | Set-Content -Encoding ascii "$asset.sha256"
+          }
+          gh release create $env:TAG $archive "$archive.sha256" $addon "$addon.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "BetterMonitor $env:TAG for TrafficMonitor" --notes-file $notes
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed' }

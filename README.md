@@ -1,81 +1,74 @@
-# BetterMonitor for Windows
+# BetterMonitor Agents for TrafficMonitor
 
-BetterMonitor puts system performance and local coding-agent usage in the Windows notification area. Keep it in the tray, place a compact strip on the taskbar, or drag a floating monitor to your preferred position.
+TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native **Agent status** item with a quota ring, the percentage remaining and the number of active agents. Hover over the item to see usage details. The taskbar item draws directly onto TrafficMonitor's surface and follows its font and text color.
 
-**[Download the latest portable Windows x64 release](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-win-x64.zip)** · [All releases and checksums](https://github.com/iceisnicehq/BetterMonitor/releases)
+## Download
 
-![Compact Windows taskbar strip with sample system and agent readings](https://raw.githubusercontent.com/iceisnicehq/BetterMonitor/v0.2.0/docs/images/taskbar-strip.png)
-
-[Settings preview](https://github.com/iceisnicehq/BetterMonitor/blob/v0.2.0/docs/images/settings.png) · [Agent dashboard preview with sample data](https://github.com/iceisnicehq/BetterMonitor/blob/v0.2.0/docs/images/agents.png)
-
-## Install or update
-
-1. Download **BetterMonitor-win-x64.zip** from Releases.
-2. Extract **all** the files into a folder you can keep. The two executables belong together.
-3. Run **BetterMonitor.exe**. On the first launch, Settings opens and the BetterMonitor icon appears in the notification area. Windows may put the icon under the **^** overflow arrow.
-4. Choose a placement in **Appearance**, select the providers you want in **Agents**, then save. Codex is enabled initially.
-
-Requires Windows 10 or 11 x64 with .NET Framework 4.8. The app runs under your Windows account. The Rust worker runs in the background.
-
-To update, quit the old copy before starting the new one. In **v0.1.0**, right-click the taskbar strip and choose **Exit**. In **v0.2.0**, use the notification icon's **Exit** command or **Quit BetterMonitor** in Settings. If the old strip is inaccessible, use Task Manager to end **BetterMonitor.exe**. You can unzip an update into a fresh folder and keep your saved preferences.
-
-## Everyday controls
-
-| What you want | Where to find it |
+| Choose this if… | Portable Windows x64 download |
 |---|---|
-| Open the dashboard | Click the BetterMonitor notification icon. |
-| Change settings or quit | Right-click the notification icon. Closing the Settings window leaves the monitor running. |
-| Choose where it appears | In **Appearance**, choose tray only, taskbar, or floating. Unlock the strip before dragging it. |
-| Open Task Manager | Double-click the system readings on the strip. |
-| Change what is visible | Toggle network, CPU, memory, GPU, disk, agent indicators, usage history, and estimated cost in **Appearance**. Adjust strip size from 80% to 150%. |
-| Change interaction and update speed | Adjust the sampling interval, hover behavior, hover delay, and animation settings. |
-| Choose agents or custom data locations | In **Agents**, enable providers individually. Leave them all off for system-only monitoring. |
+| You already have TrafficMonitor and want to keep your setup | [Plugin only](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-TrafficMonitor-x64.zip) |
+| You want a ready-to-run copy with the taskbar layout configured | [TrafficMonitor with the plugin](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-win-x64.zip) |
 
-Taskbar placement uses the primary horizontal taskbar. As an overlay it shares space with pinned apps and other utilities. Floating and tray-only modes work independently of that space.
+Both downloads include the same plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
 
-## Notifications
+## Install
 
-Open **Settings → Alerts**. The initial memory threshold is **95%**. Set a threshold for memory, CPU, GPU, or disk, choose how long a reading must stay high, and set a cooldown between alerts. Set a threshold to **0** to disable that alert. Use the test notification to check Windows delivery.
+**Existing TrafficMonitor V1.86 x64 (standard or Lite)**
 
-Alerts continue in tray-only mode. After an alert, usage must fall at least three percentage points below its threshold (down to zero for a low threshold) before the next episode can notify. Windows notification settings and Do Not Disturb can affect banner visibility.
+1. From TrafficMonitor's tray menu, choose **Exit**.
+2. Extract the plugin-only ZIP, then copy its **plugins** folder into the folder containing your existing **TrafficMonitor.exe**. Merge the folders. The DLL should end up at `plugins\BetterMonitorAgents.dll`, with its two helper executables in `plugins\BetterMonitor\`.
+3. Start **TrafficMonitor.exe**. In the taskbar window's **Display settings**, enable **Agent status** and place it after the system readings. The separate quota and count items are also available if you prefer a different arrangement.
 
-## Agent data
+**New portable copy**
 
-| Provider | Local data and coverage |
+1. Extract the complete ZIP into a writable folder such as Downloads. Open the extracted folder before launching.
+2. Exit any other running TrafficMonitor copy, then run **TrafficMonitor\TrafficMonitor.exe**. TrafficMonitor permits one instance per Windows session.
+3. The included preset uses the native notification icon and a transparent two-row taskbar display with **11 pt Segoe UI**. Upload/download, CPU/RAM, GPU/disk and agent status sit in four columns. GPU and disk availability depends on the device's Windows counters.
+
+If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In v0.1, right-click its strip and choose **Exit**. TrafficMonitor starts and stops the new agent helper automatically.
+
+## Font, spacing and behavior
+
+| Setting | Where to change it |
 |---|---|
-| **Codex** | Reads rollout events in `CODEX_HOME` or `%USERPROFILE%\.codex`. Shows reported plan, remaining quota, reset dates and countdowns, recent history, and active local chats with model and reasoning effort. Resolves chat names from the read-only local state database, with a nickname or short ID as fallback. |
-| **Claude Code** | Reads project JSONL under `%USERPROFILE%\.claude\projects`. Assistant records supply token counts and model information. A fresh local Claude Desktop usage-history file can also supply five-hour and weekly allowance percentages for the default data location. |
-| **GitHub Copilot CLI** | Reads `%USERPROFILE%\.copilot\session-state\<session>\events.jsonl`. Totals come from observed session shutdowns and are attributed to the day of the shutdown. An unfinished session may still have unreported tokens. |
-| **Cursor** | Reads agent transcripts under `%USERPROFILE%\.cursor\projects`. Metered replies can supply token counts. Transcript formats without usage fields have no measured total. |
-| **OpenCode** | Reads observed assistant-message token counts from its local SQLite database. Supports v1 and v2 layouts and uses the v2 table on an upgraded database. Forks can contain copied messages. Select the directory containing `opencode.db` when using a custom data root. |
+| Text size and typeface across the strip | TrafficMonitor **Options → Taskbar Window Settings → Choose Font**. |
+| Background | Enable **Background transparent** in the same page. |
+| Space between columns or rows | Set TrafficMonitor's **Item spacing** and **Vertical Margin**. |
+| Which items appear and their order | Open TrafficMonitor's taskbar **Display settings**. With the six system readings enabled, putting **Agent status** last gives the ring the full two-row height. |
+| Padding around the agent item, icon-to-text gap, or an agent-only font size | Open **BetterMonitor** in TrafficMonitor's **Plug-in Manage** dialog and choose its options. Font size **0** inherits the host font. The plugin also supports its own hover delay and activity animation settings. |
+| Memory notifications and double-click actions | Use TrafficMonitor's own options. The complete package presets the RAM threshold to **95%** and the system-stat double-click action to **Task Manager**. |
 
-Available readings depend on the provider and version. Local token activity and account-wide quota measure different things. A quota snapshot can lag changes on another device. A silent Codex turn ages out of the active count after six minutes. BetterMonitor keeps up to 120 recent Codex allowance observations.
+TrafficMonitor controls the taskbar window's placement, size and notification icon. Use its tray **Exit** command to close the application. Remove the plugin by quitting TrafficMonitor and deleting only `plugins\BetterMonitorAgents.dll` and `plugins\BetterMonitor\`.
 
-The additional providers show local usage where measured. A partial reading covers the records processed so far. OpenCode can show recent activity without an exact running-agent count. BetterMonitor does not request provider credentials.
+## Agent hover
 
-The Codex dollar amount estimates observed tokens at standard API rates for GPT-6.2 Astra and Sol. A partial estimate can omit older events or unpriced models. Subscription billing follows your plan. [OpenAI API pricing](https://developers.openai.com/api/docs/pricing)
+Codex is selected on first use. Choose any combination of the five providers and, if needed, their local data folders in the plugin options. Hovering over agent status opens the agent details panel. Click the agent item to pin or dismiss it. The helper collects agent data while TrafficMonitor collects the system readings.
 
-System upload and download readings use bytes per second. Memory uses physical RAM, disk percentage measures activity, and GPU readings depend on counters exposed by the Windows display driver.
+| Provider | What the local data supplies |
+|---|---|
+| **Codex** | Plan, recorded quota windows, local reset dates and countdowns, allowance history, and active chats with model and reasoning effort. Reads `CODEX_HOME` or `%USERPROFILE%\.codex`. |
+| **Claude Code** | Token counts and model from project JSONL. With default paths, fresh Claude Desktop history can also supply five-hour and weekly allowance. |
+| **GitHub Copilot CLI** | Model usage from local session shutdowns. Totals are attributed to the shutdown date. |
+| **Cursor** | Token counts when an agent transcript includes dated, metered replies. |
+| **OpenCode** | Observed assistant-message tokens from its local SQLite database. Supports the v1 and v2 layouts. |
 
-## Storage and removal
+The ring represents the primary Codex window's **remaining** percentage. Missing or expired readings appear as dashes. A chat left open and silent can age out of the active count. The Codex cost estimate uses observed tokens at standard API rates for supported models, and may be partial. Chat titles are screened before display. When a safe title is unavailable, the panel uses an agent nickname or short chat ID.
 
-Preferences and positioning files live under `%LOCALAPPDATA%\BetterMonitor`. The app reads local provider data. To remove it, quit and delete the extracted folder. Delete the BetterMonitor preferences folder if you also want to remove its settings.
+The host can store its settings beside its executable in a writable portable installation. BetterMonitor's provider preferences live in `%LOCALAPPDATA%\BetterMonitor`. [TrafficMonitor's configuration guide](https://github.com/zhongyang219/TrafficMonitor/blob/V1.86/README_en-us.md)
 
-## Build
+## Build on Windows
 
-Install the stable x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The build uses Windows' .NET Framework compiler and WPF libraries.
+Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The plugin links its C++ runtime statically. The helper uses the .NET Framework compiler and WPF libraries supplied with Windows.
 
 ```powershell
 .\build.ps1 -Test
-.\dist\BetterMonitor.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.3.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.3.0/BetterMonitor-win-x64.zip
 ```
 
-The ZIP is written to `dist\BetterMonitor-win-x64.zip`. Use `-OutputDirectory` to build into another directory. For a one-shot collector check, run `.\dist\bettermonitor-engine.exe --once`; its JSON can include local chat titles.
+The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.
 
 ## Credits
 
-* **TrafficMonitor** inspired the two-row Windows system readout and configurable resource alerts. [zhongyang219/TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor)
-* **CodeNotch** inspired the compact agent allowance ring and glanceable status display. [vinzdg/codenotch](https://github.com/vinzdg/codenotch)
-* **Vorssaint Utils** informed the five-provider scope, local activity tracking, usage history, and compact dashboard design. [vorssaint/vorssaint-utils](https://github.com/vorssaint/vorssaint-utils)
-* **ClaudeUsageTray** documented the Windows installer and Store locations for Claude Desktop's usage-history file. [jcyrio/ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray)
-* **Simple Icons** supplied the OpenAI indicator artwork. Attribution and asset license details are in [NOTICE.md](NOTICE.md).
+* **TrafficMonitor** by Zhong Yang supplies the application, taskbar UI, system monitoring, alerts and plugin ABI. The bundled host is the upstream release. Its original license is included. [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) · [V1.86 release](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86)
+* **Vorssaint Utils** informed local agent activity and quota tracking. **CodeNotch** inspired the remaining-allowance ring. [Vorssaint Utils](https://github.com/vorssaint/vorssaint-utils) · [CodeNotch](https://github.com/vinzdg/codenotch)
+* **ClaudeUsageTray** documented Claude Desktop's Windows history locations. **Simple Icons** supplied the OpenAI mark. [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) · [Asset and license details](NOTICE.md)

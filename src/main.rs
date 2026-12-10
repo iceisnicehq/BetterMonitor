@@ -24,8 +24,9 @@ fn main() {
         "--version" | "-V" | "-v" => println!("bettermonitor-engine {}", env!("CARGO_PKG_VERSION")),
         "--once" | "--snapshot" => run_once(),
         "--stream" => run_stream(),
+        "--agents-stream" => run_agents_stream(),
         _ => {
-            eprintln!("Usage: bettermonitor-engine [--stream|--once|--snapshot|--version]");
+            eprintln!("Usage: bettermonitor-engine [--stream|--agents-stream|--once|--snapshot|--version]");
             std::process::exit(2);
         }
     }
@@ -146,6 +147,56 @@ fn run_stream() {
         if let Err(error) = write_frame(&mut out, &frame) {
             if error.kind() != io::ErrorKind::BrokenPipe {
                 eprintln!("Could not write stream frame: {error}");
+            }
+            break;
+        }
+        next += interval;
+        let now = Instant::now();
+        if next > now {
+            thread::sleep(next - now);
+        } else {
+            next = now;
+        }
+    }
+}
+
+/// Stream agent readings for the TrafficMonitor plugin without starting any
+/// system counters. The plugin owns system sampling through TrafficMonitor.
+fn run_agents_stream() {
+    let config = providers::Config::from_env();
+    let interval = config.interval;
+    let (latest, _) = start_provider_worker(config);
+    let stdin_closed = Arc::new(AtomicBool::new(false));
+    let closed = Arc::clone(&stdin_closed);
+    let _ = thread::Builder::new()
+        .name("stdin-watch".to_owned())
+        .spawn(move || {
+            let stdin = io::stdin();
+            let mut input = stdin.lock();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match input.read_line(&mut line) {
+                    Ok(0) | Err(_) => {
+                        closed.store(true, Ordering::Release);
+                        break;
+                    }
+                    Ok(_) => {}
+                }
+            }
+        });
+
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let mut next = Instant::now();
+    loop {
+        if stdin_closed.load(Ordering::Acquire) {
+            break;
+        }
+        let snapshot = read_latest(&latest);
+        let frame = json!({ "system": {}, "codex": snapshot.0, "providers": snapshot.1 });
+        if let Err(error) = write_frame(&mut out, &frame) {
+            if error.kind() != io::ErrorKind::BrokenPipe {
+                eprintln!("Could not write agent stream frame: {error}");
             }
             break;
         }

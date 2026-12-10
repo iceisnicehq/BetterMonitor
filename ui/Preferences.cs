@@ -26,6 +26,9 @@ namespace BetterMonitor
         public Dictionary<string, string> Roots { get; set; }
         public int IntervalMs { get; set; }
         public int HoverDelayMs { get; set; }
+        public int PluginAgentPadding { get; set; }
+        public int PluginAgentGap { get; set; }
+        public int PluginFontSizePt { get; set; }
         public int AlertHoldSeconds { get; set; }
         public int AlertCooldownMinutes { get; set; }
         public Dictionary<string, int> Thresholds { get; set; }
@@ -40,6 +43,7 @@ namespace BetterMonitor
             Providers = new[] { "codex" };
             Roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             IntervalMs = 5000; HoverDelayMs = 350; AlertHoldSeconds = 10; AlertCooldownMinutes = 15;
+            PluginAgentPadding = 4; PluginAgentGap = 4; PluginFontSizePt = 0;
             Thresholds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
             { { "ram", 95 }, { "cpu", 0 }, { "gpu", 0 }, { "disk", 0 } };
         }
@@ -54,6 +58,7 @@ namespace BetterMonitor
                 Placement = Placement, Providers = Providers == null ? new string[0] : (string[])Providers.Clone(),
                 Roots = Roots == null ? new Dictionary<string, string>() : new Dictionary<string, string>(Roots, StringComparer.OrdinalIgnoreCase),
                 IntervalMs = IntervalMs, HoverDelayMs = HoverDelayMs, AlertHoldSeconds = AlertHoldSeconds,
+                PluginAgentPadding = PluginAgentPadding, PluginAgentGap = PluginAgentGap, PluginFontSizePt = PluginFontSizePt,
                 AlertCooldownMinutes = AlertCooldownMinutes,
                 Thresholds = Thresholds == null ? new Dictionary<string, int>() : new Dictionary<string, int>(Thresholds, StringComparer.OrdinalIgnoreCase)
             };
@@ -115,6 +120,9 @@ namespace BetterMonitor
             }
             IntervalMs = Math.Max(1000, Math.Min(10000, IntervalMs == 0 ? 5000 : IntervalMs));
             HoverDelayMs = Math.Max(0, Math.Min(5000, HoverDelayMs));
+            PluginAgentPadding = Math.Max(0, Math.Min(24, PluginAgentPadding));
+            PluginAgentGap = Math.Max(0, Math.Min(24, PluginAgentGap));
+            PluginFontSizePt = Math.Max(0, Math.Min(24, PluginFontSizePt));
             StripScalePercent = Math.Max(80, Math.Min(150, StripScalePercent == 0 ? 100 : StripScalePercent));
             AlertHoldSeconds = Math.Max(0, Math.Min(3600, AlertHoldSeconds));
             AlertCooldownMinutes = Math.Max(0, Math.Min(1440, AlertCooldownMinutes));

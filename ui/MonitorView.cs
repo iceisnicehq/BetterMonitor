@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -35,6 +36,7 @@ namespace BetterMonitor
         private bool _codexSection = true, _panelVisible, _active;
         private double _pulse;
         private double _agentScrollOffset;
+        private bool _pluginMode;
 
         private static readonly Brush Background = BrushOf("#171715");
         private static readonly Brush Surface = BrushOf("#232320");
@@ -111,10 +113,18 @@ namespace BetterMonitor
             Update(null);
         }
 
+        public void SetPluginMode(bool enabled)
+        {
+            _pluginMode = enabled;
+            _systemTab.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+            SetPanelSection(true);
+        }
+
         public void ApplyPreferences(Preferences preferences)
         {
             if (preferences == null) return;
             _preferences = preferences.Clone();
+            _panelRoot.SetValue(TextElement.FontSizeProperty, _preferences.PluginFontSizePt > 0 ? _preferences.PluginFontSizePt * 96.0 / 72.0 : 12.0);
             BuildStripMetrics();
             UpdateActivity();
             if (_panelVisible) RenderPanel();
@@ -187,7 +197,7 @@ namespace BetterMonitor
                 if (!codexEnabled)
                 {
                     Header("AGENTS", "Provider activity");
-                    if (_preferences.ShowAgents) _panelBody.Children.Add(AgentList(null, Arr(_frame, "providers")));
+                    if (_pluginMode || _preferences.ShowAgents) _panelBody.Children.Add(AgentList(null, Arr(_frame, "providers")));
                     else _panelBody.Children.Add(Label("Agent activity is hidden in Appearance settings.", Muted, 10));
                 return;
                 }
@@ -205,7 +215,7 @@ namespace BetterMonitor
                 var details = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 details.Children.Add(Label(Status(codex, primary, rem), Text, 12, true)); details.Children.Add(Label("Primary window · remaining", Muted, 9));
                 Grid.SetColumn(details, 1); summary.Children.Add(details); _panelBody.Children.Add(summary);
-                if (_preferences.ShowGraph)
+                if (_pluginMode || _preferences.ShowGraph)
                 {
                     AddWindow(primary, "Primary window"); AddWindow(secondary, "Secondary window");
                     _panelBody.Children.Add(Label("USAGE TIMELINE", Muted, 9, true));
@@ -213,13 +223,13 @@ namespace BetterMonitor
                     _panelBody.Children.Add(new HistoryChart(history) { Height = 82, Margin = new Thickness(0, 4, 0, 7) });
                 }
                 IList agents = Arr(codex, "agents"); IList providers = Arr(_frame, "providers");
-                if (_preferences.ShowAgents)
+                if (_pluginMode || _preferences.ShowAgents)
                 {
                     int rowCount = (agents == null ? 0 : agents.Count) + (providers == null ? 0 : providers.Count);
                     _panelBody.Children.Add(SectionLine("AGENTS & PROVIDERS", rowCount.ToString(CultureInfo.InvariantCulture)));
                     _panelBody.Children.Add(AgentList(agents, providers));
                 }
-                if (_preferences.ShowCost)
+                if (_pluginMode || _preferences.ShowCost)
                 {
                     double? cost = Num(codex, "cost_today_usd");
                     _panelBody.Children.Add(Label(cost.HasValue ? "Estimated today   $" + cost.Value.ToString("0.00", CultureInfo.InvariantCulture) + (Bool(codex, "cost_partial") ? " · partial" : "") : "Estimated cost unavailable", cost.HasValue ? Text : Muted, 9));
@@ -277,11 +287,14 @@ namespace BetterMonitor
 
         private FrameworkElement AgentRow(string title, string detail, string value, bool active)
         {
-            var grid = new Grid { Margin = new Thickness(0, 5, 2, 5) };
+            double gap = _pluginMode ? _preferences.PluginAgentGap : 0;
+            double pad = _pluginMode ? _preferences.PluginAgentPadding : 0;
+            var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) }); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var dot = new Ellipse { Width = 5, Height = 5, Fill = active ? Green : Muted, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0) }; grid.Children.Add(dot);
             var left = new StackPanel { Margin = new Thickness(5, 0, 6, 0) }; left.Children.Add(Label(title, Text, 10, true)); var detailText = Label(detail, Muted, 8); detailText.TextWrapping = TextWrapping.Wrap; left.Children.Add(detailText); Grid.SetColumn(left, 1); grid.Children.Add(left);
-            var right = Label(value, Green, 9, true); Grid.SetColumn(right, 2); grid.Children.Add(right); return grid;
+            var right = Label(value, Green, 9, true); Grid.SetColumn(right, 2); grid.Children.Add(right);
+            return new Border { Child = grid, Padding = new Thickness(pad), Margin = new Thickness(0, gap / 2.0, 2, gap / 2.0) };
         }
 
         private void Header(string overline, string title)
@@ -291,7 +304,7 @@ namespace BetterMonitor
             var g = new Grid { Margin = new Thickness(0, 8, 0, 1) }; g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.Children.Add(Label(title, Muted, 9, true)); var c = Label(count, Accent, 9, true); Grid.SetColumn(c, 1); g.Children.Add(c); return g;
         }
-        private static void AddCard(Panel parent, string title, string value, Brush color)
+        private void AddCard(Panel parent, string title, string value, Brush color)
         { var b = new Border { Background = Surface, CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 8, 8, 8), Margin = new Thickness(0, 0, 7, 7) }; var s = new StackPanel(); s.Children.Add(Label(title, Muted, 8, true)); s.Children.Add(Label(value, color, 14, true)); b.Child = s; parent.Children.Add(b); }
         private void HookHover(Border b)
         {
@@ -302,6 +315,7 @@ namespace BetterMonitor
         { var brush = b.Background as SolidColorBrush; if (brush == null || brush.IsFrozen) { brush = new SolidColorBrush(Colors.Transparent); b.Background = brush; } brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation((Color)ColorConverter.ConvertFromString(color), TimeSpan.FromMilliseconds(150))); }
         private void UpdateActivity()
         {
+            if (_pluginMode) { _animator.Stop(); return; }
             IDictionary<string, object> codex = Obj(_frame, "codex"); IList agents = Arr(codex, "agents"), providers = Arr(_frame, "providers");
             _active = agents != null && agents.Count > 0;
             if (providers != null) foreach (object item in providers) { var p = item as IDictionary<string, object>; if (p != null && IntValue(p, "active_count") > 0) _active = true; }
@@ -322,8 +336,8 @@ namespace BetterMonitor
 
         private static ScrollViewer FindScroll(DependencyObject root)
         { if (root == null) return null; var s = root as ScrollViewer; if (s != null) return s; for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++) { var found = FindScroll(VisualTreeHelper.GetChild(root, i)); if (found != null) return found; } return null; }
-        private static TextBlock Label(string value, Brush color, double size, bool bold = false)
-        { return new TextBlock { Text = value, Foreground = color, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = new FontFamily("Segoe UI") }; }
+        private TextBlock Label(string value, Brush color, double size, bool bold = false)
+        { double scale = _pluginMode && _preferences.PluginFontSizePt > 0 ? (_preferences.PluginFontSizePt * 96.0 / 72.0) / 12.0 : 1.0; return new TextBlock { Text = value, Foreground = color, FontSize = size * scale, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = new FontFamily("Segoe UI") }; }
         private static Brush BrushOf(string value) { var b = (Brush)new BrushConverter().ConvertFromString(value); b.Freeze(); return b; }
         private static IDictionary<string, object> Obj(IDictionary<string, object> d, string key) { return d != null && d.ContainsKey(key) ? d[key] as IDictionary<string, object> : null; }
         private static IList Arr(IDictionary<string, object> d, string key) { return d != null && d.ContainsKey(key) ? d[key] as IList : null; }

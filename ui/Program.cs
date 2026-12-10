@@ -13,8 +13,12 @@ namespace BetterMonitor
     internal static class Program
     {
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
+            if (args != null && args.Length == 3 && String.Equals(args[0], "--trafficmonitor", StringComparison.OrdinalIgnoreCase)) {
+                PluginHost.Run(args[1], args[2], LoadOpenAiGeometry());
+                return;
+            }
             if (IsDefaultSettingsDirectory() && LegacyInstanceRunning()) {
                 MessageBox.Show("BetterMonitor 0.1.0 is already running and cannot open these settings. Right-click the old strip between the pinned apps and notification area and choose Exit, then start this version again. If it is inaccessible, use Task Manager to end BetterMonitor.exe.",
                     "Older BetterMonitor is running", MessageBoxButton.OK, MessageBoxImage.Information);
