@@ -1,0 +1,123 @@
+// User settings and atomic persistence for BetterMonitor.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Web.Script.Serialization;
+
+namespace BetterMonitor
+{
+    public sealed class Preferences
+    {
+        public bool ShowStrip { get; set; }
+        public bool LockPosition { get; set; }
+        public bool HoverDetails { get; set; }
+        public bool Animations { get; set; }
+        public bool ShowNetwork { get; set; }
+        public bool ShowCpu { get; set; }
+        public bool ShowRam { get; set; }
+        public bool ShowGpu { get; set; }
+        public bool ShowDisk { get; set; }
+        public bool ShowAgents { get; set; }
+        public bool ShowGraph { get; set; }
+        public bool ShowCost { get; set; }
+        public int StripScalePercent { get; set; }
+        public string Placement { get; set; }
+        public string[] Providers { get; set; }
+        public Dictionary<string, string> Roots { get; set; }
+        public int IntervalMs { get; set; }
+        public int HoverDelayMs { get; set; }
+        public int AlertHoldSeconds { get; set; }
+        public int AlertCooldownMinutes { get; set; }
+        public Dictionary<string, int> Thresholds { get; set; }
+
+        public Preferences()
+        {
+            LockPosition = true; HoverDetails = false; Animations = true;
+            ShowNetwork = true; ShowCpu = true; ShowRam = true; ShowGpu = true;
+            ShowDisk = true; ShowAgents = true; ShowGraph = true; ShowCost = true;
+            StripScalePercent = 100;
+            Placement = "tray";
+            Providers = new[] { "codex" };
+            Roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            IntervalMs = 5000; HoverDelayMs = 350; AlertHoldSeconds = 10; AlertCooldownMinutes = 15;
+            Thresholds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            { { "ram", 95 }, { "cpu", 0 }, { "gpu", 0 }, { "disk", 0 } };
+        }
+
+        public Preferences Clone()
+        {
+            return new Preferences {
+                ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
+                ShowNetwork = ShowNetwork, ShowCpu = ShowCpu, ShowRam = ShowRam, ShowGpu = ShowGpu,
+                ShowDisk = ShowDisk, ShowAgents = ShowAgents, ShowGraph = ShowGraph, ShowCost = ShowCost,
+                StripScalePercent = StripScalePercent,
+                Placement = Placement, Providers = Providers == null ? new string[0] : (string[])Providers.Clone(),
+                Roots = Roots == null ? new Dictionary<string, string>() : new Dictionary<string, string>(Roots, StringComparer.OrdinalIgnoreCase),
+                IntervalMs = IntervalMs, HoverDelayMs = HoverDelayMs, AlertHoldSeconds = AlertHoldSeconds,
+                AlertCooldownMinutes = AlertCooldownMinutes,
+                Thresholds = Thresholds == null ? new Dictionary<string, int>() : new Dictionary<string, int>(Thresholds, StringComparer.OrdinalIgnoreCase)
+            };
+        }
+
+        public static string SettingsDirectory
+        {
+            get {
+                string overridePath = Environment.GetEnvironmentVariable("BETTERMONITOR_SETTINGS_DIR");
+                return String.IsNullOrWhiteSpace(overridePath)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BetterMonitor")
+                    : Path.GetFullPath(overridePath);
+            }
+        }
+
+        public static Preferences Load()
+        {
+            Preferences value = new Preferences();
+            string path = Path.Combine(SettingsDirectory, "settings.json");
+            try {
+                var serializer = new JavaScriptSerializer();
+                Preferences disk = serializer.Deserialize<Preferences>(File.ReadAllText(path));
+                if (disk != null) value = disk;
+            } catch { }
+            value.Validate();
+            return value;
+        }
+
+        public void Save()
+        {
+            Validate();
+            string dir = SettingsDirectory;
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "settings.json"), temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, new JavaScriptSerializer().Serialize(this));
+            try {
+                if (File.Exists(path)) File.Replace(temp, path, null, true);
+                else File.Move(temp, path);
+            } finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        public void Validate()
+        {
+            string p = (Placement ?? "").Trim().ToLowerInvariant();
+            Placement = p == "taskbar" || p == "floating" ? p : "tray";
+            ShowStrip = Placement != "tray";
+            if (Providers == null) Providers = new string[0];
+            var allowed = new HashSet<string>(new[] { "codex", "claude", "copilot", "cursor", "opencode" }, StringComparer.OrdinalIgnoreCase);
+            var unique = new List<string>();
+            foreach (string provider in Providers) if (!String.IsNullOrWhiteSpace(provider) && allowed.Contains(provider) && !unique.Contains(provider.ToLowerInvariant())) unique.Add(provider.ToLowerInvariant());
+            Providers = unique.ToArray();
+            if (Roots == null) Roots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (Thresholds == null) Thresholds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            string[] keys = { "ram", "cpu", "gpu", "disk" };
+            foreach (string key in keys) {
+                int threshold;
+                if (!Thresholds.TryGetValue(key, out threshold)) threshold = key == "ram" ? 95 : 0;
+                Thresholds[key] = Math.Max(0, Math.Min(100, threshold));
+            }
+            IntervalMs = Math.Max(1000, Math.Min(10000, IntervalMs == 0 ? 5000 : IntervalMs));
+            HoverDelayMs = Math.Max(0, Math.Min(5000, HoverDelayMs));
+            StripScalePercent = Math.Max(80, Math.Min(150, StripScalePercent == 0 ? 100 : StripScalePercent));
+            AlertHoldSeconds = Math.Max(0, Math.Min(3600, AlertHoldSeconds));
+            AlertCooldownMinutes = Math.Max(0, Math.Min(1440, AlertCooldownMinutes));
+        }
+    }
+}

@@ -1,32 +1,81 @@
-# BetterMonitor
+# BetterMonitor for Windows
 
-A compact Windows taskbar monitor for system performance and OpenAI Codex. The two-row strip is an overlay beside the notification area on the primary horizontal taskbar. Explorer does not reserve space for it. Use the positioning controls if your pinned apps extend into its area.
+BetterMonitor puts system performance and local coding-agent usage in the Windows notification area. Keep it in the tray, place a compact strip on the taskbar, or drag a floating monitor to your preferred position.
 
-## Run
+**[Download the latest portable Windows x64 release](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-win-x64.zip)** · [All releases and checksums](https://github.com/iceisnicehq/BetterMonitor/releases)
 
-Download the [portable Windows x64 ZIP](https://github.com/iceisnicehq/BetterMonitor/raw/refs/heads/main/portable/BetterMonitor-win-x64.zip), extract both executables into the same folder and launch **BetterMonitor.exe**. The UI starts its Rust collector in the background. Windows 10/11 x64 with .NET Framework 4.8 is required. The app runs under your Windows account.
+![Compact Windows taskbar strip with sample system and agent readings](https://raw.githubusercontent.com/iceisnicehq/BetterMonitor/v0.2.0/docs/images/taskbar-strip.png)
 
-* **Hover over the system readings** for upload and download speed, CPU, memory, GPU and disk activity. Double-click the readings to open Task Manager.
-* **Hover over the Codex ring** for quota windows, local reset dates and countdowns, recent remaining allowance, and active chats with their model and reasoning effort.
-* **Right-click the strip** for positioning controls and Exit. Shift + mouse wheel also moves the strip sideways. Its offset is saved in `%LOCALAPPDATA%\BetterMonitor\offset.txt`. If you already display TrafficMonitor or CodeNotch in this area, turn off their taskbar displays to free the space.
+[Settings preview](https://github.com/iceisnicehq/BetterMonitor/blob/v0.2.0/docs/images/settings.png) · [Agent dashboard preview with sample data](https://github.com/iceisnicehq/BetterMonitor/blob/v0.2.0/docs/images/agents.png)
 
-The ring shows the primary Codex window's **remaining allowance**. A dash means the reading is unavailable. The agent count includes active main and delegated turns on this PC. Hover displays use chat titles and agent metadata. Dates and countdowns use your Windows time zone.
+## Install or update
 
-## Data sources
+1. Download **BetterMonitor-win-x64.zip** from Releases.
+2. Extract **all** the files into a folder you can keep. The two executables belong together.
+3. Run **BetterMonitor.exe**. On the first launch, Settings opens and the BetterMonitor icon appears in the notification area. Windows may put the icon under the **^** overflow arrow.
+4. Choose a placement in **Appearance**, select the providers you want in **Agents**, then save. Codex is enabled initially.
 
-The Rust collector reads local Codex metadata under `CODEX_HOME` or `%USERPROFILE%\.codex`. Quota snapshots come from the agent's own records and may lag account activity on another device. Network speeds are measured in bytes per second. Disk percentage measures activity. GPU availability depends on the Windows GPU performance counters exposed by the driver.
+Requires Windows 10 or 11 x64 with .NET Framework 4.8. The app runs under your Windows account. The Rust worker runs in the background.
 
-The collector follows Codex turn-start and completion events. A turn left open and silent ages out after six minutes, so long pauses and unclean exits can affect the count. The UI can fill in missing chat titles, model names and reasoning effort from the local read-only Codex state database. Recent quota history keeps up to 120 observed points. A plan with a single quota window supplies only that window.
+To update, quit the old copy before starting the new one. In **v0.1.0**, right-click the taskbar strip and choose **Exit**. In **v0.2.0**, use the notification icon's **Exit** command or **Quit BetterMonitor** in Settings. If the old strip is inaccessible, use Task Manager to end **BetterMonitor.exe**. You can unzip an update into a fresh folder and keep your saved preferences.
 
-The dollar amount estimates today's observed usage at standard API rates for GPT-6.2 Astra and Sol. A partial estimate can cover just the recent part of a large transcript or omit unpriced models. Your subscription bills according to its own terms. [OpenAI API pricing](https://developers.openai.com/api/docs/pricing)
+## Everyday controls
 
-## Build from source
+| What you want | Where to find it |
+|---|---|
+| Open the dashboard | Click the BetterMonitor notification icon. |
+| Change settings or quit | Right-click the notification icon. Closing the Settings window leaves the monitor running. |
+| Choose where it appears | In **Appearance**, choose tray only, taskbar, or floating. Unlock the strip before dragging it. |
+| Open Task Manager | Double-click the system readings on the strip. |
+| Change what is visible | Toggle network, CPU, memory, GPU, disk, agent indicators, usage history, and estimated cost in **Appearance**. Adjust strip size from 80% to 150%. |
+| Change interaction and update speed | Adjust the sampling interval, hover behavior, hover delay, and animation settings. |
+| Choose agents or custom data locations | In **Agents**, enable providers individually. Leave them all off for system-only monitoring. |
 
-Install the stable x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The build uses the .NET Framework compiler and WPF libraries included with Windows.
+Taskbar placement uses the primary horizontal taskbar. As an overlay it shares space with pinned apps and other utilities. Floating and tray-only modes work independently of that space.
+
+## Notifications
+
+Open **Settings → Alerts**. The initial memory threshold is **95%**. Set a threshold for memory, CPU, GPU, or disk, choose how long a reading must stay high, and set a cooldown between alerts. Set a threshold to **0** to disable that alert. Use the test notification to check Windows delivery.
+
+Alerts continue in tray-only mode. After an alert, usage must fall at least three percentage points below its threshold (down to zero for a low threshold) before the next episode can notify. Windows notification settings and Do Not Disturb can affect banner visibility.
+
+## Agent data
+
+| Provider | Local data and coverage |
+|---|---|
+| **Codex** | Reads rollout events in `CODEX_HOME` or `%USERPROFILE%\.codex`. Shows reported plan, remaining quota, reset dates and countdowns, recent history, and active local chats with model and reasoning effort. Resolves chat names from the read-only local state database, with a nickname or short ID as fallback. |
+| **Claude Code** | Reads project JSONL under `%USERPROFILE%\.claude\projects`. Assistant records supply token counts and model information. A fresh local Claude Desktop usage-history file can also supply five-hour and weekly allowance percentages for the default data location. |
+| **GitHub Copilot CLI** | Reads `%USERPROFILE%\.copilot\session-state\<session>\events.jsonl`. Totals come from observed session shutdowns and are attributed to the day of the shutdown. An unfinished session may still have unreported tokens. |
+| **Cursor** | Reads agent transcripts under `%USERPROFILE%\.cursor\projects`. Metered replies can supply token counts. Transcript formats without usage fields have no measured total. |
+| **OpenCode** | Reads observed assistant-message token counts from its local SQLite database. Supports v1 and v2 layouts and uses the v2 table on an upgraded database. Forks can contain copied messages. Select the directory containing `opencode.db` when using a custom data root. |
+
+Available readings depend on the provider and version. Local token activity and account-wide quota measure different things. A quota snapshot can lag changes on another device. A silent Codex turn ages out of the active count after six minutes. BetterMonitor keeps up to 120 recent Codex allowance observations.
+
+The additional providers show local usage where measured. A partial reading covers the records processed so far. OpenCode can show recent activity without an exact running-agent count. BetterMonitor does not request provider credentials.
+
+The Codex dollar amount estimates observed tokens at standard API rates for GPT-6.2 Astra and Sol. A partial estimate can omit older events or unpriced models. Subscription billing follows your plan. [OpenAI API pricing](https://developers.openai.com/api/docs/pricing)
+
+System upload and download readings use bytes per second. Memory uses physical RAM, disk percentage measures activity, and GPU readings depend on counters exposed by the Windows display driver.
+
+## Storage and removal
+
+Preferences and positioning files live under `%LOCALAPPDATA%\BetterMonitor`. The app reads local provider data. To remove it, quit and delete the extracted folder. Delete the BetterMonitor preferences folder if you also want to remove its settings.
+
+## Build
+
+Install the stable x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The build uses Windows' .NET Framework compiler and WPF libraries.
 
 ```powershell
 .\build.ps1 -Test
 .\dist\BetterMonitor.exe
 ```
 
-The build produces `dist\BetterMonitor-win-x64.zip`. For a one-shot data check, run `.\dist\bettermonitor-engine.exe --once` in a terminal. Its JSON includes your local chat titles.
+The ZIP is written to `dist\BetterMonitor-win-x64.zip`. Use `-OutputDirectory` to build into another directory. For a one-shot collector check, run `.\dist\bettermonitor-engine.exe --once`; its JSON can include local chat titles.
+
+## Credits
+
+* **TrafficMonitor** inspired the two-row Windows system readout and configurable resource alerts. [zhongyang219/TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor)
+* **CodeNotch** inspired the compact agent allowance ring and glanceable status display. [vinzdg/codenotch](https://github.com/vinzdg/codenotch)
+* **Vorssaint Utils** informed the five-provider scope, local activity tracking, usage history, and compact dashboard design. [vorssaint/vorssaint-utils](https://github.com/vorssaint/vorssaint-utils)
+* **ClaudeUsageTray** documented the Windows installer and Store locations for Claude Desktop's usage-history file. [jcyrio/ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray)
+* **Simple Icons** supplied the OpenAI indicator artwork. Attribution and asset license details are in [NOTICE.md](NOTICE.md).

@@ -3,6 +3,8 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Threading;
+using System.Security.Cryptography;
+using System.Text;
 using System.Xml;
 using System.Windows;
 
@@ -13,16 +15,67 @@ namespace BetterMonitor
         [STAThread]
         public static void Main()
         {
+            if (IsDefaultSettingsDirectory() && LegacyInstanceRunning()) {
+                MessageBox.Show("BetterMonitor 0.1.0 is already running and cannot open these settings. Right-click the old strip between the pinned apps and notification area and choose Exit, then start this version again. If it is inaccessible, use Task Manager to end BetterMonitor.exe.",
+                    "Older BetterMonitor is running", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            string identity = InstanceIdentity();
             bool created;
-            using (var mutex = new Mutex(true, "Local\\BetterMonitor.SingleInstance", out created))
+            using (var mutex = new Mutex(true, "Local\\BetterMonitor." + identity, out created))
             {
-                if (!created) return;
+                if (!created) { ActivateExisting(identity); return; }
+                bool eventCreated;
+                using (var request = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\BetterMonitor.Settings." + identity, out eventCreated))
+                {
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 var view = new MonitorView(LoadOpenAiGeometry());
                 var shell = new Shell(view);
                 app.Exit += delegate { shell.Dispose(); };
+                var listener = new Thread(delegate() {
+                    try {
+                        while (request.WaitOne()) {
+                            try { app.Dispatcher.BeginInvoke(new Action(shell.ShowSettings)); }
+                            catch (InvalidOperationException) { break; }
+                        }
+                    } catch (ObjectDisposedException) { }
+                }) { IsBackground = true, Name = "BetterMonitor activation listener" };
+                listener.Start();
                 try { app.Run(); }
-                finally { shell.Dispose(); GC.KeepAlive(shell); }
+                finally { request.Dispose(); shell.Dispose(); GC.KeepAlive(shell); }
+                }
+            }
+        }
+
+        private static bool IsDefaultSettingsDirectory()
+        {
+            string expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BetterMonitor");
+            return String.Equals(Path.GetFullPath(Preferences.SettingsDirectory).TrimEnd('\\', '/'), Path.GetFullPath(expected).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool LegacyInstanceRunning()
+        {
+            try { using (Mutex.OpenExisting("Local\\BetterMonitor.SingleInstance")) return true; }
+            catch { return false; }
+        }
+
+        private static string InstanceIdentity()
+        {
+            string path = Preferences.SettingsDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
+            using (var sha = SHA256.Create()) {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(path));
+                var value = new StringBuilder(); for (int i = 0; i < 8; i++) value.Append(hash[i].ToString("x2"));
+                return value.ToString();
+            }
+        }
+
+        private static void ActivateExisting(string identity)
+        {
+            try {
+                using (EventWaitHandle signal = EventWaitHandle.OpenExisting("Local\\BetterMonitor.Settings." + identity)) { signal.Set(); return; }
+            } catch {
+                MessageBox.Show("An older BetterMonitor version is already running and cannot open these settings. Right-click the old strip between the pinned apps and notification area and choose Exit, then start this version again. If it is inaccessible, use Task Manager to end BetterMonitor.exe.",
+                    "BetterMonitor is already running", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 

@@ -1,0 +1,35 @@
+name: Publish portable release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check and publish the tested Windows package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String '^version = "([^"]+)"$' Cargo.toml | Select-Object -First 1).Matches.Groups[1].Value
+          if ($env:TAG -ne "v$version") { throw 'Tag and Cargo.toml version differ' }
+          $archive = 'portable/BetterMonitor-win-x64.zip'
+          $notes = "docs/releases/$env:TAG.md"
+          $check = Join-Path $env:RUNNER_TEMP 'release-check'
+          Expand-Archive -LiteralPath $archive -DestinationPath $check
+          $ui = Get-Item -LiteralPath "$check/BetterMonitor.exe"
+          if ($ui.VersionInfo.FileVersion -ne "$version.0") { throw 'UI version mismatch' }
+          $reported = & "$check/bettermonitor-engine.exe" --version
+          if ($LASTEXITCODE -ne 0 -or $reported -ne "bettermonitor-engine $version") { throw 'Collector version mismatch' }
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  BetterMonitor-win-x64.zip" | Set-Content -Encoding ascii "$archive.sha256"
+          gh release create $env:TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "BetterMonitor $env:TAG" --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed' }

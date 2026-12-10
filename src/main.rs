@@ -1,4 +1,5 @@
 mod codex;
+mod providers;
 mod system;
 
 use serde_json::{json, Value};
@@ -13,8 +14,7 @@ use std::{
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
-const CODEX_INTERVAL: Duration = Duration::from_secs(2);
-const CODEX_STARTUP_DEADLINE: Duration = Duration::from_secs(5);
+const PROVIDER_STARTUP_DEADLINE: Duration = Duration::from_secs(5);
 
 fn main() {
     let arg = std::env::args()
@@ -31,52 +31,51 @@ fn main() {
     }
 }
 
-fn initial_codex_snapshot() -> Value {
-    json!({
-        "status": "Reading Codex sessions",
-        "plan": null,
-        "primary": null,
-        "secondary": null,
-        "history": [],
-        "agents": [],
-        "cost_today_usd": null,
-        "cost_partial": false,
-        "observed_at": null,
-    })
+fn initial_snapshot(enabled: bool) -> (Value, Vec<Value>) {
+    let codex = json!({
+        "status": if enabled { "Reading Codex sessions" } else { "Codex disabled" },
+        "plan": null, "primary": null, "secondary": null,
+        "history": [], "agents": [], "cost_today_usd": null,
+        "cost_partial": false, "observed_at": null,
+    });
+    (codex, providers::empty_rows())
 }
 
-/// Keeps potentially slow filesystem scans off the one-second system sample
-/// loop. Consumers always receive the most recent complete snapshot.
-fn start_codex_worker() -> (Arc<Mutex<Value>>, Arc<AtomicBool>) {
-    let latest = Arc::new(Mutex::new(initial_codex_snapshot()));
+/// Keeps potentially slow filesystem scans off the system sample loop.
+fn start_provider_worker(
+    config: providers::Config,
+) -> (Arc<Mutex<(Value, Vec<Value>)>>, Arc<AtomicBool>) {
+    let (initial_codex, initial_providers) = initial_snapshot(config.codex_enabled());
+    let latest = Arc::new(Mutex::new((initial_codex, initial_providers)));
     let ready = Arc::new(AtomicBool::new(false));
     let worker_latest = Arc::clone(&latest);
     let worker_ready = Arc::clone(&ready);
+    let interval = config.interval;
     let _ = thread::Builder::new()
-        .name("codex-sampler".to_owned())
+        .name("provider-sampler".to_owned())
         .spawn(move || {
-            let mut monitor = codex::CodexMonitor::new();
+            let mut monitor = providers::Monitor::new(config);
             loop {
                 let snapshot = monitor.sample();
                 if let Ok(mut current) = worker_latest.lock() {
                     *current = snapshot;
                 }
                 worker_ready.store(true, Ordering::Release);
-                thread::sleep(CODEX_INTERVAL);
+                thread::sleep(interval);
             }
         });
     (latest, ready)
 }
 
-fn read_latest_codex(latest: &Arc<Mutex<Value>>) -> Value {
+fn read_latest(latest: &Arc<Mutex<(Value, Vec<Value>)>>) -> (Value, Vec<Value>) {
     latest
         .lock()
         .map(|value| value.clone())
-        .unwrap_or_else(|_| initial_codex_snapshot())
+        .unwrap_or_else(|_| initial_snapshot(false))
 }
 
-fn make_frame(system: &mut system::SystemMonitor, codex: Value) -> Value {
-    json!({ "system": system.sample(), "codex": codex })
+fn make_frame(system: &mut system::SystemMonitor, snapshot: (Value, Vec<Value>)) -> Value {
+    json!({ "system": system.sample(), "codex": snapshot.0, "providers": snapshot.1 })
 }
 
 fn write_frame(out: &mut impl Write, frame: &Value) -> io::Result<()> {
@@ -94,12 +93,13 @@ fn warm_system(system: &mut system::SystemMonitor) {
 fn run_once() {
     let mut system = system::SystemMonitor::new();
     warm_system(&mut system);
-    let (latest, ready) = start_codex_worker();
-    let deadline = Instant::now() + CODEX_STARTUP_DEADLINE;
+    let config = providers::Config::from_env();
+    let (latest, ready) = start_provider_worker(config);
+    let deadline = Instant::now() + PROVIDER_STARTUP_DEADLINE;
     while !ready.load(Ordering::Acquire) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(25));
     }
-    let frame = make_frame(&mut system, read_latest_codex(&latest));
+    let frame = make_frame(&mut system, read_latest(&latest));
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
     if let Err(error) = write_frame(&mut out, &frame) {
@@ -110,7 +110,9 @@ fn run_once() {
 }
 
 fn run_stream() {
-    let (latest, _) = start_codex_worker();
+    let config = providers::Config::from_env();
+    let interval = config.interval;
+    let (latest, _) = start_provider_worker(config);
     let stdin_closed = Arc::new(AtomicBool::new(false));
     let closed = Arc::clone(&stdin_closed);
     // The WPF launcher closes the pipe when it exits. Watching stdin also
@@ -140,14 +142,14 @@ fn run_stream() {
         if stdin_closed.load(Ordering::Acquire) {
             break;
         }
-        let frame = make_frame(&mut system, read_latest_codex(&latest));
+        let frame = make_frame(&mut system, read_latest(&latest));
         if let Err(error) = write_frame(&mut out, &frame) {
             if error.kind() != io::ErrorKind::BrokenPipe {
                 eprintln!("Could not write stream frame: {error}");
             }
             break;
         }
-        next += SAMPLE_INTERVAL;
+        next += interval;
         let now = Instant::now();
         if next > now {
             thread::sleep(next - now);
