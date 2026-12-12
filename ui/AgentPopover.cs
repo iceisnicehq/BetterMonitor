@@ -16,7 +16,6 @@ namespace BetterMonitor
     /// <summary>A compact Codex-first view for the hover popover host.</summary>
     public sealed class AgentPopover : Border
     {
-        private static readonly Brush Ink = BrushOf("#B808090C");
         private static readonly Brush Card = BrushOf("#CF111318");
         private static readonly Brush CardRaised = BrushOf("#D6171A20");
         private static readonly Brush Edge = BrushOf("#292D35");
@@ -36,6 +35,7 @@ namespace BetterMonitor
         private readonly Border _chatsCard, _providersCard, _costCard, _chartCard, _quotaCard, _planChip, _emptyCard;
         private readonly StackPanel _secondaryRow;
         private readonly Grid _header;
+        private readonly FrostBackdrop _frost;
         private Preferences _preferences = new Preferences();
         private Dictionary<string, object> _frame;
         private string _chatKey, _providerKey, _historyKey;
@@ -47,11 +47,10 @@ namespace BetterMonitor
             Width = 368;
             MaxWidth = 380;
             MaxHeight = 500;
-            Background = Ink;
+            Background = Brushes.Transparent;
             BorderBrush = BrushOf("#30343D");
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(22);
-            Padding = new Thickness(14, 12, 14, 12);
             SnapsToDevicePixels = true;
 
             _body = new StackPanel();
@@ -60,7 +59,8 @@ namespace BetterMonitor
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 CanContentScroll = true,
-                Padding = new Thickness(0, 0, 2, 0)
+                Padding = new Thickness(0, 0, 2, 0),
+                Margin = new Thickness(14, 12, 14, 12)
             };
             string barStyle = "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type ScrollBar}'>" +
                 "<Setter Property='Width' Value='6'/><Setter Property='Background' Value='Transparent'/>" +
@@ -70,7 +70,11 @@ namespace BetterMonitor
                 "<Border Background='{TemplateBinding Background}' CornerRadius='3'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></Grid></ControlTemplate></Setter.Value></Setter></Style>";
             scroll.Resources.Add(typeof(ScrollBar), XamlReader.Parse(barStyle));
             scroll.Content = _body;
-            Child = scroll;
+            var layers = new Grid();
+            _frost = new FrostBackdrop();
+            layers.Children.Add(_frost);
+            layers.Children.Add(scroll);
+            Child = layers;
 
             _header = new Grid { Margin = new Thickness(1, 0, 1, 8) };
             _header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -148,10 +152,14 @@ namespace BetterMonitor
             Update(_frame);
         }
 
-        internal void SetNativeGlass(bool enabled)
-        {
-            Background = enabled ? Ink : BrushOf("#08090C");
-        }
+        internal void SetFrost(bool enabled, int transparencyPercent, int blurRadius)
+        { _frost.Configure(enabled, transparencyPercent, blurRadius, CornerRadius.TopLeft); }
+
+        internal void SetFrostSnapshot(System.Windows.Media.Imaging.BitmapSource snapshot)
+        { _frost.SetSnapshot(snapshot); }
+
+        internal void ClearFrostSnapshot()
+        { _frost.ClearSnapshot(); }
 
         public void Update(Dictionary<string, object> frame)
         {
@@ -315,6 +323,7 @@ namespace BetterMonitor
         }
         private static string ResetLabel(IDictionary<string, object> data)
         {
+            if (data != null && Bool(data, "estimated_reset")) return "Estimated after reset · awaiting Codex";
             double? at = Num(data, "reset_at"); if (!at.HasValue) return "Reset time unavailable";
             if (at.Value <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return "Window reset due";
             try { return "Resets " + DateTimeOffset.FromUnixTimeSeconds((long)at.Value).ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.CurrentCulture) + " (" + Countdown(at.Value) + ")"; }

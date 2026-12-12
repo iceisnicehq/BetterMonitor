@@ -13,6 +13,9 @@ namespace BetterMonitor
         public bool HoverDetails { get; set; }
         public bool Animations { get; set; }
         public bool PluginGlass { get; set; }
+        public bool RefreshCodexLimits { get; set; }
+        public int PluginTransparencyPercent { get; set; }
+        public int PluginBlurRadius { get; set; }
         public bool PluginShowIdleUsage { get; set; }
         public bool ShowNetwork { get; set; }
         public bool ShowCpu { get; set; }
@@ -38,6 +41,9 @@ namespace BetterMonitor
         public Preferences()
         {
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
+            PluginTransparencyPercent = 35;
+            PluginBlurRadius = 24;
+            RefreshCodexLimits = true;
             ShowNetwork = true; ShowCpu = true; ShowRam = true; ShowGpu = true;
             ShowDisk = true; ShowAgents = true; ShowGraph = true; ShowCost = true;
             StripScalePercent = 100;
@@ -55,6 +61,8 @@ namespace BetterMonitor
             return new Preferences {
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
+                PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
+                RefreshCodexLimits = RefreshCodexLimits,
                 ShowNetwork = ShowNetwork, ShowCpu = ShowCpu, ShowRam = ShowRam, ShowGpu = ShowGpu,
                 ShowDisk = ShowDisk, ShowAgents = ShowAgents, ShowGraph = ShowGraph, ShowCost = ShowCost,
                 StripScalePercent = StripScalePercent,
@@ -124,6 +132,8 @@ namespace BetterMonitor
             IntervalMs = Math.Max(1000, Math.Min(10000, IntervalMs == 0 ? 5000 : IntervalMs));
             HoverDelayMs = Math.Max(0, Math.Min(5000, HoverDelayMs));
             PluginAgentPadding = Math.Max(0, Math.Min(24, PluginAgentPadding));
+            PluginTransparencyPercent = Math.Max(0, Math.Min(85, PluginTransparencyPercent));
+            PluginBlurRadius = Math.Max(0, Math.Min(60, PluginBlurRadius));
             PluginAgentGap = Math.Max(0, Math.Min(24, PluginAgentGap));
             PluginFontSizePt = Math.Max(0, Math.Min(24, PluginFontSizePt));
             StripScalePercent = Math.Max(80, Math.Min(150, StripScalePercent == 0 ? 100 : StripScalePercent));

@@ -16,6 +16,8 @@ namespace BetterMonitor
         private readonly Dictionary<string, TextBox> _roots = new Dictionary<string, TextBox>();
         private TextBox _padding, _gap, _font, _delay;
         private readonly CheckBox _animations, _glass, _idleUsage;
+        private readonly Slider _transparency, _blur;
+        private readonly CheckBox _refreshLimits;
 
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
@@ -35,10 +37,17 @@ namespace BetterMonitor
             _font = AddNumber(content, "Font override (pt, 0 inherits)", _draft.PluginFontSizePt, "0", "24");
             _delay = AddNumber(content, "Hover delay (ms)", _draft.HoverDelayMs, "0", "5000");
             _animations = new CheckBox { Content = "Animate agent activity and popup", IsChecked = _draft.Animations, Margin = new Thickness(0, 8, 0, 6), Foreground = Foreground };
-            _glass = new CheckBox { Content = "Translucent popup background", IsChecked = _draft.PluginGlass, Margin = new Thickness(0, 0, 0, 14), Foreground = Foreground };
+            _glass = new CheckBox { Content = "Frosted glass", IsChecked = _draft.PluginGlass, Margin = new Thickness(0, 0, 0, 10), Foreground = Foreground };
             content.Children.Add(_animations);
             content.Children.Add(_glass);
+            var glassSettings = new StackPanel { IsEnabled = _draft.PluginGlass };
+            _transparency = AddSlider(glassSettings, "Transparency", _draft.PluginTransparencyPercent, 85, "%");
+            _blur = AddSlider(glassSettings, "Blur strength", _draft.PluginBlurRadius, 60, " DIP");
+            _glass.Click += delegate { glassSettings.IsEnabled = _glass.IsChecked == true; };
+            content.Children.Add(glassSettings);
             content.Children.Add(Label("Providers", 14, true));
+            _refreshLimits = new CheckBox { Content = "Refresh limits through signed-in Codex", IsChecked = _draft.RefreshCodexLimits, Margin = new Thickness(0, 0, 0, 8), Foreground = Foreground };
+            content.Children.Add(_refreshLimits);
             _idleUsage = new CheckBox { Content = "Include usage from idle providers", IsChecked = _draft.PluginShowIdleUsage, Margin = new Thickness(0, 0, 0, 10), Foreground = Foreground };
             content.Children.Add(_idleUsage);
             string[] ids = { "codex", "claude", "copilot", "cursor", "opencode" };
@@ -68,6 +77,9 @@ namespace BetterMonitor
                 _draft.PluginAgentPadding = Number(_padding); _draft.PluginAgentGap = Number(_gap); _draft.PluginFontSizePt = Number(_font); _draft.HoverDelayMs = Number(_delay);
                 _draft.Animations = _animations.IsChecked == true;
                 _draft.PluginGlass = _glass.IsChecked == true;
+                _draft.PluginTransparencyPercent = (int)_transparency.Value;
+                _draft.PluginBlurRadius = (int)_blur.Value;
+                _draft.RefreshCodexLimits = _refreshLimits.IsChecked == true;
                 _draft.PluginShowIdleUsage = _idleUsage.IsChecked == true;
                 var selected = new List<string>(); foreach (var item in _providers) if (item.Value.IsChecked == true) selected.Add(item.Key);
                 _draft.Providers = selected.ToArray();
@@ -77,6 +89,23 @@ namespace BetterMonitor
             catch (Exception ex) { MessageBox.Show(this, "Could not save plugin options: " + ex.Message, "BetterMonitor", MessageBoxButton.OK, MessageBoxImage.Error); }
         }
         private static int Number(TextBox field) { int value; if (!Int32.TryParse(field.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) || value < 0) throw new FormatException(); return value; }
+        private static Slider AddSlider(Panel parent, string caption, int value, int maximum, string unit)
+        {
+            var header = new DockPanel();
+            var reading = Label(value + unit, 12, false);
+            DockPanel.SetDock(reading, Dock.Right);
+            header.Children.Add(reading);
+            header.Children.Add(Label(caption, 12, true));
+            var slider = new Slider {
+                Maximum = maximum, Value = value, TickFrequency = 1, IsSnapToTickEnabled = true,
+                IsMoveToPointEnabled = true, Margin = new Thickness(0, 0, 0, 12)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(slider, caption);
+            slider.ValueChanged += delegate { reading.Text = ((int)slider.Value) + unit; };
+            parent.Children.Add(header);
+            parent.Children.Add(slider);
+            return slider;
+        }
         private static TextBox AddNumber(Panel parent, string caption, int value, string min, string max)
         {
             parent.Children.Add(Label(caption, 11, true)); var box = new TextBox { Text = value.ToString(CultureInfo.InvariantCulture), Width = 100, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(5), Margin = new Thickness(0, 3, 0, 8), Background = BrushOf("#2C2B27"), Foreground = BrushOf("#F4F1E9"), BorderBrush = BrushOf("#555249") }; parent.Children.Add(box); return box;

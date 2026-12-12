@@ -32,6 +32,7 @@ struct QuotaWindow {
     used_pct: f64,
     reset_at: i64,
     window_minutes: i64,
+    estimated_reset: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -178,6 +179,7 @@ impl CodexMonitor {
         self.read_session_updates(now);
         self.enrich_active_metadata(now);
         self.apply_titles();
+        self.refresh_expired_quotas(now);
         self.observed_at = self.quota_observed_at;
         if self.cost_today_usd.is_some() && self.daily_scan_partial {
             self.cost_partial = true;
@@ -428,6 +430,15 @@ impl CodexMonitor {
                 }
             }
             self.sessions.insert(id, session);
+        }
+    }
+
+    fn refresh_expired_quotas(&mut self, now: i64) {
+        if let Some(window) = self.primary.as_mut() {
+            refresh_expired_window(window, now);
+        }
+        if let Some(window) = self.secondary.as_mut() {
+            refresh_expired_window(window, now);
         }
     }
 }
@@ -731,8 +742,17 @@ fn recover_turn_state(path: &Path, file_len: u64, session: &mut Session) {
 }
 
 fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, observed_at: i64) {
-    let primary = parse_window(rate_limits.primary.as_ref());
-    let secondary = parse_window(rate_limits.secondary.as_ref());
+    let is_stale_cycle = |window: &QuotaWindow, previous: Option<&QuotaWindow>| {
+        // A quota reset must still be in the future at the event timestamp.
+        // At equal timestamps, keep the first cycle boundary observed.
+        window.reset_at <= observed_at
+            || (monitor.quota_observed_at == Some(observed_at)
+                && previous.is_some_and(|old| window.reset_at < old.reset_at))
+    };
+    let primary = parse_window(rate_limits.primary.as_ref())
+        .filter(|window| !is_stale_cycle(window, monitor.primary.as_ref()));
+    let secondary = parse_window(rate_limits.secondary.as_ref())
+        .filter(|window| !is_stale_cycle(window, monitor.secondary.as_ref()));
     if let Some(window) = primary.as_ref() {
         let remaining = (100.0 - window.used_pct).clamp(0.0, 100.0);
         if !monitor.history.iter().any(|(at, _)| *at == observed_at) {
@@ -753,14 +773,18 @@ fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, obse
     {
         return;
     }
+    if primary.is_none() && secondary.is_none() {
+        return;
+    }
     if let Some(plan) = rate_limits.plan_type.as_deref() {
         monitor.plan = Some(plan.to_owned());
     }
-    if primary.is_some() || secondary.is_some() {
-        monitor.primary = primary;
-        monitor.secondary = secondary;
-        monitor.quota_observed_at = Some(observed_at);
-    }
+    // A rate_limits record is a full account snapshot. Missing windows in a
+    // newer snapshot must clear old values rather than leave a stale account
+    // plan/window visible beside the new primary window.
+    monitor.primary = primary;
+    monitor.secondary = secondary;
+    monitor.quota_observed_at = Some(observed_at);
 }
 
 fn parse_window(value: Option<&RawQuotaWindow>) -> Option<QuotaWindow> {
@@ -775,7 +799,25 @@ fn parse_window(value: Option<&RawQuotaWindow>) -> Option<QuotaWindow> {
         used_pct,
         reset_at,
         window_minutes,
+        estimated_reset: false,
     })
+}
+
+fn refresh_expired_window(window: &mut QuotaWindow, now: i64) {
+    if window.reset_at > now {
+        return;
+    }
+    let period = window.window_minutes.saturating_mul(60);
+    if period <= 0 {
+        return;
+    }
+    let elapsed = now.saturating_sub(window.reset_at);
+    let periods = elapsed / period + 1;
+    window.reset_at = window
+        .reset_at
+        .saturating_add(period.saturating_mul(periods));
+    window.used_pct = 0.0;
+    window.estimated_reset = true;
 }
 
 fn session_is_running(session: &Session, now: i64) -> bool {
@@ -788,7 +830,7 @@ fn session_is_running(session: &Session, now: i64) -> bool {
 }
 
 fn window_json(window: &QuotaWindow) -> Value {
-    json!({"used_pct": window.used_pct, "reset_at": window.reset_at, "window_minutes": window.window_minutes})
+    json!({"used_pct": window.used_pct, "reset_at": window.reset_at, "window_minutes": window.window_minutes, "estimated_reset": window.estimated_reset})
 }
 
 fn value_string(value: &Value, key: &str) -> String {
@@ -933,6 +975,7 @@ mod tests {
         assert_eq!(session.effort.as_deref(), Some("high"));
         assert_eq!(monitor.plan.as_deref(), Some("plus"));
         assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 25.0);
+        assert!(!monitor.primary.as_ref().unwrap().estimated_reset);
         assert_eq!(monitor.history.back().unwrap().1, 75.0);
         let _ = fs::remove_dir_all(home);
     }
@@ -1005,6 +1048,85 @@ mod tests {
                 parse_timestamp("2026-12-10T12:00:00Z").unwrap(),
             ]
         );
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn expired_quota_is_estimated_full_and_reset_deadline_advances() {
+        let mut window = QuotaWindow {
+            used_pct: 83.0,
+            reset_at: 1_000,
+            window_minutes: 300,
+            estimated_reset: false,
+        };
+
+        refresh_expired_window(&mut window, 1_001);
+        assert_eq!(window.used_pct, 0.0);
+        assert_eq!(window.reset_at, 19_000);
+        assert!(window.estimated_reset);
+
+        // Continued monitoring across multiple windows retains the estimate
+        // while moving the displayed deadline to the next predicted reset.
+        refresh_expired_window(&mut window, 37_000);
+        assert_eq!(window.used_pct, 0.0);
+        assert_eq!(window.reset_at, 55_000);
+        assert!(window.estimated_reset);
+    }
+
+    #[test]
+    fn newer_window_wins_over_stale_log_and_real_observation_clears_estimate() {
+        let home = temp_home("quota-window-order");
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        let make_limits = |used_pct, reset_at| RateLimits {
+            limit_id: Some("codex".to_owned()),
+            plan_type: Some("plus".to_owned()),
+            primary: Some(RawQuotaWindow {
+                used_percent: Some(used_pct),
+                window_minutes: Some(10_080),
+                resets_at: Some(reset_at),
+            }),
+            secondary: None,
+        };
+
+        // Yesterday's weekly snapshot is at 17% used, with its reset due Dec 18.
+        update_rate_limits(
+            &mut monitor,
+            &make_limits(17.0, 1_797_552_000),
+            1_797_002_415,
+        );
+        // The account reports an early reset today, advancing the reset date to Dec 19.
+        update_rate_limits(
+            &mut monitor,
+            &make_limits(0.0, 1_797_638_400),
+            1_797_068_058,
+        );
+        assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 0.0);
+        assert_eq!(monitor.primary.as_ref().unwrap().reset_at, 1_797_638_400);
+        assert_eq!(monitor.history.back().unwrap().1, 100.0);
+        assert!(monitor.secondary.is_none());
+
+        // A replayed observation from the previous cycle cannot roll back
+        // current state once that cycle's reset deadline has passed.
+        update_rate_limits(
+            &mut monitor,
+            &make_limits(17.0, 1_797_552_000),
+            1_797_552_001,
+        );
+        assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 0.0);
+        assert_eq!(monitor.primary.as_ref().unwrap().reset_at, 1_797_638_400);
+
+        // A genuine new-cycle snapshot is accepted and clears the estimate.
+        if let Some(window) = monitor.primary.as_mut() {
+            window.estimated_reset = true;
+        }
+        update_rate_limits(
+            &mut monitor,
+            &make_limits(4.0, 1_797_500_000),
+            1_797_100_000,
+        );
+        assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 4.0);
+        assert_eq!(monitor.primary.as_ref().unwrap().reset_at, 1_797_500_000);
+        assert!(!monitor.primary.as_ref().unwrap().estimated_reset);
         let _ = fs::remove_dir_all(home);
     }
 

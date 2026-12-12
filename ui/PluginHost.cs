@@ -45,6 +45,7 @@ namespace BetterMonitor
         private long _motionStart;
         private IntPtr _nativeTip;
         private bool _nativeTipSuppressed;
+        private bool _glassEnabled;
         private System.Drawing.Rectangle _popupBounds;
         private IntPtr _taskbarWindow;
         private uint _settingsCounter, _clickCounter;
@@ -206,7 +207,11 @@ namespace BetterMonitor
                 ApplyPopupMotion();
             }
             PositionPopup();
-            if (!_popup.IsVisible) { ApplyPopupMotion(); _popup.Show(); _shown = true; }
+            if (!_popup.IsVisible) {
+                CapturePopupBackdrop();
+                ApplyPopupMotion(); _popup.Show(); _shown = true;
+                RefreshLimitsIfDue();
+            }
             IntPtr hwnd = new WindowInteropHelper(_popup).Handle;
             SetWindowPos(hwnd, HWND_TOPMOST, _popupBounds.Left, _popupBounds.Top, _popupBounds.Width, _popupBounds.Height, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
             if (immediate || !AnimationsEnabled) { StopTransition(); _motion = 1; _motionTo = 1; ApplyPopupMotion(); }
@@ -242,8 +247,8 @@ namespace BetterMonitor
         private void HidePopup()
         {
             _hover.Stop(); _leave.Stop();
-            if (!_popup.IsVisible) { _shown = false; return; }
-            if (!AnimationsEnabled) { StopTransition(); _motion = 0; _motionTo = 0; ApplyPopupMotion(); _popup.Hide(); _shown = false; return; }
+            if (!_popup.IsVisible) { _shown = false; ReleasePopupBackdrop(); return; }
+            if (!AnimationsEnabled) { StopTransition(); _motion = 0; _motionTo = 0; ApplyPopupMotion(); _popup.Hide(); _shown = false; ReleasePopupBackdrop(); return; }
             BeginTransition(0);
         }
         private void ScheduleLeave() { if (!_leave.IsEnabled) _leave.Start(); }
@@ -265,7 +270,7 @@ namespace BetterMonitor
             _motion = _motionFrom + (_motionTo - _motionFrom) * t; ApplyPopupMotion();
             if (elapsed < duration) return;
             _motion = _motionTo; _transitioning = false; _transition.Stop(); ApplyPopupMotion();
-            if (_motionTo == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; }
+            if (_motionTo == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
         }
 
         private void ApplyPopupMotion()
@@ -336,13 +341,14 @@ namespace BetterMonitor
             ConfigureNativeGlass();
             if (!AnimationsEnabled && _transitioning) {
                 double target = _motionTo; StopTransition(); _motion = target; ApplyPopupMotion();
-                if (target == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; }
+                if (target == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
             }
             ApplyConfig(); if (restart) { StopEngine(); StartEngine(); }
         }
 
         private static bool EngineSettingsChanged(Preferences a, Preferences b)
         {
+            if (a.RefreshCodexLimits != b.RefreshCodexLimits) return true;
             if (a.IntervalMs != b.IntervalMs || a.Providers.Length != b.Providers.Length) return true;
             for (int i = 0; i < a.Providers.Length; i++) if (!String.Equals(a.Providers[i], b.Providers[i], StringComparison.OrdinalIgnoreCase)) return true;
             foreach (string key in new[] { "codex", "claude", "copilot", "cursor", "opencode" }) { string x, y; a.Roots.TryGetValue(key, out x); b.Roots.TryGetValue(key, out y); if (!String.Equals(x ?? "", y ?? "", StringComparison.OrdinalIgnoreCase)) return true; }
@@ -381,6 +387,84 @@ namespace BetterMonitor
         }
 
         private System.Collections.Generic.Dictionary<string, object> _lastFrame;
+        private CodexLimits _limitsReader;
+        private Dictionary<string, object> _localFrame;
+        private Dictionary<string, object> _accountLimits;
+        private bool _refreshPending;
+        private long _lastCheck;
+
+        private static long Timestamp(IDictionary<string, object> data, string key)
+        {
+            object value;
+            long seconds;
+            return data != null && data.TryGetValue(key, out value) && Int64.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out seconds) ? seconds : 0;
+        }
+
+        private void PresentFrame(Dictionary<string, object> frame)
+        {
+            object snapshot;
+            var local = frame.TryGetValue("codex", out snapshot) ? snapshot as IDictionary<string, object> : null;
+            if (local != null && _accountLimits != null) {
+                if (Timestamp(local, "observed_at") >= Timestamp(_accountLimits, "observed_at")) {
+                    _accountLimits = null;
+                } else {
+                    var merged = new Dictionary<string, object>(local);
+                    foreach (var pair in _accountLimits) merged[pair.Key] = pair.Value;
+                    RollOverAccountWindow(merged, "primary");
+                    RollOverAccountWindow(merged, "secondary");
+                    frame = new Dictionary<string, object>(frame);
+                    frame["codex"] = merged;
+                }
+            }
+            _lastFrame = frame;
+            _popover.Update(frame);
+            WriteConfig();
+            if (_shown && _popup.IsVisible) PositionPopup();
+        }
+
+        private static void RollOverAccountWindow(Dictionary<string, object> snapshot, string key)
+        {
+            object value;
+            if (!snapshot.TryGetValue(key, out value)) return;
+            var window = value as IDictionary<string, object>;
+            long reset = Timestamp(window, "reset_at");
+            if (reset <= 0 || reset > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return;
+            var estimate = new Dictionary<string, object>(window);
+            estimate["used_pct"] = 0;
+            estimate["reset_at"] = null;
+            estimate["estimated_reset"] = true;
+            snapshot[key] = estimate;
+        }
+
+        private void RefreshLimitsIfDue()
+        {
+            if (_limitsReader == null || _refreshPending || _localFrame == null) return;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            long elapsed = now - _lastCheck;
+            if (elapsed >= 0 && elapsed < 60) return;
+            var codex = _lastFrame == null ? null : _lastFrame["codex"] as IDictionary<string, object>;
+            long observed = Timestamp(codex, "observed_at");
+            if (observed > 0 && now - observed < 60 && Remaining() >= 0) return;
+            if (elapsed >= 0 && elapsed < 300 && !_shown && Remaining() >= 0) return;
+            _lastCheck = now;
+            _refreshPending = true;
+            var reader = _limitsReader;
+            Task.Run(delegate {
+                Dictionary<string, object> result = null;
+                try { result = reader.Read(); }
+                catch (Exception ex) { Trace.WriteLine("Codex limits unavailable: " + ex.GetType().Name); }
+                _app.Dispatcher.BeginInvoke(new Action(delegate {
+                    if (_disposed || reader != _limitsReader) return;
+                    _refreshPending = false;
+                    if (result == null || _localFrame == null) return;
+                    // A log event written while the request was in flight takes precedence.
+                    result["observed_at"] = now;
+                    _accountLimits = result;
+                    PresentFrame(_localFrame);
+                }));
+            });
+        }
+
         private void StartEngine()
         {
             string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bettermonitor-engine.exe"); if (!File.Exists(path)) return;
@@ -391,6 +475,8 @@ namespace BetterMonitor
                 start.EnvironmentVariables["BETTERMONITOR_INTERVAL_MS"] = _preferences.IntervalMs.ToString(CultureInfo.InvariantCulture);
                 SetRoot(start, "claude", "CLAUDE"); SetRoot(start, "copilot", "COPILOT"); SetRoot(start, "cursor", "CURSOR"); SetRoot(start, "opencode", "OPENCODE");
                 string codexRoot; if (_preferences.Roots.TryGetValue("codex", out codexRoot) && !String.IsNullOrWhiteSpace(codexRoot)) { start.EnvironmentVariables["BETTERMONITOR_CODEX_ROOT"] = codexRoot; start.EnvironmentVariables["CODEX_HOME"] = codexRoot; }
+                if (_preferences.RefreshCodexLimits && Array.IndexOf(_preferences.Providers, "codex") >= 0)
+                    _limitsReader = new CodexLimits(codexRoot);
                 Process process = new Process { StartInfo = start, EnableRaisingEvents = true }; _engine = process; if (!process.Start()) return; process.BeginErrorReadLine();
                 Task.Factory.StartNew(delegate { ReadFrames(process); }, TaskCreationOptions.LongRunning);
             } catch (Exception ex) { Trace.WriteLine("Agent engine could not start: " + ex.Message); }
@@ -398,9 +484,30 @@ namespace BetterMonitor
         private void SetRoot(ProcessStartInfo start, string key, string suffix) { string root; if (_preferences.Roots.TryGetValue(key, out root) && !String.IsNullOrWhiteSpace(root)) start.EnvironmentVariables["BETTERMONITOR_" + suffix + "_ROOT"] = root; }
         private void ReadFrames(Process process)
         {
-            try { string line; while (!_disposed && !process.HasExited && (line = process.StandardOutput.ReadLine()) != null) try { var frame = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, object>>(line); if (frame != null) _app.Dispatcher.BeginInvoke(new Action(delegate { if (!_disposed && Object.ReferenceEquals(_engine, process)) { _lastFrame = frame; _popover.Update(frame); WriteConfig(); if (_shown && _popup.IsVisible) PositionPopup(); } })); } catch (Exception ex) { Trace.WriteLine("Invalid agent frame: " + ex.Message); } }
+            try {
+                var serializer = new JavaScriptSerializer();
+                string line;
+                while (!_disposed && (line = process.StandardOutput.ReadLine()) != null) {
+                    Dictionary<string, object> frame;
+                    try { frame = serializer.Deserialize<Dictionary<string, object>>(line); }
+                    catch (ArgumentException) { continue; }
+                    catch (InvalidOperationException) { continue; }
+                    if (frame == null || !frame.ContainsKey("codex")) continue;
+                    _app.Dispatcher.BeginInvoke(new Action(delegate {
+                        if (_disposed || process != _engine) return;
+                        _localFrame = frame;
+                        PresentFrame(frame);
+                        RefreshLimitsIfDue();
+                    }));
+                }
+            }
             catch (Exception ex) { if (!_disposed) Trace.WriteLine("Agent stream ended: " + ex.Message); }
-            if (!_disposed) try { _app.Dispatcher.BeginInvoke(new Action(delegate { if (!_disposed && Object.ReferenceEquals(_engine, process)) { _lastFrame = null; _popover.Update(null); WriteConfig(); } })); } catch { }
+            if (!_disposed) _app.Dispatcher.BeginInvoke(new Action(delegate {
+                if (_disposed || process != _engine) return;
+                // Let the native host's bounded restart policy recover a lost collector.
+                Dispose();
+                _app.Shutdown();
+            }));
         }
 
         private uint ReadUInt32(int offset) { return unchecked((uint)_access.ReadInt32(offset)); }
@@ -410,10 +517,25 @@ namespace BetterMonitor
             IntPtr hwnd = new WindowInteropHelper(_popup).Handle;
             HwndSource source = hwnd == IntPtr.Zero ? null : HwndSource.FromHwnd(hwnd);
             if (source != null && source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = Colors.Transparent;
-            bool requested = _preferences != null && _preferences.PluginGlass && hwnd != IntPtr.Zero &&
+            _glassEnabled = _preferences != null && _preferences.PluginGlass && hwnd != IntPtr.Zero &&
                 !SystemParameters.HighContrast && IsTransparencyEnabled();
-            _popover.SetNativeGlass(requested);
+            int transparency = _preferences == null ? 35 : _preferences.PluginTransparencyPercent;
+            int blur = _preferences == null ? 24 : _preferences.PluginBlurRadius;
+            _popover.SetFrost(_glassEnabled, transparency, blur);
+            if (!_glassEnabled) ReleasePopupBackdrop();
         }
+
+        private void CapturePopupBackdrop()
+        {
+            _popover.ClearFrostSnapshot();
+            if (!_glassEnabled || _preferences == null || _preferences.PluginTransparencyPercent <= 0) return;
+            System.Windows.Media.Imaging.BitmapSource snapshot = FrostSnapshot.Capture(
+                _popupBounds.Left, _popupBounds.Top, _popupBounds.Width, _popupBounds.Height);
+            _popover.SetFrostSnapshot(snapshot);
+        }
+
+        private void ReleasePopupBackdrop()
+        { if (_popover != null) _popover.ClearFrostSnapshot(); }
         private static bool IsTransparencyEnabled()
         {
             try {
@@ -426,6 +548,12 @@ namespace BetterMonitor
         private void OnProcessExit(object sender, EventArgs e) { Dispose(); }
         private void StopEngine()
         {
+            if (_limitsReader != null) _limitsReader.Dispose();
+            _limitsReader = null;
+            _localFrame = null;
+            _accountLimits = null;
+            _refreshPending = false;
+            _lastCheck = 0;
             Process p = _engine; _engine = null; _lastFrame = null;
             if (_app != null && !_disposed) try { _popover.Update(null); WriteConfig(); } catch { }
             try { if (p != null && !p.HasExited) { try { p.StandardInput.Close(); } catch { } if (!p.WaitForExit(800)) p.Kill(); } } catch { }
@@ -436,7 +564,7 @@ namespace BetterMonitor
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
             if (_poll != null) _poll.Stop(); if (_hover != null) _hover.Stop(); if (_leave != null) _leave.Stop(); if (_transition != null) StopTransition();
             SuppressNativeTooltip(IntPtr.Zero, false); StopEngine();
-            try { if (_options != null) _options.Close(); if (_popup != null) _popup.Close(); } catch { }
+            try { ReleasePopupBackdrop(); if (_options != null) _options.Close(); if (_popup != null) _popup.Close(); } catch { }
             if (_access != null) _access.Dispose(); if (_mapping != null) _mapping.Dispose(); if (_parent != null) _parent.Dispose();
         }
 
