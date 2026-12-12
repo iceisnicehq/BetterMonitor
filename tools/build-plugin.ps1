@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = 'dist/v0.5.0',
+    [switch]$Temperatures,
     [switch]$Test
 )
 
@@ -21,10 +22,11 @@ if (-not (Test-Path -LiteralPath $license -PathType Leaf)) { throw "Required Tra
 
 # Only compile native implementation sources directly under plugin/. Tests and
 # vendored SDK files are deliberately never passed to cl.exe.
-$sources = @(Get-ChildItem -LiteralPath $pluginDir -File -Filter '*.cpp' |
+$sourceDir = if ($Temperatures) { Join-Path $pluginDir 'temperatures' } else { $pluginDir }
+$sources = @(Get-ChildItem -LiteralPath $sourceDir -File -Filter '*.cpp' |
     Where-Object { $_.Name -notmatch '(^|[._-])(test|tests)([._-]|$)' } |
     Sort-Object Name)
-if ($sources.Count -eq 0) { throw 'No plugin implementation .cpp files found directly under plugin/.' }
+if ($sources.Count -eq 0) { throw "No plugin sources found in $sourceDir." }
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw "vswhere.exe not found: $vswhere" }
@@ -44,7 +46,8 @@ if (-not (Get-Command dumpbin.exe -ErrorAction SilentlyContinue)) { throw 'dumpb
 
 $dllDir = Join-Path $out 'plugins'
 New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
-$dll = Join-Path $dllDir 'BetterMonitorAgents.dll'
+$pluginName = if ($Temperatures) { 'BetterMonitorTemperatures' } else { 'BetterMonitorAgents' }
+$dll = Join-Path $dllDir "$pluginName.dll"
 $objDir = Join-Path $out 'plugin-obj'
 New-Item -ItemType Directory -Force -Path $objDir | Out-Null
 $compilerArgs = @(
@@ -53,7 +56,7 @@ $compilerArgs = @(
 )
 $compilerArgs += $sources | ForEach-Object { $_.FullName }
 $compilerArgs += @(
-    '/link', '/MACHINE:X64', "/IMPLIB:$dllDir\BetterMonitorAgents.lib",
+    '/link', '/MACHINE:X64', "/IMPLIB:$objDir\$pluginName.lib",
     'user32.lib', 'gdi32.lib', 'msimg32.lib', 'ole32.lib'
 )
 & cl.exe @compilerArgs
@@ -69,6 +72,23 @@ if ($dependencies -match '(?im)\b(?:VCRUNTIME|MSVCP|CONCRT)[^\s]*\.dll\b') {
 }
 
 if ($Test) {
+    if ($Temperatures) {
+        $probe = Join-Path $objDir 'TemperatureTest.exe'
+        & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/I$vendorDir" "/Fo$objDir\" "/Fe$probe" (Join-Path $repo 'tests/native/TemperatureTest.cpp')
+        if ($LASTEXITCODE) { throw 'Temperature test compilation failed.' }
+        & $probe $dll
+        if ($LASTEXITCODE) { throw 'Temperature plugin test failed.' }
+    }
     Write-Output 'Plugin checks passed: x64 machine, TMPluginGetInstance export, no VC runtime DLL dependency.'
 }
 Write-Output $dll
+if ($Temperatures) {
+    $package = Join-Path $out 'temperature-package'
+    $plugins = Join-Path $package 'plugins'
+    [void][IO.Directory]::CreateDirectory($plugins)
+    Copy-Item -LiteralPath $dll -Destination $plugins -Force
+    Copy-Item -LiteralPath $license -Destination (Join-Path $package 'LICENSE') -Force
+    $zip = Join-Path $out 'BetterMonitor-Temperatures-x64.zip'
+    Compress-Archive -LiteralPath $plugins,(Join-Path $package 'LICENSE') -DestinationPath $zip -Force
+    Write-Output $zip
+}

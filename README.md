@@ -29,6 +29,18 @@ The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 r
 
 If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In v0.1, right-click its strip and choose **Exit**. TrafficMonitor starts and stops the new agent helper automatically.
 
+## Optional CPU and GPU temperatures
+
+[Download the number-only temperature plugin](https://github.com/iceisnicehq/BetterMonitor/raw/refs/heads/main/portable/BetterMonitor-Temperatures-x64.zip) for **regular TrafficMonitor V1.86 x64**. It uses TrafficMonitor's own LibreHardwareMonitor sensors. HWiNFO can stay closed. The Lite edition lacks these sensors.
+
+1. Exit TrafficMonitor and merge the ZIP's `plugins` folder next to `TrafficMonitor.exe`. Start TrafficMonitor again.
+2. In **Options → General Settings → Hardware Monitoring**, enable CPU and GPU. Select the CPU sensor you want TrafficMonitor to use.
+3. In the taskbar **Display settings**, check **CPU °C (number)** followed by **GPU °C (number)**. Leave the built-in temperature items unchecked and **Horizontal arrange** off. Put the pair first, or place it just before **Agent status** if you have six other readings.
+
+The upper number is CPU temperature and the lower number is GPU temperature, both in whole degrees Celsius. A missing sensor shows `--`. The plugin is independent of the agent add-on.
+
+To build the DLL, run `./tools/build-plugin.ps1 -Temperatures -Test -OutputDirectory dist/temperatures`.
+
 ## Move the readings
 
 Open the TrafficMonitor tray menu, choose **Options → Taskbar Window Settings**, then enable **Taskbar window appears to the left of the taskbar**. This changes the position of the whole strip. Use the taskbar window's **Display settings** to reorder individual readings.
