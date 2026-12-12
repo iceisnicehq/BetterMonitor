@@ -22,7 +22,8 @@ const std::array<std::wstring, 201> kValueTexts = [] {
 
 class TemperatureItem final : public IPluginItem {
 public:
-    TemperatureItem(const wchar_t* name, const wchar_t* id) : name_(name), id_(id) {}
+    TemperatureItem(const wchar_t* name, const wchar_t* id, COLORREF color)
+        : name_(name), id_(id), color_(color) {}
 
     const wchar_t* GetItemName() const override { return name_; }
     const wchar_t* GetItemId() const override { return id_; }
@@ -31,6 +32,28 @@ public:
         return kValueTexts[value_.load(std::memory_order_acquire)].c_str();
     }
     const wchar_t* GetItemValueSampleText() const override { return L"000"; }
+    bool IsCustomDraw() const override { return true; }
+    int GetItemWidth() const override { return 24; }
+    int GetItemWidthEx(void* hdc) const override {
+        if (!hdc) return 0;
+        SIZE size{};
+        return GetTextExtentPoint32W(static_cast<HDC>(hdc), L"000", 3, &size) ? size.cx : 0;
+    }
+    void DrawItem(void* hdc, int x, int y, int w, int h, bool) override {
+        HDC dc = static_cast<HDC>(hdc);
+        if (!dc || w <= 0 || h <= 0) return;
+        const int textWidth = GetItemWidthEx(dc);
+        if (textWidth <= 0) return;
+        const int saved = SaveDC(dc);
+        if (saved == 0) return;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, color_);
+        RECT rect{ x + (w - textWidth) / 2, y, x + (w + textWidth) / 2, y + h };
+        const std::wstring& value = kValueTexts[value_.load(std::memory_order_acquire)];
+        DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        RestoreDC(dc, saved);
+    }
 
     void SetValue(double value) {
         unsigned valueIndex = 0;
@@ -44,6 +67,7 @@ public:
 private:
     const wchar_t* const name_;
     const wchar_t* const id_;
+    const COLORREF color_;
     std::atomic<unsigned> value_{0};
 };
 
@@ -72,7 +96,7 @@ public:
         case TMI_DESCRIPTION: return L"CPU and GPU temperatures from TrafficMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"";
-        case TMI_VERSION: return L"1.0.0";
+        case TMI_VERSION: return L"1.1.0";
         case TMI_URL: return L"";
         default: return L"";
         }
@@ -83,8 +107,8 @@ public:
     }
 
 private:
-    TemperatureItem cpu_{L"CPU \u00B0C (number)", L"bm_cpu_celsius"};
-    TemperatureItem gpu_{L"GPU \u00B0C (number)", L"bm_gpu_celsius"};
+    TemperatureItem cpu_{L"CPU \u00B0C (number)", L"bm_cpu_celsius", RGB(237, 28, 36)};
+    TemperatureItem gpu_{L"GPU \u00B0C (number)", L"bm_gpu_celsius", RGB(118, 185, 0)};
     std::atomic<ITrafficMonitor*> host_{nullptr};
 };
 

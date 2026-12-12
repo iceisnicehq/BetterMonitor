@@ -74,7 +74,7 @@ if ($dependencies -match '(?im)\b(?:VCRUNTIME|MSVCP|CONCRT)[^\s]*\.dll\b') {
 if ($Test) {
     if ($Temperatures) {
         $probe = Join-Path $objDir 'TemperatureTest.exe'
-        & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/I$vendorDir" "/Fo$objDir\" "/Fe$probe" (Join-Path $repo 'tests/native/TemperatureTest.cpp')
+        & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/I$vendorDir" "/Fo$objDir\" "/Fe$probe" (Join-Path $repo 'tests/native/TemperatureTest.cpp') user32.lib gdi32.lib
         if ($LASTEXITCODE) { throw 'Temperature test compilation failed.' }
         & $probe $dll
         if ($LASTEXITCODE) { throw 'Temperature plugin test failed.' }

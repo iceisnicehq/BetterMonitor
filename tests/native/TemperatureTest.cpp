@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
+#include <cstdint>
 #include <limits>
 
 #include "PluginInterface.h"
@@ -43,6 +44,66 @@ void expect_text(IPluginItem* item, const wchar_t* expected, const wchar_t* mess
     if (!actual || std::wcscmp(actual, expected) != 0) fail(message);
 }
 
+void expect_temperature_pixels(IPluginItem* item, COLORREF expected, const wchar_t* message) {
+    constexpr int width = 96;
+    constexpr int height = 40;
+    constexpr std::uint32_t background = 0;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    HDC screen = GetDC(nullptr);
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HDC dc = bitmap ? CreateCompatibleDC(screen) : nullptr;
+    ReleaseDC(nullptr, screen);
+    if (!bitmap || !bits || !dc) fail(message);
+
+    HFONT font = CreateFontW(-MulDiv(11, 96, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+        VARIABLE_PITCH, L"Segoe UI");
+    if (!font) fail(message);
+    const HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const HGDIOBJ oldFont = SelectObject(dc, font);
+    auto* pixels = static_cast<std::uint32_t*>(bits);
+    for (int i = 0; i < width * height; ++i) pixels[i] = background;
+    SetBkMode(dc, OPAQUE);
+    SetBkColor(dc, RGB(255, 255, 255));
+    SetTextColor(dc, RGB(255, 255, 255));
+    const int originalBkMode = GetBkMode(dc);
+    const COLORREF originalTextColor = GetTextColor(dc);
+    const int itemWidth = item->GetItemWidthEx(dc);
+    expect(item->IsCustomDraw(), L"Temperature item must use custom drawing.");
+    expect(itemWidth > 0, L"Temperature item width must use the selected host font.");
+    item->DrawItem(dc, 8, 4, itemWidth, 32, false);
+    expect(GetBkMode(dc) == originalBkMode && GetTextColor(dc) == originalTextColor,
+           L"Temperature drawing did not restore HDC text state.");
+
+    const int er = GetRValue(expected), eg = GetGValue(expected), eb = GetBValue(expected);
+    int colored = 0, untouched = 0;
+    for (int i = 0; i < width * height; ++i) {
+        const std::uint32_t pixel = pixels[i];
+        if (pixel == background) { ++untouched; continue; }
+        const int r = static_cast<int>((pixel >> 16) & 0xFF);
+        const int g = static_cast<int>((pixel >> 8) & 0xFF);
+        const int b = static_cast<int>(pixel & 0xFF);
+        const bool rightHue = er > eg
+            ? r > g * 2 && r > b * 2
+            : g > r * 1.3 && g > b * 2;
+        if (!rightHue || r > er || g > eg || b > eb) fail(message);
+        ++colored;
+    }
+    expect(colored > 0 && untouched > 0, message);
+    SelectObject(dc, oldFont);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(font);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
+}
+
 int run(const wchar_t* dllPath) {
     HMODULE library = LoadLibraryW(dllPath);
     if (!library) fail(L"Could not load plugin DLL.");
@@ -55,7 +116,7 @@ int run(const wchar_t* dllPath) {
     expect(plugin->GetAPIVersion() == 7, L"Plugin API version is not 7.");
     expect(std::wcscmp(plugin->GetInfo(ITMPlugin::TMI_NAME), L"BetterMonitor Temperatures") == 0,
            L"Plugin name is incorrect.");
-    expect(std::wcscmp(plugin->GetInfo(ITMPlugin::TMI_VERSION), L"1.0.0") == 0,
+    expect(std::wcscmp(plugin->GetInfo(ITMPlugin::TMI_VERSION), L"1.1.0") == 0,
            L"Plugin version is incorrect.");
 
     IPluginItem* cpuItem = plugin->GetItem(0);
@@ -85,6 +146,8 @@ int run(const wchar_t* dllPath) {
     expect_text(cpuItem, L"42", L"CPU reading did not update to truncated integer Celsius.");
     expect_text(gpuItem, L"67", L"GPU reading did not update to truncated integer Celsius.");
     expect(std::wcscmp(retainedCpu, L"--") == 0, L"Previously returned text pointer was not kept alive.");
+    expect_temperature_pixels(cpuItem, RGB(237, 28, 36), L"CPU custom draw must paint red transparent text.");
+    expect_temperature_pixels(gpuItem, RGB(118, 185, 0), L"GPU custom draw must paint green transparent text.");
 
     host.cpu = 0.0;
     host.gpu = -1.0;

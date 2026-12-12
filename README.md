@@ -37,7 +37,7 @@ If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In
 2. In **Options → General Settings → Hardware Monitoring**, enable CPU and GPU. Select the CPU sensor you want TrafficMonitor to use.
 3. In the taskbar **Display settings**, check **CPU °C (number)** followed by **GPU °C (number)**. Leave the built-in temperature items unchecked and **Horizontal arrange** off. Put the pair first, or place it just before **Agent status** if you have six other readings.
 
-The upper number is CPU temperature and the lower number is GPU temperature, both in whole degrees Celsius. A missing sensor shows `--`. The plugin is independent of the agent add-on.
+The upper number shows CPU temperature in AMD red (`#ED1C24`). The lower number shows GPU temperature in NVIDIA green (`#76B900`). Both are whole degrees Celsius. The plugin draws the colors even when TrafficMonitor uses a single text color. A missing sensor shows `--`. The plugin is independent of the agent add-on.
 
 To build the DLL, run `./tools/build-plugin.ps1 -Temperatures -Test -OutputDirectory dist/temperatures`.
 
