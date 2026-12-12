@@ -33,13 +33,13 @@ namespace BetterMonitor
         private readonly DispatcherTimer _poll;
         private readonly DispatcherTimer _hover;
         private readonly DispatcherTimer _leave;
-        private readonly DispatcherTimer _transition;
         private readonly Stopwatch _transitionClock = new Stopwatch();
         private Process _engine;
         private Preferences _preferences;
         private PluginOptions _options;
         private bool _disposed, _pointerPopup, _pointerItem, _shown;
         private bool _transitioning;
+        private bool _renderSubscribed;
         private double _motion;
         private double _motionFrom, _motionTo;
         private long _motionStart;
@@ -79,8 +79,6 @@ namespace BetterMonitor
             _hover.Tick += delegate { _hover.Stop(); if (_pointerItem && !_disposed) ShowPopup(false); };
             _leave = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(220) };
             _leave.Tick += delegate { _leave.Stop(); if (!_pointerPopup && !_pointerItem) HidePopup(); };
-            _transition = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-            _transition.Tick += AnimatePopup;
             _app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
             ApplyConfig(); StartEngine(); _poll.Start();
@@ -255,29 +253,38 @@ namespace BetterMonitor
 
         private void BeginTransition(double target)
         {
+            if (_motion == target) {
+                StopTransition(); _motionTo = target; ApplyPopupMotion();
+                if (target == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+                return;
+            }
             _motionFrom = _motion; _motionTo = target; _motionStart = _transitionClock.ElapsedMilliseconds;
-            _transitioning = true; _transition.Start();
+            _transitioning = true;
+            if (!_renderSubscribed) { CompositionTarget.Rendering += AnimatePopup; _renderSubscribed = true; }
         }
 
-        private void StopTransition() { _transition.Stop(); _transitioning = false; }
+        private void StopTransition()
+        {
+            _transitioning = false;
+            if (_renderSubscribed) { CompositionTarget.Rendering -= AnimatePopup; _renderSubscribed = false; }
+        }
 
         private void AnimatePopup(object sender, EventArgs e)
         {
-            if (!_transitioning) { _transition.Stop(); return; }
+            if (!_transitioning) { StopTransition(); return; }
             double elapsed = _transitionClock.ElapsedMilliseconds - _motionStart;
-            double duration = Math.Max(1, 180 * Math.Abs(_motionTo - _motionFrom));
+            double duration = Math.Max(1, 210 * Math.Abs(_motionTo - _motionFrom));
             double t = Math.Min(1, elapsed / duration); t = t * t * (3 - 2 * t);
             _motion = _motionFrom + (_motionTo - _motionFrom) * t; ApplyPopupMotion();
             if (elapsed < duration) return;
-            _motion = _motionTo; _transitioning = false; _transition.Stop(); ApplyPopupMotion();
+            _motion = _motionTo; StopTransition(); ApplyPopupMotion();
             if (_motionTo == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
         }
 
         private void ApplyPopupMotion()
         {
             _popup.Opacity = _motion;
-            _popover.Opacity = 1;
-            _popover.RenderTransform = new TranslateTransform(0, 6 * (1 - _motion));
+            _popover.ContentMotion.Y = 6 * (1 - _motion);
         }
 
         private void SuppressNativeTooltip(IntPtr host, bool suppress, bool relayHostMouseMove = false)
@@ -562,7 +569,7 @@ namespace BetterMonitor
         public void Dispose()
         {
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
-            if (_poll != null) _poll.Stop(); if (_hover != null) _hover.Stop(); if (_leave != null) _leave.Stop(); if (_transition != null) StopTransition();
+            if (_poll != null) _poll.Stop(); if (_hover != null) _hover.Stop(); if (_leave != null) _leave.Stop(); StopTransition();
             SuppressNativeTooltip(IntPtr.Zero, false); StopEngine();
             try { ReleasePopupBackdrop(); if (_options != null) _options.Close(); if (_popup != null) _popup.Close(); } catch { }
             if (_access != null) _access.Dispose(); if (_mapping != null) _mapping.Dispose(); if (_parent != null) _parent.Dispose();

@@ -62,13 +62,13 @@ TrafficMonitor controls the taskbar window's placement, size and notification ic
 
 ## Agent hover
 
-![Codex popup with sample quota, history and active chat](docs/images/codex-popup.png)
+![Codex popup with sample quota and scrollable active chats](docs/images/codex-popup.png)
 
 Hover over the Codex mark to open the dark, rounded usage panel. Move onto the panel to read or scroll. Move away from both the panel and the item to close it. Plugin options control background translucency, animation and hover delay. The quota ring changes from green through amber to red as the remaining allowance falls. A moving highlight indicates that a chat is working.
 
 Open **Plug-in Manage → BetterMonitor → Options** in TrafficMonitor. Enable **Frosted glass** and adjust **Transparency** (0–85%) and **Blur strength** (0–60 DIP). Save and reopen the popup. Higher transparency shows more of the desktop. Higher blur softens more detail. The effect uses an in-memory image of the area directly behind the popup when it opens. The image stays fixed during that hover and is released on close. Windows transparency and high-contrast settings take precedence.
 
-Codex is the default provider. Its panel shows allowance, resets, usage history and current chats. Other providers appear during active work if you have enabled them. To show recorded usage from an idle provider, turn on **Include usage from idle providers** in the plugin options. This also covers providers whose local files report usage after a session closes.
+Codex is the default provider. Scroll inside **Active chats** to see longer lists. The allowance, reset time and chat count stay visible. Other providers appear during active work if you have enabled them. To show recorded usage from an idle provider, turn on **Include usage from idle providers** in the plugin options. This also covers providers whose local files report usage after a session closes.
 
 | Provider | What the local data supplies |
 |---|---|
@@ -82,7 +82,9 @@ Vorssaint's pinned [CodexReader.swift](https://github.com/vorssaint/vorssaint-ut
 
 The ring shows the **remaining** percentage in the primary Codex window. With **Refresh limits through signed-in Codex** enabled, the plugin asks the local Codex app server for account limits when session records are stale. This can contact OpenAI through Codex. Disable it for local logs only. A newer reading takes precedence, including an early reset. When a known deadline passes without fresh data, the panel labels the 100% reading as an estimate until Codex confirms the allowance. Missing quota data appears as dashes. [Codex account limits](https://learn.chatgpt.com/docs/app-server)
 
-A chat left open and silent can age out of the active count. The Codex cost estimate uses observed tokens at standard API rates for supported models, and may be partial. Chat titles are screened before display. When a safe title is unavailable, the panel uses an agent nickname or short chat ID.
+**Agents run today** counts distinct Codex chats and subagents with activity since local midnight. Multiple turns in one chat count once. **Used today** tracks changes in the primary allowance, including usage across resets. The daily figures come from local session records. A trailing `+` marks a minimum count and `≈` marks an estimated percentage when records are incomplete.
+
+A chat left open and silent can age out of the active count. Chat titles are screened before display. When a safe title is unavailable, the panel uses an agent nickname or short chat ID.
 
 The host can store its settings beside its executable in a writable portable installation. BetterMonitor's provider preferences live in `%LOCALAPPDATA%\BetterMonitor`. [TrafficMonitor's configuration guide](https://github.com/zhongyang219/TrafficMonitor/blob/V1.86/README_en-us.md)
 
@@ -92,7 +94,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.5.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.5.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.5.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.5.1/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

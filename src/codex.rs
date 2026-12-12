@@ -4,7 +4,7 @@
 //! session files. Message bodies, prompt text, tool arguments, and model output
 //! are never copied into monitor state or returned to the caller.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeZone};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -26,6 +26,7 @@ const STARTUP_TAIL_BYTES: u64 = 512 * 1024;
 const TURN_RECOVERY_TAIL_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_BYTES_PER_FILE_SAMPLE: u64 = 1024 * 1024;
 const MAX_HISTORY: usize = 120;
+const MAX_DAILY_COLD_FILES: usize = 64;
 
 #[derive(Clone, Debug, Default)]
 struct QuotaWindow {
@@ -57,6 +58,15 @@ struct Session {
     needs_read: bool,
     seen_start: bool,
     turn_id: Option<String>,
+    activity_at: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+struct QuotaObservation {
+    at: i64,
+    used_pct: f64,
+    reset_at: i64,
+    window_minutes: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +124,7 @@ pub struct CodexMonitor {
     plan: Option<String>,
     quota_observed_at: Option<i64>,
     history: VecDeque<(i64, f64)>,
+    quota_observations: VecDeque<QuotaObservation>,
     cost_today_usd: Option<f64>,
     cost_partial: bool,
     cost_response_ids: HashSet<String>,
@@ -121,6 +132,7 @@ pub struct CodexMonitor {
     daily_scan_partial: bool,
     last_discovery: Option<SystemTime>,
     history_file_stamps: HashMap<PathBuf, (SystemTime, u64)>,
+    tail_activity: HashMap<PathBuf, i64>,
     metadata_cache: HashMap<String, ThreadMeta>,
     last_metadata_lookup: Option<SystemTime>,
     observed_at: Option<i64>,
@@ -155,6 +167,7 @@ impl CodexMonitor {
             plan: None,
             quota_observed_at: None,
             history: VecDeque::new(),
+            quota_observations: VecDeque::new(),
             cost_today_usd: None,
             // No verified local per-token pricing source is used, so no cost
             // estimate is emitted and there is no partial estimate to label.
@@ -164,6 +177,7 @@ impl CodexMonitor {
             daily_scan_partial: false,
             last_discovery: None,
             history_file_stamps: HashMap::new(),
+            tail_activity: HashMap::new(),
             metadata_cache: HashMap::new(),
             last_metadata_lookup: None,
             observed_at: None,
@@ -202,6 +216,50 @@ impl CodexMonitor {
                 }))
             })
             .collect::<Vec<_>>();
+        let today = Local::now().date_naive();
+        let today_start = Local
+            .from_local_datetime(&today.and_hms_opt(0, 0, 0).unwrap())
+            .earliest()
+            .map(|midnight| midnight.timestamp());
+        let mut daily_ids = HashSet::new();
+        let mut agents_today_partial = !self.sessions_root.is_dir() || today_start.is_none();
+        for (path, &at) in &self.tail_activity {
+            if today_start.is_some_and(|start| at >= start && at <= now) {
+                if let Some(id) = session_id_from_path(path) {
+                    daily_ids.insert(id);
+                }
+            }
+        }
+        agents_today_partial |= self
+            .history_file_stamps
+            .iter()
+            .any(|(path, (modified, _))| {
+                DateTime::<Local>::from(*modified).date_naive() == today
+                    && session_id_from_path(path).is_some_and(|id| {
+                        !self.sessions.contains_key(&id) && !daily_ids.contains(&id)
+                    })
+            });
+        for (id, session) in &self.sessions {
+            let activity_today = session
+                .activity_at
+                .is_some_and(|at| today_start.is_some_and(|start| at >= start && at <= now));
+            if activity_today {
+                daily_ids.insert(id.clone());
+            }
+            // Legacy or truncated records may prove a session exists without
+            // exposing any task/usage event from today.
+            if session.file_len > TURN_RECOVERY_TAIL_BYTES
+                && !activity_today
+                && today_start.is_some_and(|start| session.last_file_modified >= start)
+            {
+                agents_today_partial = true;
+            }
+        }
+        let (used_today_pct, usage_today_partial) = daily_quota_usage(
+            &self.quota_observations,
+            today_start,
+            self.daily_scan_partial,
+        );
         agents.sort_by(|a, b| value_string(a, "id").cmp(&value_string(b, "id")));
 
         let status = if !self.sessions_root.is_dir() {
@@ -226,6 +284,10 @@ impl CodexMonitor {
             "agents": agents,
             "cost_today_usd": self.cost_today_usd,
             "cost_partial": self.cost_partial,
+            "agents_today": self.sessions_root.is_dir().then_some(daily_ids.len()),
+            "agents_today_partial": agents_today_partial,
+            "used_today_pct": used_today_pct,
+            "usage_today_partial": usage_today_partial,
             "observed_at": self.observed_at,
             "status": status,
         })
@@ -294,12 +356,21 @@ impl CodexMonitor {
             .take(COLD_HISTORY_FILES)
             .map(|(path, _, _)| path.clone())
             .collect::<HashSet<_>>();
+        let daily_cold_ids = files
+            .iter()
+            .filter(|(_, modified, _)| {
+                DateTime::<Local>::from(*modified).date_naive() == today
+                    && now.duration_since(*modified).unwrap_or_default() > STARTUP_WINDOW
+            })
+            .take(MAX_DAILY_COLD_FILES)
+            .map(|(path, _, _)| path.clone())
+            .collect::<HashSet<_>>();
         let eligible_today = files
             .iter()
             .filter(|(path, modified, _)| {
                 DateTime::<Local>::from(*modified).date_naive() == today
                     && (now.duration_since(*modified).unwrap_or_default() <= STARTUP_WINDOW
-                        || cold_ids.contains(path))
+                        || daily_cold_ids.contains(path))
             })
             .count();
         self.daily_scan_partial = eligible_today < today_paths.len()
@@ -321,7 +392,7 @@ impl CodexMonitor {
             }
             let age = now.duration_since(stamp).unwrap_or_default();
             let recent_startup = age <= STARTUP_WINDOW;
-            if !recent_startup && !cold_ids.contains(&path) {
+            if !recent_startup && !cold_ids.contains(&path) && !daily_cold_ids.contains(&path) {
                 continue;
             }
             let start_offset = len.saturating_sub(STARTUP_TAIL_BYTES);
@@ -367,7 +438,15 @@ impl CodexMonitor {
                     process_bytes(self, &id, &mut session, &initial, modified_seconds);
                 }
             }
-            recover_turn_state(&path, len, &mut session);
+            if DateTime::<Local>::from(stamp).date_naive() == today
+                && session.activity_at.is_none()
+                && len > STARTUP_TAIL_BYTES
+            {
+                recover_daily_activity(&path, len, &mut session);
+            }
+            if recent_startup || cold_ids.contains(&path) {
+                recover_turn_state(&path, len, &mut session);
+            }
             self.sessions.insert(id, session);
         }
     }
@@ -388,6 +467,7 @@ impl CodexMonitor {
         }
         self.history_file_stamps
             .retain(|path, _| current.contains(path));
+        self.tail_activity.retain(|path, _| current.contains(path));
     }
 
     fn read_session_updates(&mut self, now: i64) {
@@ -518,6 +598,16 @@ fn read_quota_history_tail(
         let Some(payload) = record.payload else {
             continue;
         };
+        // Windows can keep yesterday's last-write time on an open rollout.
+        // Use the event timestamp in the already-read tail for resumed chats.
+        if matches!(
+            payload.kind.as_deref(),
+            Some("task_started" | "token_count")
+        ) {
+            if let Some(at) = record.timestamp.as_deref().and_then(parse_timestamp) {
+                monitor.tail_activity.insert(path.to_owned(), at);
+            }
+        }
         if payload.kind.as_deref() != Some("token_count") {
             continue;
         }
@@ -615,6 +705,14 @@ fn process_line(monitor: &mut CodexMonitor, session: &mut Session, line: &[u8], 
             }
         }
         "token_usage_record" => {
+            if record
+                .timestamp
+                .as_deref()
+                .and_then(parse_timestamp)
+                .is_some()
+            {
+                session.activity_at = Some(event_at);
+            }
             if let Some(model) = payload.model.as_deref() {
                 session.model = Some(model.to_owned());
             }
@@ -637,6 +735,7 @@ fn process_event(
             session.seen_start = true;
             session.last_event_at = event_at;
             session.turn_id = payload.turn_id.clone();
+            session.activity_at = Some(event_at);
         }
         "turn_aborted" | "turn_complete" | "turn_completed" | "task_complete"
         | "task_completed" => {
@@ -651,6 +750,7 @@ fn process_event(
             session.turn_id = None;
         }
         "token_count" => {
+            session.activity_at = Some(event_at);
             if let Some(rate_limits) = payload.rate_limits.as_ref() {
                 if rate_limits
                     .limit_id
@@ -741,6 +841,48 @@ fn recover_turn_state(path: &Path, file_len: u64, session: &mut Session) {
     }
 }
 
+fn recover_daily_activity(path: &Path, file_len: u64, session: &mut Session) {
+    let start = file_len.saturating_sub(TURN_RECOVERY_TAIL_BYTES);
+    let Ok(mut file) = File::open(path) else {
+        return;
+    };
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return;
+    }
+    let mut tail = Vec::new();
+    let mut bounded = file.take(file_len - start);
+    if bounded.read_to_end(&mut tail).is_err() {
+        return;
+    }
+    let bytes = if start == 0 {
+        tail.as_slice()
+    } else if let Some(newline) = tail.iter().position(|byte| *byte == b'\n') {
+        &tail[newline + 1..]
+    } else {
+        return;
+    };
+    for line in bytes.split(|byte| *byte == b'\n') {
+        let Ok(record) = serde_json::from_slice::<Record>(line) else {
+            continue;
+        };
+        let Some(at) = record.timestamp.as_deref().and_then(parse_timestamp) else {
+            continue;
+        };
+        let qualifies = match record.kind.as_deref() {
+            Some("token_usage_record") => true,
+            Some("event_msg") => record
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.kind.as_deref())
+                .is_some_and(|kind| matches!(kind, "task_started" | "token_count")),
+            _ => false,
+        };
+        if qualifies && session.activity_at.map_or(true, |previous| at > previous) {
+            session.activity_at = Some(at);
+        }
+    }
+}
+
 fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, observed_at: i64) {
     let is_stale_cycle = |window: &QuotaWindow, previous: Option<&QuotaWindow>| {
         // A quota reset must still be in the future at the event timestamp.
@@ -753,6 +895,30 @@ fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, obse
         .filter(|window| !is_stale_cycle(window, monitor.primary.as_ref()));
     let secondary = parse_window(rate_limits.secondary.as_ref())
         .filter(|window| !is_stale_cycle(window, monitor.secondary.as_ref()));
+    if let Some(window) = primary.as_ref() {
+        if !monitor.quota_observations.iter().any(|observation| {
+            observation.at == observed_at && observation.reset_at == window.reset_at
+        }) {
+            let position = monitor
+                .quota_observations
+                .iter()
+                .position(|observation| observation.at > observed_at)
+                .unwrap_or(monitor.quota_observations.len());
+            monitor.quota_observations.insert(
+                position,
+                QuotaObservation {
+                    at: observed_at,
+                    used_pct: window.used_pct,
+                    reset_at: window.reset_at,
+                    window_minutes: window.window_minutes,
+                },
+            );
+            let cutoff = observed_at.saturating_sub(QUOTA_HISTORY_WINDOW.as_secs() as i64);
+            monitor
+                .quota_observations
+                .retain(|observation| observation.at >= cutoff);
+        }
+    }
     if let Some(window) = primary.as_ref() {
         let remaining = (100.0 - window.used_pct).clamp(0.0, 100.0);
         if !monitor.history.iter().any(|(at, _)| *at == observed_at) {
@@ -785,6 +951,82 @@ fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, obse
     monitor.primary = primary;
     monitor.secondary = secondary;
     monitor.quota_observed_at = Some(observed_at);
+}
+
+fn daily_quota_usage(
+    observations: &VecDeque<QuotaObservation>,
+    today_start: Option<i64>,
+    scan_partial: bool,
+) -> (Option<f64>, bool) {
+    let Some(start) = today_start else {
+        return (None, true);
+    };
+    let mut before = None;
+    let mut today = Vec::new();
+    for observation in observations {
+        if observation.at < start {
+            before = Some(observation);
+        } else {
+            today.push(observation);
+        }
+    }
+    if today.is_empty() {
+        return (None, true);
+    }
+    let mut partial = scan_partial;
+    let mut previous = before;
+    let mut total = 0.0;
+    if previous.is_some_and(|observation| start.saturating_sub(observation.at) > 15 * 60) {
+        // Keep the last pre-midnight observation as the best available
+        // baseline, while exposing uncertainty from a long gap.
+        partial = true;
+    }
+    if previous.is_none() {
+        // Without midnight baseline, report only usage attributable to an
+        // observed reset today. Current window usage is not a daily total.
+        partial = true;
+    }
+    let mut high_water = previous
+        .map(|observation| observation.used_pct)
+        .unwrap_or(0.0);
+    for observation in today {
+        match previous {
+            Some(prior)
+                if observation.reset_at.abs_diff(prior.reset_at) <= 120
+                    && observation.window_minutes == prior.window_minutes =>
+            {
+                let new_high = observation.used_pct.max(high_water);
+                total += new_high - high_water;
+                high_water = new_high;
+            }
+            Some(prior)
+                if observation.reset_at.abs_diff(prior.reset_at) > 120
+                    && observation.window_minutes == prior.window_minutes =>
+            {
+                // A new reset cycle observed during the day starts a new
+                // contribution at the observed current window percentage.
+                total += observation.used_pct;
+                high_water = observation.used_pct;
+            }
+            Some(_) => {
+                partial = true;
+                high_water = observation.used_pct;
+            }
+            None if observation
+                .reset_at
+                .saturating_sub(observation.window_minutes.saturating_mul(60))
+                >= start =>
+            {
+                total += observation.used_pct;
+                high_water = observation.used_pct;
+            }
+            None => {
+                high_water = observation.used_pct;
+            }
+        }
+        previous = Some(observation);
+    }
+    (Some(total), partial)
 }
 
 fn parse_window(value: Option<&RawQuotaWindow>) -> Option<QuotaWindow> {
@@ -953,8 +1195,106 @@ mod tests {
         assert_eq!(value["agents"], json!([]));
         assert!(value["cost_today_usd"].is_null());
         assert_eq!(value["cost_partial"], json!(false));
+        assert_eq!(value["agents_today"], json!(0));
+        assert_eq!(value["agents_today_partial"], json!(false));
+        assert!(value["used_today_pct"].is_null());
+        assert_eq!(value["usage_today_partial"], json!(true));
         assert!(value["observed_at"].is_null());
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn daily_count_handles_open_rollouts_with_old_file_times_and_repeated_turns() {
+        let home = temp_home("open-rollout");
+        let stamp = Local::now().to_rfc3339();
+        let record =
+            json!({"timestamp": stamp, "type":"event_msg", "payload":{"type":"task_started"}});
+        for id in 0..12 {
+            let path = home.join("sessions").join(format!("rollout-{id}.jsonl"));
+            fs::write(&path, format!("{record}\n{record}\n")).unwrap();
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(86400))
+                .unwrap();
+        }
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        assert_eq!(monitor.sample()["agents_today"], json!(12));
+        assert_eq!(monitor.sample()["agents_today"], json!(12));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn daily_usage_uses_midnight_baseline_and_accumulates_resets() {
+        let observations = VecDeque::from([
+            QuotaObservation {
+                at: 90,
+                used_pct: 30.0,
+                reset_at: 300,
+                window_minutes: 300,
+            },
+            QuotaObservation {
+                at: 110,
+                used_pct: 37.0,
+                reset_at: 300,
+                window_minutes: 300,
+            },
+            QuotaObservation {
+                at: 120,
+                used_pct: 4.0,
+                reset_at: 500,
+                window_minutes: 300,
+            },
+            QuotaObservation {
+                at: 130,
+                used_pct: 9.0,
+                reset_at: 500,
+                window_minutes: 300,
+            },
+        ]);
+        let (used, partial) = daily_quota_usage(&observations, Some(100), false);
+        assert_eq!(used, Some(16.0));
+        assert!(!partial);
+    }
+
+    #[test]
+    fn daily_usage_without_baseline_reports_only_known_lower_bound() {
+        let observations = VecDeque::from([
+            QuotaObservation {
+                at: 110,
+                used_pct: 70.0,
+                reset_at: 500,
+                window_minutes: 300,
+            },
+            QuotaObservation {
+                at: 120,
+                used_pct: 75.0,
+                reset_at: 500,
+                window_minutes: 300,
+            },
+        ]);
+        let (used, partial) = daily_quota_usage(&observations, Some(100), false);
+        assert_eq!(used, Some(5.0));
+        assert!(partial);
+    }
+
+    #[test]
+    fn daily_usage_tolerates_small_reset_deadline_jitter() {
+        let observations = VecDeque::from([
+            QuotaObservation {
+                at: 90,
+                used_pct: 12.0,
+                reset_at: 20_000,
+                window_minutes: 10_080,
+            },
+            QuotaObservation {
+                at: 110,
+                used_pct: 18.0,
+                reset_at: 20_035,
+                window_minutes: 10_080,
+            },
+        ]);
+        let (used, partial) = daily_quota_usage(&observations, Some(100), false);
+        assert_eq!(used, Some(6.0));
+        assert!(!partial);
     }
 
     #[test]

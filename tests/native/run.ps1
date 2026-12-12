@@ -1,7 +1,7 @@
 # Build and run the standalone native ABI host against the packaged plugin.
 [CmdletBinding()]
 param(
-    [string]$Archive = 'dist/v0.5.0/BetterMonitor-TrafficMonitor-x64.zip',
+    [string]$Archive = 'dist/v0.5.1/BetterMonitor-TrafficMonitor-x64.zip',
     [switch]$KeepRunDirectory,
     [switch]$CompileOnly
 )
@@ -107,7 +107,7 @@ try {
         PluginAgentPadding = 4
         PluginAgentGap = 4
         PluginFontSizePt = 0
-        Animations = $false
+        Animations = $true
     } | ConvertTo-Json -Depth 8
     New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), $settings, [Text.UTF8Encoding]::new($false))

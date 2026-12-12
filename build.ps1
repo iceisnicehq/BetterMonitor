@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.5.0'
+    [string]$OutputDirectory = 'dist/v0.5.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,6 +40,12 @@ try {
     if ($LASTEXITCODE) { throw 'Windows UI build failed.' }
 
     if ($Test) {
+        $scrollCheck = Join-Path $out 'ChatScrollTest.exe'
+        $wpfReferences = $references | ForEach-Object { "/reference:$(Join-Path $framework $_)" }
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 "/out:$scrollCheck" "/reference:$ui" @wpfReferences tests\ChatScroll.cs
+        if ($LASTEXITCODE) { throw 'Chat list test build failed.' }
+        & $scrollCheck
+        if ($LASTEXITCODE) { throw 'Chat list test failed.' }
         $check = Join-Path $PSScriptRoot 'target/preferences-alerts-test.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$check" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll ui\Preferences.cs ui\Alerts.cs tests\PreferencesAndAlerts.cs
         if ($LASTEXITCODE) { throw 'Settings and alert test build failed.' }

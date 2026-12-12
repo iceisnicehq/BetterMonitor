@@ -189,7 +189,7 @@ public sealed class CodexLimits : IDisposable
 
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            process.StandardInput.WriteLine("{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"bettermonitor\",\"title\":\"BetterMonitor\",\"version\":\"0.5.0\"}}}");
+            process.StandardInput.WriteLine("{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"bettermonitor\",\"title\":\"BetterMonitor\",\"version\":\"0.5.1\"}}}");
             process.StandardInput.Flush();
 
             if (!process.WaitForExit(TimeoutMilliseconds))
