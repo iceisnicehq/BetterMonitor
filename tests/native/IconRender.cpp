@@ -66,7 +66,8 @@ int wmain(int argc, wchar_t** argv) {
     assert(preview[31*32] == 0 && preview[16*32+16] == 0xffff0000);
     const auto blended = preview[bottom];
     layer(2, 68);
-    assert(preview[top] == blended && preview[bottom] == blended);
+    // At 85%, the empty track is at the top. Both arcs overlay the pet.
+    assert(preview[top] != 0xffff0000 && preview[top] != blended && preview[bottom] == blended);
     layer(2, 100);
     assert(GetGValue(preview[bottom]) > GetGValue(blended));
     layer(3, 68);
@@ -89,6 +90,24 @@ int wmain(int argc, wchar_t** argv) {
     const auto dim = portrait(0, 80, true);
     const auto bright = portrait(900, 80, true);
     assert(bright > 95 && bright > dim + 65);
+
+    // Check symmetric drainage with an opaque pet and no moving highlight.
+    IconFrame pet{0, 0, 4, 2 | (1 << 8) | (100 << 16), 100, 1, {}};
+    CopyMemory(pet.pixels, red, sizeof(red));
+    std::uint32_t ringPixels[31 * 31]{};
+    auto drain = [&](int percent) {
+        render_glyph(ringPixels, 31, percent, RGB(0,255,0), RGB(255,255,255), false, pet, 96, 0);
+        for (int y=0; y<31; ++y) for (int x=0; x<15; ++x)
+            assert(ringPixels[y*31+x] == ringPixels[y*31+30-x]);
+    };
+    drain(100);
+    assert(GetGValue(ringPixels[15*31+2]) == 255);
+    drain(50);
+    assert(GetGValue(ringPixels[10*31+3]) < 128 && GetGValue(ringPixels[20*31+3]) > 200);
+    drain(1);
+    assert(GetGValue(ringPixels[28*31+15]) > GetGValue(ringPixels[28*31+13]));
+    drain(0);
+    assert(GetGValue(ringPixels[28*31+15]) < 128);
 
     icon.custom = 1;
     for (int i=0; i<4096; ++i) {
@@ -116,7 +135,22 @@ int wmain(int argc, wchar_t** argv) {
                      RGB(255,255,255), false, &page.state, 96, 0, layout.inkDiameter);
     SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255,255,255));
     RECT upper{279,8,360,24}, lower{279,24,360,40};
-    DrawTextW(dc, L"100%", -1, &upper, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOCLIP);
+    for (int percent : {-1, 0, 1, 14, 15, 16, 100}) {
+        GdiFlush();
+        for (int y=upper.top; y<upper.bottom; ++y)
+            std::fill(pixels + y*width + upper.left, pixels + y*width + upper.right, 0xff101014u);
+        draw_percentage(dc, upper, percent, true);
+        GdiFlush();
+        assert(GetTextColor(dc) == RGB(255,255,255));
+        int maxGreen = 0, maxRed = 0;
+        for (int y=upper.top; y<upper.bottom; ++y) for (int x=upper.left; x<upper.right; ++x) {
+            DWORD pixel = pixels[y*width+x];
+            maxGreen = std::max(maxGreen, int(GetGValue(pixel)));
+            maxRed = std::max(maxRed, int(GetBValue(pixel))); // BGRA DIB
+        }
+        assert(maxRed > 200 && (maxGreen < 140) == (percent >= 0 && percent < 15));
+    }
+    puts("Symmetric bottom arc and low percentage color checks passed.");
     assert(activity_text(0) == L"\u2013" && activity_text(-1) == L"?" && activity_text(12) == L"12");
     const int reserved = activity_width(dc, 0);
     assert(activity_width(dc, 1) == reserved && activity_width(dc, 999) == reserved);

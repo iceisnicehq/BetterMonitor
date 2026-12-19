@@ -243,7 +243,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.11.0";
+        case TMI_VERSION: return L"0.11.1";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -536,10 +536,8 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double stroke = std::max(4.0, side * 0.076);
     const double radius = outer - stroke / 2.0;
     const Rgb hue = rgb(hueColor);
-    const Rgb rail = percent == 0
-        ? mix(hue, {112, 42, 45}, 0.38)
-        : (percent < 0 ? mix(hue, {104, 109, 116}, 0.36)
-                       : Rgb{88, 92, 99});
+    // An exhausted allowance leaves only the neutral track.
+    const Rgb rail = percent < 0 ? mix(hue, {104, 109, 116}, 0.36) : Rgb{88, 92, 99};
     const Rgb fill = mix(hue, {255, 255, 255}, 0.12);
     const double quota = percent < 0 ? 0.0 : std::clamp(percent, 0, 100) / 100.0;
     const double pulse = 0.5 - 0.5 * std::cos(frame * 6.283185307179586 / 18);
@@ -586,8 +584,9 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                 const bool onRing = icon.ring && std::abs(dist - radius) <= stroke / 2.0;
                 if (onRing) {
                     color = rail;
-                    alpha = percent == 0 ? 0.94 : 0.82;
-                    if (percent >= 0 && angle <= quota * tau) {
+                    alpha = 0.82;
+                    // Center the remaining arc on six o'clock, away from the ears.
+                    if (percent > 0 && std::abs(angle - tau / 2) <= quota * tau / 2) {
                         color = fill;
                         alpha = 1.0;
                     }
@@ -802,6 +801,19 @@ void draw_spinner(HDC dc, int left, int top, int size, COLORREF color, ULONGLONG
     DeleteObject(image);
 }
 
+int draw_percentage(HDC dc, RECT row, int percent, bool darkMode) {
+    const auto text = percent < 0 ? L"--%" : std::to_wstring(percent) + L"%";
+    const auto original = GetTextColor(dc);
+    if (percent >= 0 && percent < 15)
+        SetTextColor(dc, darkMode ? RGB(255, 88, 88) : RGB(192, 28, 38));
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &row,
+              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+    SetTextColor(dc, original);
+    SIZE extent{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
+    return extent.cx;
+}
+
 void draw_activity(HDC dc, RECT row, int count, bool animate, ULONGLONG ticks, const std::wstring& prefix = L"") {
     const auto text = prefix + activity_text(count);
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &row,
@@ -868,12 +880,10 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         draw_agent_glyph(dc, ringCx - diameter / 2, y + layout.top, diameter,
                          knownPercent, ringHue, color, running, state_, dpi_taskbar(dc), GetTickCount64(), layout.inkDiameter);
         if (iconDc) RestoreDC(dc, iconDc);
-        const std::wstring value = percent < 0 ? L"--%" : std::to_wstring(std::clamp(percent, 0, 100)) + L"%";
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {
             RECT textRect{textLeft, y, x + w, y + h};
-            DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &textRect,
-                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+            draw_percentage(dc, textRect, knownPercent, darkMode);
         } else {
             const int count = active_count();
             if (statusCanStack) {
@@ -881,15 +891,16 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                 RECT lower{textLeft, y + h / 2, x + w, y + h};
                 const int upperDc = SaveDC(dc);
                 IntersectClipRect(dc, upper.left, upper.top, upper.right, upper.bottom);
-                DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &upper,
-                          DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+                draw_percentage(dc, upper, knownPercent, darkMode);
                 if (upperDc) RestoreDC(dc, upperDc);
                 const int lowerDc = SaveDC(dc);
                 IntersectClipRect(dc, lower.left, lower.top, lower.right, lower.bottom);
                 draw_activity(dc, lower, count, animations(), GetTickCount64());
                 if (lowerDc) RestoreDC(dc, lowerDc);
             } else {
-                draw_activity(dc, {textLeft, y, x + w, y + h}, count, animations(), GetTickCount64(), value + L" / ");
+                RECT row{textLeft, y, x + w, y + h};
+                row.left += draw_percentage(dc, row, knownPercent, darkMode);
+                draw_activity(dc, row, count, animations(), GetTickCount64(), L" / ");
             }
         }
     } else {
