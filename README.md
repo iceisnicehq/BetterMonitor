@@ -29,6 +29,10 @@ The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 r
 
 If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In v0.1, right-click its strip and choose **Exit**. TrafficMonitor starts and stops the new agent helper automatically.
 
+## Taskbar activity
+
+While agents run, the count appears beside a small rotating pattern of dots. A dash (–) means idle. A question mark means the count is unavailable. The same indicator appears in **Agent status** and **Active agents**. Turning off **Animate agent activity and popup** keeps the count and removes the spinner. The working GIF timer is independent of the spinner.
+
 ## Custom agent icons
 
 Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The plugin reads a local file you select. It has no connection to your ChatGPT avatar. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
@@ -154,7 +158,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.10.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.10.1/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.11.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.11.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

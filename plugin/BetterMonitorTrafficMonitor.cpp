@@ -171,7 +171,7 @@ public:
     const wchar_t* GetItemLableText() const override { return L""; }
     const wchar_t* GetItemValueText() const override { return L""; }
     const wchar_t* GetItemValueSampleText() const override {
-        return kind_ == ItemKind::Quota ? L"100%" : (kind_ == ItemKind::Active ? L"999 agents" : L"100% / 999 active");
+        return kind_ == ItemKind::Quota ? L"100%" : (kind_ == ItemKind::Active ? L"999  " : L"100% / 999  ");
     }
     bool IsCustomDraw() const override { return true; }
     int GetItemWidth() const override { return 64; }
@@ -183,6 +183,39 @@ private:
     Plugin& owner_;
     ItemKind kind_;
 };
+
+std::wstring activity_text(int count) {
+    if (count < 0) return L"?";
+    return count == 0 ? L"\u2013" : std::to_wstring(count);
+}
+
+struct ActivityMetrics {
+    int size, gap, top;
+};
+
+ActivityMetrics activity_metrics(HDC dc) {
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    MAT2 identity{};
+    identity.eM11.value = identity.eM22.value = 1;
+    GLYPHMETRICS digit{};
+    const bool measured = GetGlyphOutlineW(dc, L'0', GGO_METRICS, &digit, 0, nullptr, &identity) != GDI_ERROR &&
+                          digit.gmBlackBoxY > 0;
+    const int height = measured ? static_cast<int>(digit.gmBlackBoxY) : tm.tmAscent - tm.tmInternalLeading;
+    const int size = std::clamp(height + 1, 8, 48);
+    const int baseline = measured ? tm.tmAscent - digit.gmptGlyphOrigin.y : tm.tmInternalLeading;
+    return {size, std::max(3, size / 3), baseline - tm.tmHeight / 2 + (height - size) / 2};
+}
+
+// Reserve a stable width for three digits and the spinner, including at idle.
+int activity_width(HDC dc, int count) {
+    SIZE sample{}, actual{};
+    GetTextExtentPoint32W(dc, L"888", 3, &sample);
+    const auto text = activity_text(count);
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &actual);
+    const auto m = activity_metrics(dc);
+    return std::max(sample.cx, actual.cx) + m.gap + m.size;
+}
 
 class Plugin final : public ITMPlugin {
 public:
@@ -210,7 +243,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.10.1";
+        case TMI_VERSION: return L"0.11.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -264,43 +297,13 @@ public:
             const int diameter = cached_ring_diameter(dc, quotaCacheValid ? cachedQuotaHeight : 0, 20);
             return pad * 2 + diameter + gap + text.cx;
         }
-        const int count = read_value(100);
-        if (kind == ItemKind::Active) {
-            const std::wstring value = active_label(count);
-            GetTextExtentPoint32W(dc, value.c_str(), static_cast<int>(value.size()), &text);
-            SIZE sample{};
-            const std::wstring sampleText = L"999 agents";
-            GetTextExtentPoint32W(dc, sampleText.c_str(), static_cast<int>(sampleText.size()), &sample);
-            text.cx = std::max(text.cx, sample.cx);
-            return pad * 2 + text.cx;
-        }
-        SIZE percentSize{};
-        GetTextExtentPoint32W(dc, L"100%", 4, &percentSize);
-        SIZE activeSize{};
-        const std::wstring activeValue = status_active_label(count);
-        GetTextExtentPoint32W(dc, activeValue.c_str(), static_cast<int>(activeValue.size()), &activeSize);
-        SIZE activeSample{};
-        GetTextExtentPoint32W(dc, L"999 active", 10, &activeSample);
-        const int rightColumn = std::max({static_cast<int>(percentSize.cx), static_cast<int>(activeSize.cx), static_cast<int>(activeSample.cx)});
-        int content = rightColumn;
-        if (!stackedLayout) {
-            SIZE fallbackSize{};
-            const std::wstring fallback = L"100% / 999 active";
-            GetTextExtentPoint32W(dc, fallback.c_str(), static_cast<int>(fallback.size()), &fallbackSize);
-            const std::wstring actualFallback = L"100% / " + status_active_label(count);
-            SIZE actualFallbackSize{};
-            GetTextExtentPoint32W(dc, actualFallback.c_str(), static_cast<int>(actualFallback.size()), &actualFallbackSize);
-            content = std::max({content, static_cast<int>(fallbackSize.cx), static_cast<int>(actualFallbackSize.cx)});
-        }
+        const int activity = activity_width(dc, read_value(100));
+        if (kind == ItemKind::Active) return pad * 2 + activity;
+        SIZE quota{};
+        GetTextExtentPoint32W(dc, L"100% / ", stackedLayout ? 4 : 7, &quota);
+        const int content = stackedLayout ? std::max(static_cast<int>(quota.cx), activity) : quota.cx + activity;
         const int diameter = cached_ring_diameter(dc, cacheValid ? cachedHeight : dip_px(dc, 32), 36);
         return pad * 2 + diameter + gap + content;
-    }
-    static std::wstring active_label(int count) {
-        if (count < 0) return L"-- agents";
-        return std::to_wstring(count) + (count == 1 ? L" agent" : L" agents");
-    }
-    static std::wstring status_active_label(int count) {
-        return (count < 0 ? std::wstring(L"--") : std::to_wstring(count)) + L" active";
     }
     int setting(std::size_t offset, int min, int max, int fallback) const {
         if (!state_) return fallback;
@@ -756,6 +759,61 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
     (void)old;
 }
 
+// A small eight-dot spinner follows the host font color and does not
+// depend on a particular Unicode or emoji font. The host repaints at 10 Hz.
+void draw_spinner(HDC dc, int left, int top, int size, COLORREF color, ULONGLONG ticks) {
+    BITMAPINFO info{};
+    auto& header = info.bmiHeader;
+    header.biSize = sizeof(header);
+    header.biWidth = size;
+    header.biHeight = -size;
+    header.biPlanes = 1;
+    header.biBitCount = 32;
+    void* bits{};
+    HBITMAP image = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!image) return;
+    auto pixels = static_cast<DWORD*>(bits);
+    std::fill_n(pixels, size * size, 0u);
+    const int phase = static_cast<int>(ticks / 100 % 8);
+    const double center = size * 0.5;
+    for (int n = 0; n < 8; ++n) {
+        const double angle = (phase - n) * 0.7853981633974483;
+        const double cx = center + std::sin(angle) * size * 0.38;
+        const double cy = center - std::cos(angle) * size * 0.38;
+        const double opacity = 1.0 - n * 0.12;
+        const double radius = size * (0.084 + 0.032 * opacity);
+        for (int y = std::max(0, int(cy - radius - 1)); y < std::min(size, int(cy + radius + 1)); ++y) {
+            for (int x = std::max(0, int(cx - radius - 1)); x < std::min(size, int(cx + radius + 1)); ++x) {
+                const double distance = std::hypot(x + 0.5 - cx, y + 0.5 - cy);
+                const auto a = static_cast<DWORD>(255 * opacity * std::clamp(radius + 0.5 - distance, 0.0, 1.0));
+                auto& pixel = pixels[y * size + x];
+                if (a > (pixel >> 24)) pixel = (a << 24) | (GetRValue(color) * a / 255 << 16) |
+                    (GetGValue(color) * a / 255 << 8) | (GetBValue(color) * a / 255);
+            }
+        }
+    }
+    HDC src = CreateCompatibleDC(dc);
+    if (src) {
+        auto old = SelectObject(src, image);
+        AlphaBlend(dc, left, top, size, size, src, 0, 0, size, size, {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
+        SelectObject(src, old);
+        DeleteDC(src);
+    }
+    DeleteObject(image);
+}
+
+void draw_activity(HDC dc, RECT row, int count, bool animate, ULONGLONG ticks, const std::wstring& prefix = L"") {
+    const auto text = prefix + activity_text(count);
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &row,
+              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+    if (count <= 0 || !animate) return;
+    SIZE extent{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &extent);
+    const auto m = activity_metrics(dc);
+    draw_spinner(dc, row.left + extent.cx + m.gap, (row.top + row.bottom) / 2 + m.top,
+                 m.size, GetTextColor(dc), ticks);
+}
+
 void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode) {
     if (!dc) return;
     if (taskbarPaint_.load(std::memory_order_relaxed)) {
@@ -818,7 +876,6 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                       DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
         } else {
             const int count = active_count();
-            const std::wstring activeValue = status_active_label(count);
             if (statusCanStack) {
                 RECT upper{textLeft, y, x + w, y + h / 2};
                 RECT lower{textLeft, y + h / 2, x + w, y + h};
@@ -829,22 +886,14 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                 if (upperDc) RestoreDC(dc, upperDc);
                 const int lowerDc = SaveDC(dc);
                 IntersectClipRect(dc, lower.left, lower.top, lower.right, lower.bottom);
-                DrawTextW(dc, activeValue.c_str(), static_cast<int>(activeValue.size()), &lower,
-                          DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+                draw_activity(dc, lower, count, animations(), GetTickCount64());
                 if (lowerDc) RestoreDC(dc, lowerDc);
             } else {
-                const std::wstring combined = value + L" / " + activeValue;
-                RECT textRect{textLeft, y, x + w, y + h};
-                DrawTextW(dc, combined.c_str(), static_cast<int>(combined.size()), &textRect,
-                          DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+                draw_activity(dc, {textLeft, y, x + w, y + h}, count, animations(), GetTickCount64(), value + L" / ");
             }
         }
     } else {
-        const int count = active_count();
-        const std::wstring value = active_label(count);
-        RECT textRect{x + pad, y, x + w, y + h};
-        DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &textRect,
-                  DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+        draw_activity(dc, {x + pad, y, x + w, y + h}, active_count(), animations(), GetTickCount64());
     }
     SetTextColor(dc, savedColor);
     SetBkMode(dc, savedBk);

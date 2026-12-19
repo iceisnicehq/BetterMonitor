@@ -117,7 +117,30 @@ int wmain(int argc, wchar_t** argv) {
     SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255,255,255));
     RECT upper{279,8,360,24}, lower{279,24,360,40};
     DrawTextW(dc, L"100%", -1, &upper, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOCLIP);
-    DrawTextW(dc, L"3 active", -1, &lower, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOCLIP);
+    assert(activity_text(0) == L"\u2013" && activity_text(-1) == L"?" && activity_text(12) == L"12");
+    const int reserved = activity_width(dc, 0);
+    assert(activity_width(dc, 1) == reserved && activity_width(dc, 999) == reserved);
+    assert(reserved < 60);
+    auto activityPixels = [&](int count, bool animate, ULONGLONG ticks) {
+        GdiFlush();
+        for (int y=lower.top; y<lower.bottom; ++y)
+            std::fill(pixels + y*width + lower.left, pixels + y*width + lower.right, 0xff101014u);
+        draw_activity(dc, lower, count, animate, ticks);
+        GdiFlush();
+        std::vector<DWORD> capture;
+        for (int y=lower.top; y<lower.bottom; ++y) {
+            for (int x=lower.left; x<lower.right; ++x) {
+                if (x >= lower.left + reserved) assert(pixels[y*width+x] == 0xff101014u);
+                capture.push_back(pixels[y*width+x]);
+            }
+        }
+        return capture;
+    };
+    assert(activityPixels(0,true,0) == activityPixels(0,true,200));
+    assert(activityPixels(1,false,0) == activityPixels(1,false,200));
+    assert(activityPixels(12,true,0) != activityPixels(12,true,200));
+    activityPixels(999,true,300);
+    activityPixels(3,true,0);
     GdiFlush();
     auto bounds = [&](int start, int end) {
         int top = height, bottom = -1;
@@ -127,9 +150,13 @@ int wmain(int argc, wchar_t** argv) {
         }
         return std::make_pair(top,bottom);
     };
-    auto ring = bounds(244,275), text = bounds(279,360);
+    auto ring = bounds(244,275), text = bounds(279,288);
     printf("Ring %d..%d, text %d..%d\n", ring.first, ring.second, text.first, text.second);
     assert(ring.first == text.first - 1 && ring.second == text.second + 1);
+    draw_activity(dc, {318,8,360,24}, 12, true, 300);
+    draw_activity(dc, {318,24,360,40}, 0, true, 300);
+    GdiFlush();
+    printf("Count and spinner width %d px; motion, idle and clipping checks passed.\n", reserved);
     SelectObject(dc, oldFont); DeleteObject(font);
     if (argc == 2) {
         BITMAPFILEHEADER file{};
