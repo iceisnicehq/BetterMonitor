@@ -90,7 +90,7 @@ int wmain(int argc, wchar_t** argv) {
     };
     auto ring = bounds(244,275), text = bounds(279,360);
     printf("Ring %d..%d, text %d..%d\n", ring.first, ring.second, text.first, text.second);
-    assert(ring.second > ring.first && std::abs(ring.first-text.first) <= 1 && std::abs(ring.second-text.second) <= 1);
+    assert(ring.first == text.first - 1 && ring.second == text.second + 1);
     SelectObject(dc, oldFont); DeleteObject(font);
     if (argc == 2) {
         BITMAPFILEHEADER file{};

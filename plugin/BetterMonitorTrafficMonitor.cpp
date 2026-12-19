@@ -210,7 +210,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.8.1";
+        case TMI_VERSION: return L"0.8.2";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -474,10 +474,11 @@ RingLayout stacked_ring(HDC dc, const TEXTMETRICW& tm, int height, int canvas) {
     const int first = (split - tm.tmHeight) / 2 + tm.tmAscent - digit.gmptGlyphOrigin.y;
     const int last = split + (height - split - tm.tmHeight) / 2 + tm.tmAscent -
                      digit.gmptGlyphOrigin.y + static_cast<int>(digit.gmBlackBoxY);
-    // Keep at least a narrow halo inside the allocated surface.
+    // Optical overshoot: extend the curve one pixel beyond each line of
+    // ink, keeping the same center and space for the outer glow.
     const int inset = std::max(1, canvas / 16);
     return {std::clamp((first + last - canvas) / 2, 0, height - canvas),
-            std::clamp(last - first, canvas / 2, canvas - 2 * inset)};
+            std::clamp(last - first + 2, canvas / 2, canvas - 2 * inset)};
 }
 
 struct CachedGlyph {
