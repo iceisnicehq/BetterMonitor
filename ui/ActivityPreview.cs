@@ -17,7 +17,7 @@ namespace BetterMonitor
         private byte[] _idlePose;
         private byte[][] _workingFrames;
         private readonly byte[] _sheetPixels = new byte[64 * 64 * 4];
-        private readonly byte[] _previewBuffer = new byte[96 * 96 * 4];
+        private readonly byte[] _previewBuffer = new byte[128 * 96 * 4];
         private readonly Stopwatch _previewClock = new Stopwatch();
         private readonly DispatcherTimer _activityTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         private Image _activityImage, _zoomImage;
@@ -33,7 +33,7 @@ namespace BetterMonitor
         private static extern bool FreeLibrary(IntPtr module);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate void PreviewFrame([Out] byte[] output, [In] byte[] custom, int rgb, int intensity,
-            int radius, int ring, int speed, ulong ticks, int animated, int size, int zoom);
+            int radius, int ring, int speed, ulong ticks, int animated, int size, int zoom, int gutter);
 
         private void AddActivityPreview(Panel panel)
         {
@@ -84,7 +84,7 @@ namespace BetterMonitor
                     string plugins = folder.Name.Equals("BetterMonitor", StringComparison.OrdinalIgnoreCase) && folder.Parent != null
                         ? folder.Parent.FullName : Path.Combine(folder.FullName, "plugins");
                     _module = LoadLibraryEx(Path.Combine(plugins, "BetterMonitorAgents.dll"), IntPtr.Zero, 0x800);
-                    var address = _module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(_module, "BMPreviewV1");
+                    var address = _module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(_module, "BMPreviewV2");
                     if (address != IntPtr.Zero)
                         _render = (PreviewFrame)Marshal.GetDelegateForFunctionPointer(address, typeof(PreviewFrame));
                 }
@@ -123,10 +123,10 @@ namespace BetterMonitor
                 (PetLayer)(_petLayout.SelectedIndex + 1), (int)_petOpacity.Value);
             int zoom = Math.Min(4, 96 / size);
             _render(_previewBuffer, custom, Convert.ToInt32(color.Substring(1), 16), (int)_glowIntensity.Value,
-                (int)_glowRadius.Value, ring, speed, (ulong)ticks, motion ? 1 : 0, size, zoom);
-            var bitmap = BitmapSource.Create(size * zoom, size * zoom, 96, 96, PixelFormats.Pbgra32, null, _previewBuffer, size * zoom * 4);
+                (int)_glowRadius.Value, ring, speed, (ulong)ticks, motion ? 1 : 0, size, zoom, 4);
+            var bitmap = BitmapSource.Create((size + 8) * zoom, size * zoom, 96, 96, PixelFormats.Pbgra32, null, _previewBuffer, (size + 8) * zoom * 4);
             bitmap.Freeze();
-            _activityImage.Width = _activityImage.Height = size;
+            _activityImage.Width = size + 8; _activityImage.Height = size;
             _activityImage.Source = _zoomImage.Source = bitmap;
             _activityHint.Text = motion ? "Working · 85% sample" : "Motion off";
         }

@@ -34,7 +34,7 @@ int wmain(int argc, wchar_t** argv) {
     // Compare the exact preview pixels before compositing with a taskbar.
     DWORD preview[64 * 64]{};
     auto sample = [&](int tick, int mode, int strength, bool motion) {
-        BMPreviewV1(reinterpret_cast<std::uint32_t*>(preview), nullptr, 0x7C3AED, strength, 4,
+        BMPreviewV2(reinterpret_cast<std::uint32_t*>(preview), nullptr, 0x7C3AED, strength, 4,
                     mode, 100, tick, motion, 32, 1);
     };
     auto white = [](DWORD pixel) { return (pixel & 255) > 238 && ((pixel >> 8) & 255) > 238 && ((pixel >> 16) & 255) > 238; };
@@ -57,7 +57,7 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 0; i < 4096; ++i) red[4*i+2] = red[4*i+3] = 255;
     auto layer = [&](int mode, int opacity, bool sweep = false) {
         const int flags = (sweep ? 1 : 2) | (mode << 8) | (opacity << 16);
-        BMPreviewV1(reinterpret_cast<std::uint32_t*>(preview), red, 0x7C3AED, 0, 4,
+        BMPreviewV2(reinterpret_cast<std::uint32_t*>(preview), red, 0x7C3AED, 0, 4,
                     flags, 100, 900, sweep, 32, 1);
     };
     constexpr int top = 2*32+16, bottom = 29*32+16;
@@ -75,6 +75,20 @@ int wmain(int argc, wchar_t** argv) {
     assert(preview[top] == 0xffff0000 && preview[bottom] == preview[top]);
     layer(1, 68, true);
     assert(white(preview[bottom]));
+
+    // Reproduce a full-size pet with a white glow and no sweep. Sample
+    // outside the old 31px image and ensure the center stays untinted.
+    auto portrait = [&](int tick, int intensity, bool running) {
+        BMPreviewV2(reinterpret_cast<std::uint32_t*>(preview), red, 0xffffff, intensity, 4,
+                    2 | (1 << 8) | (68 << 16), 100, tick, running, 31, 1, 4);
+        assert(preview[15 * 39 + 19] == 0xffff0000);
+        assert(preview[0] == 0 && preview[15 * 39] == 0);
+        return preview[15 * 39 + 3] >> 24;
+    };
+    assert(portrait(900, 80, false) == 0 && portrait(900, 0, true) == 0);
+    const auto dim = portrait(0, 80, true);
+    const auto bright = portrait(900, 80, true);
+    assert(bright > 95 && bright > dim + 65);
 
     icon.custom = 1;
     for (int i=0; i<4096; ++i) {

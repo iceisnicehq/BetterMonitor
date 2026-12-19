@@ -34,7 +34,7 @@ If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In
 Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The plugin reads a local file you select. It has no connection to your ChatGPT avatar. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
 
 - Keep your file in a permanent local folder. With **Reload icon when source files change** enabled, replacing it at the same path updates the taskbar automatically. Clear both paths and save to restore the built-in Codex mark.
-- Set size to **0** for automatic sizing. In two-row Agent status, the built-in mark’s ring extends one pixel above and below the text when space allows. Custom pets use a larger ring inside the same slot. TrafficMonitor limits the icon to the available row height. You can hide the quota ring, change animation speed and pick the glow color, intensity and radius. The live **Activity preview** shows the working icon at two sizes with a sample 85% allowance. It reacts before you save and works even when no agent is running. Set intensity to zero to disable just the glow.
+- Set size to **0** for automatic sizing. In two-row Agent status, the built-in mark’s ring extends one pixel above and below the text when space allows. Custom pets use a larger ring inside the same slot. TrafficMonitor limits the icon to the available row height. You can hide the quota ring, change animation speed and pick the glow color, intensity and radius. The live **Activity preview** shows the working icon at two sizes with a sample 85% allowance. It reacts before you save and works even when no agent is running. The halo uses up to 4 DIP of available space on either side. Use 4 DIP for both side padding and the icon-to-text gap to see its full width. Set intensity to zero to disable just the glow.
 - **White sweep while agents run** moves a white highlight clockwise around the quota ring. The colored arc still shows the remaining allowance. The sweep signals activity and does not estimate task completion. Hide the ring to keep only the glow.
 - **Animate agent activity and popup** controls motion. **Respect Windows animation settings** is off by default so remote sessions can still animate. Turn it on to honor reduced motion.
 - PNG, JPEG, BMP, GIF and simple filled SVG paths and shapes work directly. For WebP, APNG, MP4, MOV, M4V, AVI, MKV or WebM, install [FFmpeg](https://ffmpeg.org/download.html) on PATH or put ffmpeg.exe beside BetterMonitor.exe. Animated WebP needs the webp_anim demuxer. No FFmpeg binary is bundled.
@@ -154,7 +154,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.10.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.10.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.10.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.10.1/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.
