@@ -4,7 +4,7 @@
 #include <cstdio>
 
 int wmain(int argc, wchar_t** argv) {
-    constexpr int width = 240, height = 48;
+    constexpr int width = 360, height = 48;
     BITMAPINFO info{};
     auto& h = info.bmiHeader;
     h.biSize = sizeof(h); h.biWidth = width; h.biHeight = -height;
@@ -64,6 +64,34 @@ int wmain(int argc, wchar_t** argv) {
     page.state.iconSequence = 6;
     render(4, false, 0);
     assert((pixels[9*width+216] & 0xffffff) == 0x101014);
+    // Compare the visible ring against actual 9 pt GDI text on two 16 px rows.
+    auto font = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                            DEFAULT_PITCH, L"JetBrains Mono");
+    auto oldFont = SelectObject(dc, font);
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    auto layout = stacked_ring(dc, tm, 32, 31);
+    icon.ring = 1; icon.custom = 0; page.state.iconSequence = 8;
+    draw_agent_glyph(dc, 244, 8 + layout.top, 31, 100, RGB(64,230,121),
+                     RGB(255,255,255), false, &page.state, 96, 0, layout.inkDiameter);
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255,255,255));
+    RECT upper{279,8,360,24}, lower{279,24,360,40};
+    DrawTextW(dc, L"100%", -1, &upper, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOCLIP);
+    DrawTextW(dc, L"3 active", -1, &lower, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOCLIP);
+    GdiFlush();
+    auto bounds = [&](int start, int end) {
+        int top = height, bottom = -1;
+        for (int y=0; y<height; ++y) for (int x=start; x<end; ++x) {
+            if (((pixels[y*width+x] >> 8) & 255) < 120) continue;
+            top = std::min(top,y); bottom = std::max(bottom,y);
+        }
+        return std::make_pair(top,bottom);
+    };
+    auto ring = bounds(244,275), text = bounds(279,360);
+    printf("Ring %d..%d, text %d..%d\n", ring.first, ring.second, text.first, text.second);
+    assert(ring.second > ring.first && std::abs(ring.first-text.first) <= 1 && std::abs(ring.second-text.second) <= 1);
+    SelectObject(dc, oldFont); DeleteObject(font);
     if (argc == 2) {
         BITMAPFILEHEADER file{};
         file.bfType=0x4d42; file.bfOffBits=sizeof(file)+sizeof(h); file.bfSize=file.bfOffBits+width*height*4;

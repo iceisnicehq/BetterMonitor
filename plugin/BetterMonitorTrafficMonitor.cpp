@@ -210,7 +210,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.8.0";
+        case TMI_VERSION: return L"0.8.1";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -457,8 +457,32 @@ double segment_distance(double x, double y, double x1, double y1, double x2, dou
     return std::hypot(x - (x1 + t * dx), y - (y1 + t * dy));
 }
 
+struct RingLayout {
+    int top;
+    int inkDiameter;
+};
+
+// Use the same two vertically centered lines as DrawText below. The visible
+// digit box excludes font leading and stays stable as the numbers change.
+RingLayout stacked_ring(HDC dc, const TEXTMETRICW& tm, int height, int canvas) {
+    MAT2 identity{};
+    identity.eM11.value = identity.eM22.value = 1;
+    GLYPHMETRICS digit{};
+    if (GetGlyphOutlineW(dc, L'0', GGO_METRICS, &digit, 0, nullptr, &identity) == GDI_ERROR ||
+        !digit.gmBlackBoxY) return {(height - canvas) / 2, 0};
+    const int split = height / 2;
+    const int first = (split - tm.tmHeight) / 2 + tm.tmAscent - digit.gmptGlyphOrigin.y;
+    const int last = split + (height - split - tm.tmHeight) / 2 + tm.tmAscent -
+                     digit.gmptGlyphOrigin.y + static_cast<int>(digit.gmBlackBoxY);
+    // Keep at least a narrow halo inside the allocated surface.
+    const int inset = std::max(1, canvas / 16);
+    return {std::clamp((first + last - canvas) / 2, 0, height - canvas),
+            std::clamp(last - first, canvas / 2, canvas - 2 * inset)};
+}
+
 struct CachedGlyph {
     int diameter{};
+    int inkDiameter{};
     int percent{};
     COLORREF hueColor{};
     COLORREF markColor{};
@@ -488,7 +512,7 @@ int animation_frame(ULONGLONG ticks, LONG speed) {
 }
 
 void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hueColor,
-                  COLORREF markColor, bool animated, const IconFrame& icon, int dpi, int frame) {
+                  COLORREF markColor, bool animated, const IconFrame& icon, int dpi, int frame, int inkDiameter = 0) {
     constexpr int scale = 4;
     const int samples = scale * scale;
     const int side = diameter * scale;
@@ -496,7 +520,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double center = side / 2.0;
     // Reserve a transparent margin in the existing item. The ring stays put
     // when activity starts and the halo cannot overwrite neighboring readings.
-    const double margin = side * 0.105;
+    const double margin = icon.ring && inkDiameter ? (diameter - inkDiameter) * scale * 0.5 : side * 0.105;
     const double outer = std::max(2.0, center - margin);
     const double stroke = std::max(4.0, side * 0.076);
     const double radius = outer - stroke / 2.0;
@@ -511,7 +535,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double strength = animated ? std::clamp(icon.intensity, 0L, 100L) / 100.0 : 0;
     const Rgb glow = rgb(icon.color);
     const double blur = std::clamp(icon.radius, 1L, 12L) * scale * dpi / 96.0;
-    const double markSize = diameter * (icon.ring ? (icon.custom ? 0.59 : 0.56) : 0.80);
+    const double markSize = icon.ring ? (outer * 2 / scale) * (icon.custom ? 0.75 : 0.71) : diameter * 0.80;
     const double head = frame * 6.283185307179586 / 18;
     const double energy = strength * (0.50 + pulse * 0.50);
     const Rgb halo = mix(glow, {255,255,255}, 0.10 + pulse * 0.17);
@@ -635,7 +659,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
 // Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
 // idle states as DIBs: the host repaints this surface ten times per second.
 void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
-                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64()) {
+                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64(), int inkDiameter = 0) {
     if (!dc || diameter < 8) return;
     static GlyphCache cache;
     std::lock_guard<std::mutex> cacheGuard(cache.mutex);
@@ -654,7 +678,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
     const int frame = animated ? animation_frame(ticks, icon.speed) : 0;
     ++cache.clock;
     for (auto& entry : cache.entries) {
-        if (entry.diameter == diameter && entry.percent == percent &&
+        if (entry.diameter == diameter && entry.inkDiameter == inkDiameter && entry.percent == percent &&
             entry.hueColor == hueColor && entry.markColor == markColor &&
             entry.animated == animated && entry.frame == frame && entry.sequence == sequence && entry.dpi == dpi) {
             entry.used = cache.clock;
@@ -664,7 +688,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         }
     }
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(diameter) * diameter);
-    render_glyph(pixels.data(), diameter, percent, hueColor, markColor, animated, icon, dpi, frame);
+    render_glyph(pixels.data(), diameter, percent, hueColor, markColor, animated, icon, dpi, frame, inkDiameter);
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -684,7 +708,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         auto oldest = std::min_element(cache.entries.begin(), cache.entries.end(), [](const CachedGlyph& a, const CachedGlyph& b) { return a.used < b.used; });
         if (oldest != cache.entries.end()) { DeleteDC(oldest->dc); DeleteObject(oldest->bitmap); cache.entries.erase(oldest); }
     }
-    cache.entries.push_back({diameter, percent, hueColor, markColor, animated, frame, sequence, dpi, bitmap, memoryDc, cache.clock});
+    cache.entries.push_back({diameter, inkDiameter, percent, hueColor, markColor, animated, frame, sequence, dpi, bitmap, memoryDc, cache.clock});
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     AlphaBlend(dc, left, top, diameter, diameter, memoryDc, 0, 0, diameter, diameter, blend);
     (void)old;
@@ -737,8 +761,10 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                   static_cast<BYTE>(hue.g),
                   static_cast<BYTE>(hue.b));
         const bool running = animations() && active_count() > 0;
-        draw_agent_glyph(dc, ringCx - diameter / 2, cy - diameter / 2, diameter,
-                         knownPercent, ringHue, color, running, state_, dpi_taskbar(dc));
+        const bool align = item.kind_ == ItemKind::Status && statusCanStack && read_value(120) == 0;
+        const auto layout = align ? stacked_ring(dc, tm, h, diameter) : RingLayout{cy - y - diameter / 2, 0};
+        draw_agent_glyph(dc, ringCx - diameter / 2, y + layout.top, diameter,
+                         knownPercent, ringHue, color, running, state_, dpi_taskbar(dc), GetTickCount64(), layout.inkDiameter);
         const std::wstring value = percent < 0 ? L"--%" : std::to_wstring(std::clamp(percent, 0, 100)) + L"%";
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {
