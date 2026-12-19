@@ -167,7 +167,7 @@ namespace BetterMonitor
                     return Array.ConvertAll(IconMedia.DecodeSheet(path, columns, rows), IconSource.Bitmap);
                 });
                 if (_sheetRevision != revision) return;
-                _cells = cells; _sheetClock.Restart();
+                _cells = cells; _sheetClock.Restart(); _previewClock.Restart();
                 _sheetStatus.Text = "Previewing " + columns + " columns × " + rows + " rows";
                 _sheetPlayer.Start(); ShowCells();
             } catch (Exception ex) {

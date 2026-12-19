@@ -43,6 +43,8 @@ namespace BetterMonitor
         }
     }
 
+    public enum WorkingPlayback { Timed, Once, Off, Loop }
+
     public sealed class Preferences
     {
         public bool ShowStrip { get; set; }
@@ -56,6 +58,8 @@ namespace BetterMonitor
         public string GlowColor { get; set; }
         public int GlowIntensity { get; set; }
         public int IconSize { get; set; }
+        public WorkingPlayback WorkingMode { get; set; }
+        public int WorkingPauseMinutes { get; set; }
         public int IconSpeed { get; set; }
         public int GlowRadius { get; set; }
         public bool ShowActivitySweep { get; set; }
@@ -93,6 +97,7 @@ namespace BetterMonitor
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
             Sheet = new SpriteLayout();
             IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
+            WorkingMode = WorkingPlayback.Timed; WorkingPauseMinutes = 3;
             GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
             ShowActivitySweep = true; ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
             PluginTransparencyPercent = 35;
@@ -116,6 +121,7 @@ namespace BetterMonitor
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
                 UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),
                 IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
+                WorkingMode = WorkingMode, WorkingPauseMinutes = WorkingPauseMinutes,
                 GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
@@ -179,6 +185,8 @@ namespace BetterMonitor
             if (!IsValidGlowColor(GlowColor)) GlowColor = "#7C3AED";
             GlowIntensity = Math.Max(0, Math.Min(100, GlowIntensity));
             IconSize = IconSize == 0 ? 0 : Math.Max(12, Math.Min(64, IconSize));
+            if (!Enum.IsDefined(typeof(WorkingPlayback), WorkingMode)) WorkingMode = WorkingPlayback.Timed;
+            WorkingPauseMinutes = Math.Max(1, Math.Min(5, WorkingPauseMinutes));
             IconSpeed = Math.Max(25, Math.Min(200, IconSpeed));
             GlowRadius = Math.Max(1, Math.Min(12, GlowRadius));
             string p = (Placement ?? "").Trim().ToLowerInvariant();

@@ -23,6 +23,18 @@ namespace BetterMonitor
 
         public IconPublisher(MemoryMappedViewAccessor view) { _view = view; }
 
+        // A negative index holds the first idle pose. Keep animation speed
+        // separate from the real-time pause so changing speed cannot shorten it.
+        internal static int WorkingIndex(WorkingPlayback mode, int pauseMinutes, int speed, long elapsed, int frames)
+        {
+            if (mode == WorkingPlayback.Off) return -1;
+            if (frames == 1) return 0;
+            long duration = (frames * 10000L + speed - 1) / speed;
+            if (mode == WorkingPlayback.Loop) return (int)(elapsed * speed / 10000 % frames);
+            if (mode == WorkingPlayback.Timed) elapsed %= duration + pauseMinutes * 60000L;
+            return elapsed >= duration ? -1 : (int)(elapsed * speed / 10000);
+        }
+
         public void Update(Preferences prefs, int count, bool animate)
         {
             long now = _time.ElapsedMilliseconds;
@@ -37,7 +49,10 @@ namespace BetterMonitor
                 var error = _pending.Exception;
                 if (_loading == prefs) {
                     _failed = error != null;
-                    if (!_failed) _source = _pending.Result;
+                    if (!_failed) {
+                        if (_source != _pending.Result) _started = now;
+                        _source = _pending.Result;
+                    }
                     else Trace.WriteLine("Icon reload failed. " + error.GetBaseException().Message);
                     _nextCheck = now + (_failed ? 10000 : 1500);
                 }
@@ -58,6 +73,14 @@ namespace BetterMonitor
             if (_state != state) { _state = state; _started = now; }
             var frames = _source == null ? null : _source.Clip(state);
             int index = !animate || frames == null ? 0 : (int)(((now - _started) * prefs.IconSpeed / 10000) % frames.Length);
+            if (state == "working" && frames != null) {
+                index = WorkingIndex(prefs.WorkingMode, prefs.WorkingPauseMinutes, prefs.IconSpeed,
+                    animate ? now - _started : 0, frames.Length);
+                if (index < 0) {
+                    frames = _source.Clip("idle") ?? frames;
+                    index = 0;
+                }
+            }
             var pixels = frames == null ? null : frames[index];
             if (!_dirty && pixels == _last) return;
 

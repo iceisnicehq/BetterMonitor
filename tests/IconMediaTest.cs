@@ -15,6 +15,16 @@ class IconMediaTest
     }
     static void Main(string[] args)
     {
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 0, 7) == 0, "start");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 699, 7) == 6, "last frame");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 700, 7) == -1, "rest");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 180699, 7) == -1, "full pause");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 180700, 7) == 0, "replay");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 1, 200, 60350, 7) == 0, "speed-independent pause");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Once, 1, 100, 600000, 7) == -1, "once");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Off, 1, 100, 0, 7) == -1, "off");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Loop, 1, 100, 800, 7) == 1, "loop");
+        Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 1, 100, 800, 1) == 0, "still icon");
         string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(dir);
         string png = Path.Combine(dir, "grid.png"), svg = Path.Combine(dir, "test.svg");

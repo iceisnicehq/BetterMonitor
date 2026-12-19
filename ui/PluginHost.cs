@@ -342,7 +342,12 @@ namespace BetterMonitor
                 _options = new PluginOptions(_preferences, ApplyPreferences);
                 _options.Closed += delegate { _options = null; };
             }
-            _options.Show(); _options.WindowState = WindowState.Normal; _options.Activate();
+            // The request comes from another process. Windows may deny foreground
+            // activation, leaving this window behind the plugin manager.
+            _options.WindowState = WindowState.Normal;
+            _options.Topmost = true;
+            try { _options.Show(); _options.Activate(); }
+            finally { _options.Topmost = false; }
         }
 
         private void ApplyPreferences(Preferences next)

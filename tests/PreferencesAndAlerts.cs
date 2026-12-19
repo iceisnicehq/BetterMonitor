@@ -90,6 +90,8 @@ internal static class PreferencesAndAlerts
         fresh.Sheet.Path = @"C:\icons\sheet.png";
         fresh.Sheet.StateRows[1] = 4;
         fresh.Sheet.FrameCounts[1] = 6;
+        fresh.WorkingMode = WorkingPlayback.Once;
+        fresh.WorkingPauseMinutes = 5;
         fresh.Save();
         var saved = Preferences.Load();
         Require(saved.Providers.Length == 0, "System-only selection must persist.");
@@ -98,6 +100,7 @@ internal static class PreferencesAndAlerts
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
         var icon = saved.Clone();
+        Require(icon.WorkingMode == WorkingPlayback.Once && icon.WorkingPauseMinutes == 5, "Working playback lost.");
         Require(icon.UseSpriteSheet && icon.Sheet.Path == fresh.Sheet.Path &&
             icon.Sheet.StateRows[1] == 4 && icon.Sheet.FrameCounts[1] == 6, "Sprite settings lost.");
         icon.Sheet.StateRows[1] = 2;
@@ -111,6 +114,7 @@ internal static class PreferencesAndAlerts
     {
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
+        Require(migrated.WorkingMode == WorkingPlayback.Timed && migrated.WorkingPauseMinutes == 3, "Missing quiet playback defaults.");
         Require(!migrated.Animations && migrated.IconPath == "" && migrated.WorkingIconPath == "", "Legacy settings did not migrate.");
         Require(migrated.ShowActivitySweep && migrated.GlowColor == "#7C3AED" && migrated.IconSpeed == 100 && migrated.IconAutoReload, "Legacy icon defaults were lost.");
         migrated.GlowColor = "invalid"; migrated.GlowIntensity = 130; migrated.GlowRadius = 0;

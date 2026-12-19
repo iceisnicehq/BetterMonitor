@@ -198,7 +198,7 @@ namespace BetterMonitor
         private void QueuePreview()
         {
             _previewVersion++;
-            _workingFrames = null;
+            _workingFrames = null; _idlePose = null;
             if (_iconToggle.IsChecked != true) return;
             if (_sheetMode.IsChecked == true) { QueueSheet(); return; }
             _previewTimer.Stop();
@@ -226,6 +226,8 @@ namespace BetterMonitor
                     if (source == null) { _previewText.Text = "Preview unavailable"; return; }
                     _workingFrames = source.Clip("working");
                     var idle = source.Clip("idle");
+                    _idlePose = idle == null ? null : idle[0];
+                    _previewClock.Restart();
                     if (idle != null) {
                         _previewImage.Source = IconSource.Bitmap(idle[0]);
                         _previewText.Text = "Idle icon preview";
@@ -263,6 +265,8 @@ namespace BetterMonitor
                     MessageBox.Show(this, "Icon size must be 0 for automatic sizing or between 12 and 64 DIP.", "Check the options", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
+                _draft.WorkingMode = (WorkingPlayback)_workingMode.SelectedIndex;
+                _draft.WorkingPauseMinutes = _workingPause.SelectedIndex + 1;
                 _draft.IconSpeed = (int)_iconSpeed.Value; _draft.GlowIntensity = (int)_glowIntensity.Value;
                 _draft.ShowActivitySweep = _sweep.IsChecked == true;
                 _draft.GlowRadius = (int)_glowRadius.Value; _draft.ShowQuotaRing = _quotaRing.IsChecked == true;

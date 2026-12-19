@@ -13,6 +13,8 @@ namespace BetterMonitor
     internal sealed partial class PluginOptions
     {
         private CheckBox _sweep;
+        private ComboBox _workingMode, _workingPause;
+        private byte[] _idlePose;
         private byte[][] _workingFrames;
         private readonly byte[] _sheetPixels = new byte[64 * 64 * 4];
         private readonly byte[] _previewBuffer = new byte[96 * 96 * 4];
@@ -35,6 +37,35 @@ namespace BetterMonitor
 
         private void AddActivityPreview(Panel panel)
         {
+            panel.Children.Add(Label("Working animation", 13, true));
+            var controls = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            _workingMode = Selector("Working animation");
+            _workingMode.ItemsSource = new[] { "Timed replay", "Once at start", "Off", "Continuous loop" };
+            _workingMode.SelectedIndex = (int)_draft.WorkingMode;
+            _workingPause = Selector("Pause between plays");
+            _workingPause.ItemsSource = new[] { "1 minute", "2 minutes", "3 minutes", "4 minutes", "5 minutes" };
+            _workingPause.SelectedIndex = _draft.WorkingPauseMinutes - 1;
+            var replay = Button("Replay", false);
+            replay.ToolTip = "Restart only this preview";
+            replay.Click += delegate { _previewClock.Restart(); DrawActivity(); };
+            DockPanel.SetDock(replay, Dock.Right); controls.Children.Add(replay);
+            DockPanel.SetDock(_workingPause, Dock.Right); controls.Children.Add(_workingPause);
+            controls.Children.Add(_workingMode); panel.Children.Add(controls);
+            var hint = Label("", 11, false);
+            panel.Children.Add(hint);
+            Action describe = delegate {
+                var mode = (WorkingPlayback)_workingMode.SelectedIndex;
+                _workingPause.Visibility = mode == WorkingPlayback.Timed ? Visibility.Visible : Visibility.Collapsed;
+                replay.IsEnabled = mode != WorkingPlayback.Off;
+                hint.Text = mode == WorkingPlayback.Timed ? "Play once at start, then hold the idle pose between plays." :
+                    mode == WorkingPlayback.Once ? "Play once when work starts, then hold the idle pose." :
+                    mode == WorkingPlayback.Off ? "Hold the idle pose during work. Glow and sweep stay independent." :
+                    "Repeat for as long as agents are working.";
+                _previewClock.Restart();
+            };
+            _workingMode.SelectionChanged += delegate { describe(); };
+            _workingPause.SelectionChanged += delegate { _previewClock.Restart(); };
+            describe();
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             _zoomImage = new Image { Width = 72, Height = 72 };
             _activityImage = new Image { Margin = new Thickness(10, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -78,12 +109,15 @@ namespace BetterMonitor
             bool motion = _animations.IsChecked == true && (_followWindows.IsChecked != true || SystemParameters.ClientAreaAnimation);
             long ticks = motion ? _previewClock.ElapsedMilliseconds : 0;
             int speed = (int)_iconSpeed.Value;
+            var mode = (WorkingPlayback)_workingMode.SelectedIndex;
+            int pause = _workingPause.SelectedIndex + 1;
             byte[] custom = null;
             if (_sheetMode.IsChecked == true) {
-                var cell = (motion ? _samples[1].Source : FirstWorkingCell()) as BitmapSource;
+                var cell = WorkingCell(mode, pause, speed, ticks);
                 if (cell != null) { cell.CopyPixels(_sheetPixels, 256, 0); custom = _sheetPixels; }
             } else if (_workingFrames != null) {
-                custom = _workingFrames[(int)(ticks * speed / 10000 % _workingFrames.Length)];
+                int index = IconPublisher.WorkingIndex(mode, pause, speed, ticks, _workingFrames.Length);
+                custom = index < 0 ? _idlePose ?? _workingFrames[0] : _workingFrames[index];
             }
             int ring = _quotaRing.IsChecked == true ? (_sweep.IsChecked == true ? 1 : 2) : 0;
             int zoom = Math.Min(4, 96 / size);
@@ -96,11 +130,15 @@ namespace BetterMonitor
             _activityHint.Text = motion ? "Working · 85% sample" : "Motion off";
         }
 
-        private ImageSource FirstWorkingCell()
+        private BitmapSource WorkingCell(WorkingPlayback mode, int pause, int speed, long ticks)
         {
             if (_cells == null) return null;
-            int row = _rowChoices[1].SelectedIndex == 0 ? _rowChoices[0].SelectedIndex : _rowChoices[1].SelectedIndex - 1;
-            return _cells[row * (_columns.SelectedIndex + 1)];
+            int columns = _columns.SelectedIndex + 1;
+            int state = _rowChoices[1].SelectedIndex == 0 ? 0 : 1;
+            int row = _rowChoices[state].SelectedIndex - state;
+            int length = _counts[state].SelectedIndex;
+            int index = IconPublisher.WorkingIndex(mode, pause, speed, ticks, length == 0 ? columns : length);
+            return index < 0 ? _cells[_rowChoices[0].SelectedIndex * columns] : _cells[row * columns + index];
         }
     }
 }

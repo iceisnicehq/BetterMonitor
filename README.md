@@ -40,6 +40,14 @@ Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure
 - PNG, JPEG, BMP, GIF and simple filled SVG paths and shapes work directly. For WebP, APNG, MP4, MOV, M4V, AVI, MKV or WebM, install [FFmpeg](https://ffmpeg.org/download.html) on PATH or put ffmpeg.exe beside BetterMonitor.exe. Animated WebP needs the webp_anim demuxer. No FFmpeg binary is bundled.
 - The helper decodes at most six seconds of each clip into 64 × 64 transparent frames at 10 fps. Audio is ignored. Use local files up to 32 MB. TrafficMonitor controls redraw frequency.
 
+### Working animation
+
+Under **Configure icon → Working animation**, choose how your working GIF, clip or sprite row plays. **Timed replay** plays it once when work starts, holds the first idle frame, then repeats after a pause of 1–5 minutes (default 3). The pause starts after the clip finishes. More agents joining an active session do not restart it.
+
+**Once at start** waits for the next session. **Off** holds the idle pose throughout work. **Continuous loop** restores uninterrupted playback. If there is no idle image, the first working frame serves as the resting pose. A static working image stays visible unless you choose Off.
+
+**Replay** restarts only the preview. The glow, white sweep and regular idle animation keep their own behavior.
+
 ### Import a single sprite sheet
 
 1. Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon** and choose **Sprite sheet**.
@@ -135,7 +143,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.8.2/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.8.2/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.9.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.9.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.
