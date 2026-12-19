@@ -67,6 +67,35 @@ namespace BetterMonitor
             }
         }
 
+        public static byte[][] DecodeSheet(string path, int columns, int rows)
+        {
+            if (columns < 1 || columns > 60 || rows < 1 || rows > 60 || (long)columns * rows > 600)
+                throw new InvalidDataException("Choose 1 to 60 columns and rows, with at most 600 cells.");
+            path = LocalPath(path);
+            using (var stream = File.OpenRead(path)) {
+                if (stream.Length == 0 || stream.Length > 32 * 1024 * 1024)
+                    throw new InvalidDataException("Choose a nonempty file up to 32 MB.");
+                switch (Path.GetExtension(path).ToLowerInvariant()) {
+                    case ".png":
+                        if (HasAnimation(stream))
+                            throw new InvalidDataException("Choose a static image for a sprite sheet.");
+                        stream.Position = 0;
+                        return Raster(stream, columns, rows, true);
+                    case ".jpg": case ".jpeg": case ".bmp": case ".gif":
+                        return Raster(stream, columns, rows, true);
+                    case ".webp":
+                        if (IsAnimatedWebP(stream))
+                            throw new InvalidDataException("Choose a static image for a sprite sheet.");
+                        // Decode the original dimensions before cutting the sheet into cells.
+                        using (var png = FfmpegOutput(path, "webp_pipe", "-frames:v 1 -c:v png -threads 1 -f image2pipe pipe:1", 70 * 1024 * 1024)) {
+                            png.Position = 0;
+                            return Raster(png, columns, rows, true);
+                        }
+                    default: throw new InvalidDataException("Choose a static PNG, JPEG, BMP, GIF or WebP image.");
+                }
+            }
+        }
+
         private static bool IsAnimatedWebP(Stream stream)
         {
             stream.Position = 12;
@@ -89,7 +118,7 @@ namespace BetterMonitor
             throw new InvalidDataException("Invalid PNG header.");
         }
 
-        private static byte[][] Raster(Stream stream, int columns, int rows)
+        private static byte[][] Raster(Stream stream, int columns, int rows, bool sheet = false)
         {
             // Check dimensions before GDI+ expands the pixel data.
             var header = Imaging.BitmapFrame.Create(stream, Imaging.BitmapCreateOptions.DelayCreation |
@@ -100,10 +129,12 @@ namespace BetterMonitor
             stream.Position = 0;
             using (var source = Image.FromStream(stream, false, false)) {
                 var result = new List<byte[]>();
+                if (sheet && source.RawFormat.Guid == ImageFormat.Gif.Guid && source.GetFrameCount(FrameDimension.Time) > 1)
+                    throw new InvalidDataException("Choose a static image for a sprite sheet.");
                 if (source.Width % columns != 0 || source.Height % rows != 0)
                     throw new InvalidDataException("The grid must divide the image dimensions evenly.");
                 int width = source.Width / columns, height = source.Height / rows;
-                if (columns * rows > 1 || source.RawFormat.Guid != ImageFormat.Gif.Guid) {
+                if (sheet || columns * rows > 1 || source.RawFormat.Guid != ImageFormat.Gif.Guid) {
                     for (int y = 0; y < rows; y++)
                         for (int x = 0; x < columns; x++)
                             result.Add(Render(source, new Rectangle(x * width, y * height, width, height)));
@@ -163,25 +194,11 @@ namespace BetterMonitor
 
         private static byte[][] Ffmpeg(string path, string format)
         {
-            // Force a single demuxer. Never accept playlists, network protocols or MOV external references.
-            string args = "-nostdin -loglevel error -max_alloc 134217728 -threads 2 -max_pixels 16777216 " +
-                "-protocol_whitelist file -f " + format + (format == "mov" ? " -enable_drefs 0" : "") +
-                " -i \"" + path + "\" -map 0:v:0 -an -sn -dn -frames:v 60 -vf " +
+            string options = "-frames:v 60 -vf " +
                 "\"fps=10:eof_action=pass,format=bgra,scale=64:64:force_original_aspect_ratio=decrease," +
                 "pad=64:64:(ow-iw)/2:(oh-ih)/2:color=black@0\" -pix_fmt bgra -f rawvideo pipe:1";
-            var start = new ProcessStartInfo(FindFfmpeg(), args) {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-            };
-            using (var process = Process.Start(start))
-            using (var output = new MemoryStream()) {
-                process.BeginErrorReadLine();
-                var read = process.StandardOutput.BaseStream.CopyToAsync(output);
-                if (!process.WaitForExit(12000)) {
-                    try { process.Kill(); } catch (InvalidOperationException) { }
-                    throw new InvalidDataException("FFmpeg timed out. Use a shorter or smaller clip.");
-                }
-                read.Wait();
-                if (process.ExitCode != 0 || output.Length == 0 || output.Length % FrameBytes != 0)
+            using (var output = FfmpegOutput(path, format, options, Limit * FrameBytes)) {
+                if (output.Length % FrameBytes != 0)
                     throw new InvalidDataException("Cannot decode " + format + ". Check the file and FFmpeg codec support.");
                 var result = new byte[output.Length / FrameBytes][];
                 output.Position = 0;
@@ -193,6 +210,35 @@ namespace BetterMonitor
                             frame[p+c] = (byte)((frame[p+c] * frame[p+3] + 127) / 255);
                 }
                 return result;
+            }
+        }
+
+        private static MemoryStream FfmpegOutput(string path, string format, string options, int maximumBytes)
+        {
+            // Force a single demuxer. Never accept playlists, network protocols or MOV external references.
+            string args = "-nostdin -loglevel error -max_alloc 134217728 -threads 2 -max_pixels 16777216 " +
+                "-protocol_whitelist file -f " + format + (format == "mov" ? " -enable_drefs 0" : "") +
+                " -i \"" + path + "\" -map 0:v:0 -an -sn -dn " + options;
+            var start = new ProcessStartInfo(FindFfmpeg(), args) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            var output = new MemoryStream();
+            try {
+                using (var process = Process.Start(start)) {
+                    process.BeginErrorReadLine();
+                    var read = process.StandardOutput.BaseStream.CopyToAsync(output);
+                    if (!process.WaitForExit(12000)) {
+                        try { process.Kill(); } catch (InvalidOperationException) { }
+                        throw new InvalidDataException("FFmpeg timed out. Use a shorter or smaller clip.");
+                    }
+                    read.Wait();
+                    if (process.ExitCode != 0 || output.Length == 0 || output.Length > maximumBytes)
+                        throw new InvalidDataException("Cannot decode " + format + ". Check the file and FFmpeg codec support.");
+                }
+                return output;
+            } catch {
+                output.Dispose();
+                throw;
             }
         }
 

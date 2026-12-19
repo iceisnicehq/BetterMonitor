@@ -39,6 +39,18 @@ Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure
 - PNG, JPEG, BMP, GIF and simple filled SVG paths and shapes work directly. For WebP, APNG, MP4, MOV, M4V, AVI, MKV or WebM, install [FFmpeg](https://ffmpeg.org/download.html) on PATH or put ffmpeg.exe beside BetterMonitor.exe. Animated WebP needs the webp_anim demuxer. No FFmpeg binary is bundled.
 - The helper decodes at most six seconds of each clip into 64 × 64 transparent frames at 10 fps. Audio is ignored. Use local files up to 32 MB. TrafficMonitor controls redraw frequency.
 
+### Import a single sprite sheet
+
+1. Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon** and choose **Sprite sheet**.
+2. Click **Browse** and choose one local PNG, JPEG, BMP, static GIF or static WebP. Only WebP requires FFmpeg. Use an evenly spaced grid with no margins or gutters.
+3. Set **Columns** and **Rows** to the size of the full grid. Each can be 1–60, with up to 600 cells total. The sheet dimensions must divide evenly.
+4. Choose a **Row** for Idle, Working, Waiting, Finished and Error. Row 1 is at the top. Rows can be shared. **Use idle** reuses the idle animation and its frame count.
+5. Watch the live previews. Select **All** or a frame count for each row. For example, choose **6** to play only the first six cells of an eight-column row. Adjust **Animation speed** below the previews and click **Save**.
+
+Working plays while agents are active. Waiting means the monitor is waiting for activity data. Finished plays for two seconds after the last agent stops. Error uses the last good sheet if reloading fails. Keep the image at the selected path. **Reload icon when source files change** picks up replacements with the same layout.
+
+Switch back to **Image, clip or pack** to use the previous icon setup. Both modes retain their settings. No manifest is needed for the sprite sheet editor.
+
 ### Character packs
 
 Select a local `character.json` or zip it with its media at the archive root and use the extension `.bmdot` or `.zip`. Packs contain data only, up to 10 files and 32 MB unpacked. This example combines a still, a GIF and a four-frame sprite sheet.
@@ -122,7 +134,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.6.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.6.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.7.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.7.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

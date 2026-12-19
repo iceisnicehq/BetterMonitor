@@ -12,7 +12,7 @@ using Microsoft.Win32;
 
 namespace BetterMonitor
 {
-    internal sealed class PluginOptions : Window
+    internal sealed partial class PluginOptions : Window
     {
         private readonly Preferences _draft;
         private readonly Action<Preferences> _save;
@@ -105,8 +105,10 @@ namespace BetterMonitor
                 _iconToggle.Foreground = Foreground; border.Visibility = Visibility.Collapsed; _iconToggle.Content = "Configure icon…";
                 _previewTimer.Stop(); _previewVersion++;
             };
-            options.Children.Add(Label("Idle icon", 12, true));
-            _iconPath = AddIconPath(options, "Idle icon", _draft.IconPath, "Built-in");
+            var single = new StackPanel();
+            AddSheetEditor(options, single);
+            single.Children.Add(Label("Idle icon", 12, true));
+            _iconPath = AddIconPath(single, "Idle icon", _draft.IconPath, "Built-in");
             _iconPath.TextChanged += delegate { QueuePreview(); };
             var preview = new DockPanel { Margin = new Thickness(0, 4, 0, 12), LastChildFill = true };
             _previewImage = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
@@ -118,10 +120,10 @@ namespace BetterMonitor
             DockPanel.SetDock(previewFrame, Dock.Left); preview.Children.Add(previewFrame);
             _previewText = Label("Built-in icon", 12, false);
             _previewText.VerticalAlignment = VerticalAlignment.Center; _previewText.Margin = new Thickness(10, 0, 0, 0);
-            preview.Children.Add(_previewText); options.Children.Add(preview);
-            options.Children.Add(Label("Working icon (empty uses idle)", 12, true));
-            _workingIconPath = AddIconPath(options, "Working icon", _draft.WorkingIconPath, "Use idle icon");
-            options.Children.Add(Label("PNG, JPEG, GIF, WebP, APNG, BMP, SVG, MP4, WebM, MOV, character.json, .bmdot or .zip. Video, WebP and APNG require FFmpeg on PATH or next to BetterMonitor.exe.", 11, false));
+            preview.Children.Add(_previewText); single.Children.Add(preview);
+            single.Children.Add(Label("Working icon (empty uses idle)", 12, true));
+            _workingIconPath = AddIconPath(single, "Working icon", _draft.WorkingIconPath, "Use idle icon");
+            single.Children.Add(Label("PNG, JPEG, GIF, WebP, APNG, BMP, SVG, MP4, WebM, MOV, character.json, .bmdot or .zip. Video, WebP and APNG require FFmpeg on PATH or next to BetterMonitor.exe.", 11, false));
             _iconSize = AddNumber(options, "Icon size (DIP, 0 = automatic)", _draft.IconSize, "0", "64");
             _iconSpeed = AddSlider(options, "Animation speed", _draft.IconSpeed, 200, "%", 25);
             _glowIntensity = AddSlider(options, "Glow intensity", _draft.GlowIntensity, 100, "%");
@@ -137,7 +139,7 @@ namespace BetterMonitor
             Closed += delegate { _previewTimer.Stop(); _previewVersion++; };
         }
 
-        private TextBox AddIconPath(Panel parent, string name, string path, string clearText)
+        private TextBox AddIconPath(Panel parent, string name, string path, string clearText, bool sheet = false)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var clear = Button("Clear", false); clear.Margin = new Thickness(6, 0, 0, 0);
@@ -152,7 +154,7 @@ namespace BetterMonitor
             browse.Click += delegate {
                 var dialog = new OpenFileDialog {
                     Title = "Choose " + name.ToLowerInvariant(), CheckFileExists = true,
-                    Filter = "Supported icons|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.apng;*.bmp;*.svg;*.mp4;*.webm;*.mov;*.avi;*.m4v;*.mkv;*.json;*.bmdot;*.zip|Images|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.apng;*.bmp;*.svg|Videos|*.mp4;*.webm;*.mov;*.avi;*.m4v;*.mkv|Character files and archives|*.json;*.bmdot;*.zip|All files|*.*"
+                    Filter = sheet ? "Sprite sheet|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp" : "Supported icons|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.apng;*.bmp;*.svg;*.mp4;*.webm;*.mov;*.avi;*.m4v;*.mkv;*.json;*.bmdot;*.zip|Images|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.apng;*.bmp;*.svg|Videos|*.mp4;*.webm;*.mov;*.avi;*.m4v;*.mkv|Character files and archives|*.json;*.bmdot;*.zip|All files|*.*"
                 };
                 if (dialog.ShowDialog(this) == true) field.Text = dialog.FileName;
             };
@@ -192,6 +194,7 @@ namespace BetterMonitor
         {
             _previewVersion++;
             if (_iconToggle.IsChecked != true) return;
+            if (_sheetMode.IsChecked == true) { QueueSheet(); return; }
             _previewTimer.Stop();
             _previewImage.Source = null;
             if (String.IsNullOrWhiteSpace(_iconPath.Text)) {
@@ -236,6 +239,7 @@ namespace BetterMonitor
                 _draft.PluginGlass = _glass.IsChecked == true;
                 _draft.PluginTransparencyPercent = (int)_transparency.Value;
                 _draft.PluginBlurRadius = (int)_blur.Value;
+                ReadSheetOptions();
                 _draft.IconPath = _iconPath.Text.Trim(); _draft.WorkingIconPath = _workingIconPath.Text.Trim();
                 _draft.GlowColor = _glowColor.Text.Trim();
                 if (!Preferences.IsValidGlowColor(_draft.GlowColor)) {

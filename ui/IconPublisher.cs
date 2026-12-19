@@ -44,11 +44,11 @@ namespace BetterMonitor
                 _pending = null;
             }
             if (_pending == null && now >= _nextCheck && (_nextCheck == 0 || prefs.IconAutoReload)
-                && (!String.IsNullOrEmpty(prefs.IconPath) || !String.IsNullOrEmpty(prefs.WorkingIconPath))) {
+                && (prefs.UseSpriteSheet || !String.IsNullOrEmpty(prefs.IconPath) || !String.IsNullOrEmpty(prefs.WorkingIconPath))) {
                 _loading = prefs;
                 var previous = _source;
                 _pending = Task.Run(() => previous != null && !previous.Changed()
-                    ? previous : IconSource.Load(prefs.IconPath, prefs.WorkingIconPath));
+                    ? previous : IconSource.Load(prefs));
             }
 
             if (_active && count == 0) _finishedUntil = now + 2000;

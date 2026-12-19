@@ -26,6 +26,33 @@ class IconMediaTest
                 g.FillRectangle(Brushes.Blue, 50, 0, 50, 50);
                 image.Save(png, ImageFormat.Png);
             }
+            var prefsSheet = new Preferences { UseSpriteSheet = true, IconPath = "missing.png", WorkingIconPath = "missing.gif" };
+            var sheet = prefsSheet.Sheet;
+            sheet.Path = png;
+            sheet.Columns = 10; sheet.Rows = 10;
+            sheet.StateRows = new[] { 10, 2, 0, 5, 1 };
+            sheet.FrameCounts = new[] { 4, 7, 0, 1, 0 };
+            string atlas = Path.Combine(dir, "atlas.png");
+            try {
+                using (var grid = new Bitmap(100, 100))
+                using (var g = Graphics.FromImage(grid)) {
+                    g.Clear(Color.Red);
+                    g.FillRectangle(Brushes.Blue, 0, 10, 100, 10);
+                    g.FillRectangle(Brushes.Lime, 60, 10, 10, 10);
+                    grid.Save(atlas, ImageFormat.Png);
+                }
+                sheet.Path = atlas;
+                var sprite = IconSource.Load(prefsSheet);
+                Check(sprite.Clip("idle").Length == 4 && sprite.Clip("idle")[0][center+2] == 255, "last sheet row");
+                Check(sprite.Clip("working").Length == 7 && sprite.Clip("working")[0][center] == 255 &&
+                    sprite.Clip("working")[6][center+1] == 255, "sheet frame order");
+                Check(sprite.Clip("waiting") == sprite.Clip("idle") && sprite.Clip("finished").Length == 1 &&
+                    sprite.Clip("error").Length == 10, "fallback, trim and all frames");
+                sheet.Columns = 3;
+                try { IconSource.Load(prefsSheet); throw new Exception("uneven grid accepted"); } catch (InvalidDataException) {}
+                sheet.Columns = 60; sheet.Rows = 60;
+                try { IconSource.Load(prefsSheet); throw new Exception("oversize grid accepted"); } catch (InvalidDataException) {}
+            } finally { File.Delete(atlas); }
             var frames = IconMedia.Decode(png, 2, 1);
             Check(frames.Length == 2 && frames[0].Length == 16384, "grid");
             Check(frames[0][center+2] == 128 && frames[0][center+3] == 128 && frames[1][center] == 255, "PBGRA");

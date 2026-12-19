@@ -85,6 +85,11 @@ internal static class PreferencesAndAlerts
         fresh.Placement = "floating";
         fresh.LockPosition = false;
         fresh.Thresholds["ram"] = 87;
+        Require(!fresh.UseSpriteSheet, "Old settings must keep the original source.");
+        fresh.UseSpriteSheet = true;
+        fresh.Sheet.Path = @"C:\icons\sheet.png";
+        fresh.Sheet.StateRows[1] = 4;
+        fresh.Sheet.FrameCounts[1] = 6;
         fresh.Save();
         var saved = Preferences.Load();
         Require(saved.Providers.Length == 0, "System-only selection must persist.");
@@ -93,6 +98,10 @@ internal static class PreferencesAndAlerts
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
         var icon = saved.Clone();
+        Require(icon.UseSpriteSheet && icon.Sheet.Path == fresh.Sheet.Path &&
+            icon.Sheet.StateRows[1] == 4 && icon.Sheet.FrameCounts[1] == 6, "Sprite settings lost.");
+        icon.Sheet.StateRows[1] = 2;
+        Require(saved.Sheet.StateRows[1] == 4, "Editing a draft changed the live sheet.");
         Require(icon.IconPath == fresh.IconPath && icon.WorkingIconPath == fresh.WorkingIconPath && icon.GlowColor == "#123ABC", "Icon paths or color were lost.");
         Require(icon.GlowIntensity == 27 && icon.GlowRadius == 9 && icon.IconSize == 32 && icon.IconSpeed == 150, "Icon appearance was lost.");
         Require(!icon.ShowQuotaRing && icon.FollowWindowsAnimations && !icon.IconAutoReload && !icon.Animations, "Icon behavior was lost.");

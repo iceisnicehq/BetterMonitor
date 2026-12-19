@@ -13,13 +13,37 @@ namespace BetterMonitor
     {
         private readonly Dictionary<string, byte[][]> _clips = new Dictionary<string, byte[][]>();
         private readonly Dictionary<string, long> _files = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        private static readonly string[] States = { "idle", "working", "waiting", "finished", "error" };
+        internal static readonly string[] States = { "idle", "working", "waiting", "finished", "error" };
         private const int MaxBytes = 32 * 1024 * 1024;
 
-        public static void Validate(Preferences draft) { Load(draft.IconPath, draft.WorkingIconPath); }
+        public static void Validate(Preferences draft) { Load(draft); }
+
+        public static IconSource Load(Preferences prefs)
+        {
+            if (!prefs.UseSpriteSheet) return Load(prefs.IconPath, prefs.WorkingIconPath);
+            var sheet = prefs.Sheet;
+            if (String.IsNullOrWhiteSpace(sheet.Path)) throw new InvalidDataException("Choose a sprite sheet first.");
+            var result = new IconSource();
+            result.Watch(sheet.Path);
+            var cells = IconMedia.DecodeSheet(sheet.Path, sheet.Columns, sheet.Rows);
+            for (int i = 0; i < States.Length; i++) {
+                int row = sheet.StateRows[i];
+                if (row == 0 && i != 0) continue;
+                int count = sheet.FrameCounts[i] == 0 ? sheet.Columns : sheet.FrameCounts[i];
+                if (row < 1 || row > sheet.Rows || count < 1 || count > sheet.Columns)
+                    throw new InvalidDataException("Check the sprite row and frame count for " + States[i] + ".");
+                var clip = new byte[count][];
+                Array.Copy(cells, (row - 1) * sheet.Columns, clip, 0, count);
+                result._clips[States[i]] = clip;
+            }
+            return result;
+        }
         public static BitmapSource Preview(string path)
         {
-            var pixels = Load(path, "").Clip("idle")[0];
+            return Bitmap(Load(path, "").Clip("idle")[0]);
+        }
+        internal static BitmapSource Bitmap(byte[] pixels)
+        {
             var image = BitmapSource.Create(64, 64, 96, 96, PixelFormats.Pbgra32, null, pixels, 256);
             image.Freeze();
             return image;

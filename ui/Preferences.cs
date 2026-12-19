@@ -6,12 +6,51 @@ using System.Web.Script.Serialization;
 
 namespace BetterMonitor
 {
+    public sealed class SpriteLayout
+    {
+        public string Path { get; set; }
+        public int Columns { get; set; }
+        public int Rows { get; set; }
+        // One-based row numbers. Zero selects idle, or all columns for a frame count.
+        public int[] StateRows { get; set; }
+        public int[] FrameCounts { get; set; }
+
+        public SpriteLayout()
+        {
+            Path = ""; Columns = 8; Rows = 9;
+            StateRows = new[] { 1, 0, 0, 0, 0 };
+            FrameCounts = new int[5];
+        }
+        public SpriteLayout Clone()
+        {
+            return new SpriteLayout {
+                Path = Path ?? "", Columns = Columns, Rows = Rows,
+                StateRows = StateRows == null ? null : (int[])StateRows.Clone(),
+                FrameCounts = FrameCounts == null ? null : (int[])FrameCounts.Clone()
+            };
+        }
+        public void Normalize()
+        {
+            Path = (Path ?? "").Trim();
+            Columns = Math.Max(1, Math.Min(60, Columns));
+            Rows = Math.Max(1, Math.Min(60, Rows));
+            if (StateRows == null || StateRows.Length != 5) StateRows = new int[5];
+            if (FrameCounts == null || FrameCounts.Length != 5) FrameCounts = new int[5];
+            for (int i = 0; i < 5; i++) {
+                if (StateRows[i] < 1 || StateRows[i] > Rows) StateRows[i] = i == 0 ? 1 : 0;
+                if (FrameCounts[i] < 1 || FrameCounts[i] > Columns) FrameCounts[i] = 0;
+            }
+        }
+    }
+
     public sealed class Preferences
     {
         public bool ShowStrip { get; set; }
         public bool LockPosition { get; set; }
         public bool HoverDetails { get; set; }
         public bool Animations { get; set; }
+        public bool UseSpriteSheet { get; set; }
+        public SpriteLayout Sheet { get; set; }
         public string IconPath { get; set; }
         public string WorkingIconPath { get; set; }
         public string GlowColor { get; set; }
@@ -51,6 +90,7 @@ namespace BetterMonitor
         public Preferences()
         {
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
+            Sheet = new SpriteLayout();
             IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
             GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
             ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
@@ -73,6 +113,7 @@ namespace BetterMonitor
         {
             return new Preferences {
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
+                UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),
                 IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
                 GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
                 ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
@@ -129,6 +170,8 @@ namespace BetterMonitor
 
         public void Validate()
         {
+            if (Sheet == null) Sheet = new SpriteLayout();
+            Sheet.Normalize();
             IconPath = (IconPath ?? "").Trim();
             WorkingIconPath = (WorkingIconPath ?? "").Trim();
             GlowColor = (GlowColor ?? "").Trim();
