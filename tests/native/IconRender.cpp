@@ -31,6 +31,26 @@ int wmain(int argc, wchar_t** argv) {
     for (int y=8; y<40; ++y) for (int x=8; x<40; ++x)
         changed += pixels[y*width+x+48] != pixels[y*width+x+96];
     assert(changed > 150);
+    // Compare the exact preview pixels before compositing with a taskbar.
+    DWORD preview[64 * 64]{};
+    auto sample = [&](int tick, int mode, int strength, bool motion) {
+        BMPreviewV1(reinterpret_cast<std::uint32_t*>(preview), nullptr, 0x7C3AED, strength, 4,
+                    mode, 100, tick, motion, 32, 1);
+    };
+    auto white = [](DWORD pixel) { return (pixel & 255) > 238 && ((pixel >> 8) & 255) > 238 && ((pixel >> 16) & 255) > 238; };
+    sample(0, 1, 80, true);
+    assert(white(preview[4 * 32 + 16]));
+    sample(900, 1, 80, true);
+    assert(!white(preview[4 * 32 + 16]) && white(preview[27 * 32 + 16]));
+    assert((preview[1 * 32 + 16] >> 24) > 110); // outside the allowance ring
+    assert(!preview[0]); // fully transparent corners
+    sample(900, 2, 80, true);
+    assert(!white(preview[27 * 32 + 16]));
+    sample(900, 1, 0, true);
+    assert(white(preview[27 * 32 + 16]) && !preview[1 * 32 + 16]);
+    sample(900, 1, 80, false);
+    assert(!preview[1 * 32 + 16] && !white(preview[27 * 32 + 16]));
+
     icon.custom = 1;
     for (int i=0; i<4096; ++i) {
         if (std::hypot(i%64-31.5, i/64-31.5) < 30) {

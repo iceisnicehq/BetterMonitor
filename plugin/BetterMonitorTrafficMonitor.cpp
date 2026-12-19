@@ -210,7 +210,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.7.0";
+        case TMI_VERSION: return L"0.8.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -465,6 +465,7 @@ struct CachedGlyph {
     bool animated{};
     int frame{};
     LONG sequence{};
+    int dpi{};
     HBITMAP bitmap{};
     HDC dc{};
     std::uint64_t used{};
@@ -482,44 +483,22 @@ struct GlyphCache {
     }
 };
 
-// Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
-// idle states as DIBs: the host repaints this surface ten times per second.
-void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
-                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64()) {
-    if (!dc || diameter < 8) return;
-    static GlyphCache cache;
-    std::lock_guard<std::mutex> cacheGuard(cache.mutex);
-    // Keep the last complete frame if the helper is midway through an update.
-    static IconFrame icon{RGB(124, 58, 237), 80, 4, 1, 100, 0, {}};
-    static LONG sequence = 0;
-    const LONG before = state ? InterlockedCompareExchange(&state->iconSequence, 0, 0) : 0;
-    if (before && !(before & 1) && before != sequence) {
-        IconFrame next;
-        CopyMemory(&next, reinterpret_cast<const BYTE*>(state) + 128, sizeof(next));
-        if (before == InterlockedCompareExchange(&state->iconSequence, 0, 0)) {
-            icon = next;
-            sequence = before;
-        }
-    }
-    const int frame = animated ? static_cast<int>((ticks * std::clamp(icon.speed, 25L, 200L) / 10000) % 18) : 0;
-    ++cache.clock;
-    for (auto& entry : cache.entries) {
-        if (entry.diameter == diameter && entry.percent == percent &&
-            entry.hueColor == hueColor && entry.markColor == markColor &&
-            entry.animated == animated && entry.frame == frame && entry.sequence == sequence) {
-            entry.used = cache.clock;
-            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-            AlphaBlend(dc, left, top, diameter, diameter, entry.dc, 0, 0, diameter, diameter, blend);
-            return;
-        }
-    }
+int animation_frame(ULONGLONG ticks, LONG speed) {
+    return static_cast<int>((ticks * std::clamp(speed, 25L, 200L) / 10000) % 18);
+}
+
+void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hueColor,
+                  COLORREF markColor, bool animated, const IconFrame& icon, int dpi, int frame) {
     constexpr int scale = 4;
     const int samples = scale * scale;
     const int side = diameter * scale;
-    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(diameter) * diameter);
+    std::fill_n(pixels, diameter * diameter, 0u);
     const double center = side / 2.0;
-    const double outer = std::max(2.0, center - scale * 0.72);
-    const double stroke = std::max(4.0, diameter * scale * 0.105);
+    // Reserve a transparent margin in the existing item. The ring stays put
+    // when activity starts and the halo cannot overwrite neighboring readings.
+    const double margin = side * 0.105;
+    const double outer = std::max(2.0, center - margin);
+    const double stroke = std::max(4.0, side * 0.076);
     const double radius = outer - stroke / 2.0;
     const Rgb hue = rgb(hueColor);
     const Rgb rail = percent == 0
@@ -532,10 +511,13 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
     const double strength = animated ? std::clamp(icon.intensity, 0L, 100L) / 100.0 : 0;
     const Rgb glow = rgb(icon.color);
     const double blur = std::clamp(icon.radius, 1L, 12L) * scale * dpi / 96.0;
-    const double markSize = diameter * (icon.ring ? (icon.custom ? 0.66 : 0.60) : 0.84);
+    const double markSize = diameter * (icon.ring ? (icon.custom ? 0.59 : 0.56) : 0.80);
+    const double head = frame * 6.283185307179586 / 18;
+    const double energy = strength * (0.50 + pulse * 0.50);
+    const Rgb halo = mix(glow, {255,255,255}, 0.10 + pulse * 0.17);
     const double markLeft = (side - markSize * scale) / 2.0;
     const double markTop = (side - markSize * scale) / 2.0;
-    const bool simpleGlyph = markSize <= 13.0;
+    const bool simpleGlyph = markSize * 96 <= 11.0 * dpi;
     const Rgb baseLogo = rgb(markColor);
     const double glyphScale = diameter / 20.0;
     const double gx = center + 0.35 * scale * glyphScale;
@@ -571,15 +553,31 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
                         color = fill;
                         alpha = 1.0;
                     }
+                    // Mode 1 adds a clockwise white head and a short fading tail.
+                    // Mode 2 keeps only the allowance arc.
+                    if (animated && icon.ring == 1) {
+                        double behind = head - angle;
+                        if (behind < -0.13) behind += tau;
+                        if (behind > tau - 0.13) behind -= tau;
+                        if (behind >= -0.13 && behind < 1.24) {
+                            const double t = std::clamp((behind - 0.20) / 1.04, 0.0, 1.0);
+                            const double shine = 1.0 - t * t * (3.0 - 2.0 * t);
+                            color = mix(color, {255,255,255}, shine);
+                            alpha += (1.0 - alpha) * shine;
+                        }
+                    }
                 } else if (strength > 0) {
-                    const double edge = std::max(0.0, dist - markSize * scale * (0.32 + pulse * 0.09));
-                    const double falloff = edge / blur;
-                    const double clip = std::clamp((center - dist) / scale, 0.0, 1.0);
-                    alpha = strength * (0.35 + pulse * 0.65) * std::exp(-falloff * falloff) * clip;
-                    color = glow;
+                    const double edge = icon.ring ? std::max(0.0, dist - outer) :
+                        std::max(0.0, dist - markSize * scale * 0.40);
+                    const double falloff = edge / (blur * (0.45 + pulse * 0.40));
+                    const double clip = std::clamp((center - dist) / (side * 0.07), 0.0, 1.0);
+                    const bool outside = icon.ring && dist > outer;
+                    alpha = std::min(1.0, energy * (outside ? 1.45 : 0.95)) *
+                        std::exp(-falloff * falloff) * clip * clip * (3.0 - 2.0 * clip);
+                    color = outside ? halo : glow;
                 }
                 double logoAlpha = 0;
-                Rgb logoColor = mix(baseLogo, glow, strength * (0.16 + 0.42 * pulse));
+                Rgb logoColor = mix(baseLogo, glow, strength * (0.10 + 0.32 * pulse));
                 if (icon.custom) {
                     const int u = static_cast<int>(std::floor((x - markLeft) * 64 / (markSize * scale)));
                     const int v = static_cast<int>(std::floor((y - markTop) * 64 / (markSize * scale)));
@@ -632,6 +630,42 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         }
     }
 
+}
+
+// Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
+// idle states as DIBs: the host repaints this surface ten times per second.
+void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
+                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64()) {
+    if (!dc || diameter < 8) return;
+    static GlyphCache cache;
+    std::lock_guard<std::mutex> cacheGuard(cache.mutex);
+    // Keep the last complete frame if the helper is midway through an update.
+    static IconFrame icon{RGB(124, 58, 237), 80, 4, 1, 100, 0, {}};
+    static LONG sequence = 0;
+    const LONG before = state ? InterlockedCompareExchange(&state->iconSequence, 0, 0) : 0;
+    if (before && !(before & 1) && before != sequence) {
+        IconFrame next;
+        CopyMemory(&next, reinterpret_cast<const BYTE*>(state) + 128, sizeof(next));
+        if (before == InterlockedCompareExchange(&state->iconSequence, 0, 0)) {
+            icon = next;
+            sequence = before;
+        }
+    }
+    const int frame = animated ? animation_frame(ticks, icon.speed) : 0;
+    ++cache.clock;
+    for (auto& entry : cache.entries) {
+        if (entry.diameter == diameter && entry.percent == percent &&
+            entry.hueColor == hueColor && entry.markColor == markColor &&
+            entry.animated == animated && entry.frame == frame && entry.sequence == sequence && entry.dpi == dpi) {
+            entry.used = cache.clock;
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            AlphaBlend(dc, left, top, diameter, diameter, entry.dc, 0, 0, diameter, diameter, blend);
+            return;
+        }
+    }
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(diameter) * diameter);
+    render_glyph(pixels.data(), diameter, percent, hueColor, markColor, animated, icon, dpi, frame);
+
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = diameter;
@@ -650,7 +684,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         auto oldest = std::min_element(cache.entries.begin(), cache.entries.end(), [](const CachedGlyph& a, const CachedGlyph& b) { return a.used < b.used; });
         if (oldest != cache.entries.end()) { DeleteDC(oldest->dc); DeleteObject(oldest->bitmap); cache.entries.erase(oldest); }
     }
-    cache.entries.push_back({diameter, percent, hueColor, markColor, animated, frame, sequence, bitmap, memoryDc, cache.clock});
+    cache.entries.push_back({diameter, percent, hueColor, markColor, animated, frame, sequence, dpi, bitmap, memoryDc, cache.clock});
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     AlphaBlend(dc, left, top, diameter, diameter, memoryDc, 0, 0, diameter, diameter, blend);
     (void)old;
@@ -750,6 +784,19 @@ Plugin g_plugin;
 }
 
 extern "C" __declspec(dllexport) ITMPlugin* TMPluginGetInstance() { return &g_plugin; }
+
+// The companion loads this exact plugin by absolute path for the options preview.
+// Custom input is 64 x 64 PBGRA. Output holds (size * zoom) squared pixels.
+// Preview rendering does not access the host or shared memory.
+extern "C" __declspec(dllexport) void BMPreviewV1(std::uint32_t* output, const BYTE* custom,
+    int rgbColor, int intensity, int radius, int ring, int speed, ULONGLONG ticks, int animated, int size, int zoom) {
+    if (!output || size < 12 || size > 64 || zoom < 1 || zoom > 4 || size * zoom > 96) return;
+    IconFrame icon{RGB(rgbColor >> 16, rgbColor >> 8, rgbColor), intensity, radius, ring, speed, custom ? 1 : 0, {}};
+    if (custom) CopyMemory(icon.pixels, custom, sizeof(icon.pixels));
+    const auto hue = quota_color(85, true);
+    render_glyph(output, size * zoom, 85, RGB(static_cast<BYTE>(hue.r), static_cast<BYTE>(hue.g), static_cast<BYTE>(hue.b)),
+                 RGB(255,255,255), animated != 0, icon, 96 * zoom, animation_frame(ticks, speed));
+}
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) { g_module = instance; DisableThreadLibraryCalls(instance); }

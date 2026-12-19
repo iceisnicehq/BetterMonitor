@@ -58,6 +58,7 @@ namespace BetterMonitor
         public int IconSize { get; set; }
         public int IconSpeed { get; set; }
         public int GlowRadius { get; set; }
+        public bool ShowActivitySweep { get; set; }
         public bool ShowQuotaRing { get; set; }
         public bool FollowWindowsAnimations { get; set; }
         public bool IconAutoReload { get; set; }
@@ -93,7 +94,7 @@ namespace BetterMonitor
             Sheet = new SpriteLayout();
             IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
             GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
-            ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
+            ShowActivitySweep = true; ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
             PluginTransparencyPercent = 35;
             PluginBlurRadius = 24;
             RefreshCodexLimits = true;
@@ -116,7 +117,7 @@ namespace BetterMonitor
                 UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),
                 IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
                 GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
-                ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
+                ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
                 RefreshCodexLimits = RefreshCodexLimits,

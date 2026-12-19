@@ -79,7 +79,7 @@ internal static class PreferencesAndAlerts
         fresh.IconPath = "C:\\icons\\idle.webp";
         fresh.WorkingIconPath = "C:\\icons\\working.gif";
         fresh.GlowColor = "#123ABC"; fresh.GlowIntensity = 27; fresh.GlowRadius = 9;
-        fresh.IconSize = 32; fresh.IconSpeed = 150; fresh.ShowQuotaRing = false;
+        fresh.IconSize = 32; fresh.IconSpeed = 150; fresh.ShowActivitySweep = false; fresh.ShowQuotaRing = false;
         fresh.FollowWindowsAnimations = true; fresh.IconAutoReload = false; fresh.Animations = false;
         fresh.Providers = new string[0];
         fresh.Placement = "floating";
@@ -104,7 +104,7 @@ internal static class PreferencesAndAlerts
         Require(saved.Sheet.StateRows[1] == 4, "Editing a draft changed the live sheet.");
         Require(icon.IconPath == fresh.IconPath && icon.WorkingIconPath == fresh.WorkingIconPath && icon.GlowColor == "#123ABC", "Icon paths or color were lost.");
         Require(icon.GlowIntensity == 27 && icon.GlowRadius == 9 && icon.IconSize == 32 && icon.IconSpeed == 150, "Icon appearance was lost.");
-        Require(!icon.ShowQuotaRing && icon.FollowWindowsAnimations && !icon.IconAutoReload && !icon.Animations, "Icon behavior was lost.");
+        Require(!icon.ShowActivitySweep && !icon.ShowQuotaRing && icon.FollowWindowsAnimations && !icon.IconAutoReload && !icon.Animations, "Icon behavior was lost.");
     }
 
     private static void CheckIconMigrationAndBounds()
@@ -112,11 +112,11 @@ internal static class PreferencesAndAlerts
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
         Require(!migrated.Animations && migrated.IconPath == "" && migrated.WorkingIconPath == "", "Legacy settings did not migrate.");
-        Require(migrated.GlowColor == "#7C3AED" && migrated.IconSpeed == 100 && migrated.IconAutoReload, "Legacy icon defaults were lost.");
+        Require(migrated.ShowActivitySweep && migrated.GlowColor == "#7C3AED" && migrated.IconSpeed == 100 && migrated.IconAutoReload, "Legacy icon defaults were lost.");
         migrated.GlowColor = "invalid"; migrated.GlowIntensity = 130; migrated.GlowRadius = 0;
         migrated.IconSize = 90; migrated.IconSpeed = 1; migrated.IconPath = "  icon.png  ";
         migrated.Validate();
-        Require(migrated.GlowColor == "#7C3AED" && migrated.GlowIntensity == 100 && migrated.GlowRadius == 1, "Icon glow bounds were not applied.");
+        Require(migrated.ShowActivitySweep && migrated.GlowColor == "#7C3AED" && migrated.GlowIntensity == 100 && migrated.GlowRadius == 1, "Icon glow bounds were not applied.");
         Require(migrated.IconSize == 64 && migrated.IconSpeed == 25 && migrated.IconPath == "icon.png", "Icon size, speed or path bounds were not applied.");
         migrated.IconSize = 0; migrated.Validate();
         Require(migrated.IconSize == 0, "Automatic icon sizing was lost.");

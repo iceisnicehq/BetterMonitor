@@ -123,8 +123,10 @@ namespace BetterMonitor
             preview.Children.Add(_previewText); single.Children.Add(preview);
             single.Children.Add(Label("Working icon (empty uses idle)", 12, true));
             _workingIconPath = AddIconPath(single, "Working icon", _draft.WorkingIconPath, "Use idle icon");
+            _workingIconPath.TextChanged += delegate { QueuePreview(); };
             single.Children.Add(Label("PNG, JPEG, GIF, WebP, APNG, BMP, SVG, MP4, WebM, MOV, character.json, .bmdot or .zip. Video, WebP and APNG require FFmpeg on PATH or next to BetterMonitor.exe.", 11, false));
             _iconSize = AddNumber(options, "Icon size (DIP, 0 = automatic)", _draft.IconSize, "0", "64");
+            AddActivityPreview(options);
             _iconSpeed = AddSlider(options, "Animation speed", _draft.IconSpeed, 200, "%", 25);
             _glowIntensity = AddSlider(options, "Glow intensity", _draft.GlowIntensity, 100, "%");
             _glowRadius = AddSlider(options, "Glow radius", _draft.GlowRadius, 12, " DIP", 1);
@@ -134,6 +136,9 @@ namespace BetterMonitor
             chooseColor.Click += ChooseGlowColor; DockPanel.SetDock(chooseColor, Dock.Right); colorRow.Children.Add(chooseColor);
             _glowColor = TextField(_draft.GlowColor, "Glow color"); colorRow.Children.Add(_glowColor); options.Children.Add(colorRow);
             _quotaRing = IconCheck(options, "Show quota ring", _draft.ShowQuotaRing);
+            _sweep = IconCheck(options, "White sweep while agents run", _draft.ShowActivitySweep);
+            _sweep.IsEnabled = _draft.ShowQuotaRing;
+            _quotaRing.Click += delegate { _sweep.IsEnabled = _quotaRing.IsChecked == true; };
             _followWindows = IconCheck(options, "Respect Windows animation settings", _draft.FollowWindowsAnimations);
             _autoReload = IconCheck(options, "Reload icon when source files change", _draft.IconAutoReload);
             Closed += delegate { _previewTimer.Stop(); _previewVersion++; };
@@ -193,6 +198,7 @@ namespace BetterMonitor
         private void QueuePreview()
         {
             _previewVersion++;
+            _workingFrames = null;
             if (_iconToggle.IsChecked != true) return;
             if (_sheetMode.IsChecked == true) { QueueSheet(); return; }
             _previewTimer.Stop();
@@ -202,6 +208,7 @@ namespace BetterMonitor
                 var geometry = Program.LoadLogoGeometry("Codex");
                 if (!String.IsNullOrEmpty(geometry))
                     _previewImage.Source = new DrawingImage(new GeometryDrawing(Foreground, null, Geometry.Parse(geometry)));
+                if (!String.IsNullOrWhiteSpace(_workingIconPath.Text)) _previewTimer.Start();
                 return;
             }
             _previewText.Text = "Loading preview…"; _previewTimer.Start();
@@ -209,15 +216,20 @@ namespace BetterMonitor
 
         private void LoadPreview()
         {
-            string path = _iconPath.Text.Trim(); int version = _previewVersion;
+            string path = _iconPath.Text.Trim(), working = _workingIconPath.Text.Trim();
+            int version = _previewVersion;
             ThreadPool.QueueUserWorkItem(delegate {
-                BitmapSource preview = null;
-                try { preview = IconSource.Preview(path); } catch { }
-                BitmapSource result = preview;
+                IconSource source = null;
+                try { source = IconSource.Load(path, working); } catch { }
                 Dispatcher.BeginInvoke(new Action(delegate {
                     if (!IsLoaded || version != _previewVersion) return;
-                    _previewImage.Source = result;
-                    _previewText.Text = result == null ? "Preview unavailable" : "Idle icon preview";
+                    if (source == null) { _previewText.Text = "Preview unavailable"; return; }
+                    _workingFrames = source.Clip("working");
+                    var idle = source.Clip("idle");
+                    if (idle != null) {
+                        _previewImage.Source = IconSource.Bitmap(idle[0]);
+                        _previewText.Text = "Idle icon preview";
+                    }
                 }));
             });
         }
@@ -252,6 +264,7 @@ namespace BetterMonitor
                     return;
                 }
                 _draft.IconSpeed = (int)_iconSpeed.Value; _draft.GlowIntensity = (int)_glowIntensity.Value;
+                _draft.ShowActivitySweep = _sweep.IsChecked == true;
                 _draft.GlowRadius = (int)_glowRadius.Value; _draft.ShowQuotaRing = _quotaRing.IsChecked == true;
                 _draft.FollowWindowsAnimations = _followWindows.IsChecked == true; _draft.IconAutoReload = _autoReload.IsChecked == true;
                 _draft.RefreshCodexLimits = _refreshLimits.IsChecked == true;
