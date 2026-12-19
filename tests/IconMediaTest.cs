@@ -1,0 +1,91 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.IO.Compression;
+using System.IO.MemoryMappedFiles;
+using System.Threading;
+using BetterMonitor;
+
+class IconMediaTest
+{
+    static void Check(bool ok, string description)
+    {
+        if (!ok) throw new Exception(description);
+    }
+    static void Main(string[] args)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        string png = Path.Combine(dir, "grid.png"), svg = Path.Combine(dir, "test.svg");
+        int center = (32 * 64 + 32) * 4;
+        try {
+            using (var image = new Bitmap(100, 50))
+            using (var g = Graphics.FromImage(image)) {
+                g.Clear(Color.FromArgb(128, 255, 0, 0));
+                g.FillRectangle(Brushes.Blue, 50, 0, 50, 50);
+                image.Save(png, ImageFormat.Png);
+            }
+            var frames = IconMedia.Decode(png, 2, 1);
+            Check(frames.Length == 2 && frames[0].Length == 16384, "grid");
+            Check(frames[0][center+2] == 128 && frames[0][center+3] == 128 && frames[1][center] == 255, "PBGRA");
+            Check(IconMedia.Decode(png)[0][3] == 0, "letterbox");
+            try { IconMedia.Decode(png, 3, 1); throw new Exception("grid accepted"); } catch (InvalidDataException) {}
+            File.WriteAllText(svg, "<svg viewBox='0 0 10 5'><path fill='#00ff00' d='M0 0H10V5H0Z'/></svg>");
+            var pixels = IconMedia.Decode(svg)[0];
+            Check(pixels[3] == 0 && pixels[center+1] == 255, "svg");
+            File.WriteAllText(svg, "<svg viewBox='0 0 1 1'><image href='https://invalid.invalid/'/></svg>");
+            try { IconMedia.Decode(svg); throw new Exception("external SVG accepted"); } catch (InvalidDataException) {}
+            var manifest = Path.Combine(dir, "character.json");
+            var pack = Path.Combine(dir, "icon.bmdot");
+            File.WriteAllText(manifest, @"{""version"":1,""states"":{""idle"":{""file"":""grid.png"",""columns"":2,""rows"":1},""working"":""grid.png""}}");
+            using (var zip = new ZipArchive(File.Create(pack), ZipArchiveMode.Create)) {
+                foreach (var file in new[] { manifest, png })
+                    using (var dst = zip.CreateEntry(Path.GetFileName(file)).Open())
+                    using (var src = File.OpenRead(file)) src.CopyTo(dst);
+            }
+            Check(IconSource.Preview(pack).IsFrozen, "portable preview");
+            var source = IconSource.Load(manifest, "");
+            Check(!source.Changed() && source.Clip("idle").Length == 2 && source.Clip("working").Length == 1, "states");
+            using (var map = MemoryMappedFile.CreateNew(null, IconPublisher.MapSize))
+            using (var view = map.CreateViewAccessor()) {
+                var pub = new IconPublisher(view);
+                var prefs = new Preferences { IconPath = manifest, ShowQuotaRing = false };
+                for (int i = 0; i < 100 && view.ReadInt32(148) == 0; ++i) {
+                    pub.Update(prefs, 0, false);
+                    Thread.Sleep(20);
+                }
+                Check(view.ReadInt32(148) == 1 && view.ReadInt32(140) == 0 && view.ReadByte(152+center+2) == 128, "idle transmission");
+                int first = view.ReadInt32(124);
+                pub.Update(prefs, 1, false);
+                Check(view.ReadInt32(124) != first && (view.ReadInt32(124) & 1) == 0, "working transmission");
+                File.WriteAllText(manifest, @"{""version"":1,""states"":{""idle"":""grid.png""}}");
+                Check(source.Changed(), "file watch");
+                int working = view.ReadInt32(124);
+                for (int i = 0; i < 170 && view.ReadInt32(124) == working; ++i) {
+                    pub.Update(prefs, 1, false);
+                    Thread.Sleep(20);
+                }
+                Check(view.ReadInt32(124) != working, "hot reload");
+            }
+            File.Delete(pack);
+            using (var zip = new ZipArchive(File.Create(pack), ZipArchiveMode.Create))
+                zip.CreateEntry("../escape.png");
+            try { IconSource.Load(pack, ""); throw new Exception("traversal accepted"); } catch (InvalidDataException) {}
+            File.Delete(pack);
+            File.Delete(manifest);
+            foreach (string path in args) {
+                var clip = IconMedia.Decode(path);
+                Console.WriteLine("{0} {1} {2}", path, clip.Length, clip[0][center+3]);
+                Check(clip.Length > 0 && clip.Length <= 60 && clip[0].Length == 16384, "clip");
+            }
+            Console.WriteLine("IconMedia tests passed");
+        } finally {
+            File.Delete(Path.Combine(dir, "character.json"));
+            File.Delete(Path.Combine(dir, "icon.bmdot"));
+            File.Delete(png);
+            File.Delete(svg);
+            Directory.Delete(dir);
+        }
+    }
+}

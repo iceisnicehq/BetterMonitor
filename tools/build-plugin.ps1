@@ -1,7 +1,7 @@
 # Compile and validate the TrafficMonitor x64 plugin using the installed MSVC.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'dist/v0.5.1',
+    [string]$OutputDirectory = 'dist/v0.6.0',
     [switch]$Temperatures,
     [switch]$Test
 )
@@ -78,6 +78,13 @@ if ($Test) {
         if ($LASTEXITCODE) { throw 'Temperature test compilation failed.' }
         & $probe $dll
         if ($LASTEXITCODE) { throw 'Temperature plugin test failed.' }
+    }
+    if (!$Temperatures) {
+        $probe = Join-Path $objDir 'IconRender.exe'
+        & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/Fo$objDir\" "/Fe$probe" (Join-Path $repo 'tests/native/IconRender.cpp') user32.lib gdi32.lib msimg32.lib ole32.lib
+        if ($LASTEXITCODE) { throw 'Icon renderer test compilation failed.' }
+        & $probe (Join-Path $objDir 'IconRender.bmp')
+        if ($LASTEXITCODE) { throw 'Icon renderer test failed.' }
     }
     Write-Output 'Plugin checks passed: x64 machine, TMPluginGetInstance export, no VC runtime DLL dependency.'
 }

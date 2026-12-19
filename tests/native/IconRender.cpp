@@ -1,0 +1,57 @@
+// Exercise the exact DLL renderer in a memory DC without a running taskbar.
+#include "../../plugin/BetterMonitorTrafficMonitor.cpp"
+#include <cassert>
+#include <cstdio>
+
+int wmain(int argc, wchar_t** argv) {
+    constexpr int width = 240, height = 48;
+    BITMAPINFO info{};
+    auto& h = info.bmiHeader;
+    h.biSize = sizeof(h); h.biWidth = width; h.biHeight = -height;
+    h.biPlanes = 1; h.biBitCount = 32; h.biCompression = BI_RGB;
+    void* bits{};
+    auto dc = CreateCompatibleDC(nullptr);
+    auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    auto previous = SelectObject(dc, bitmap);
+    auto pixels = static_cast<DWORD*>(bits);
+    std::fill_n(pixels, width * height, 0xff101014u);
+    struct Page { SharedState state; IconFrame icon; } page{};
+    auto& icon = page.icon;
+    icon = {RGB(124,58,237), 80, 4, 1, 100, 0, {}};
+    auto render = [&](int slot, bool active, int tick) {
+        draw_agent_glyph(dc, 8 + 48 * slot, 8, 32, 85, RGB(64,230,121),
+                         RGB(255,255,255), active, &page.state, 96, tick);
+        GdiFlush();
+    };
+    page.state.iconSequence = 2;
+    render(0, false, 0);
+    render(1, true, 0);
+    render(2, true, 900);
+    int changed = 0;
+    for (int y=8; y<40; ++y) for (int x=8; x<40; ++x)
+        changed += pixels[y*width+x+48] != pixels[y*width+x+96];
+    assert(changed > 150);
+    icon.custom = 1;
+    for (int i=0; i<4096; ++i) {
+        if (std::hypot(i%64-31.5, i/64-31.5) < 30) {
+            icon.pixels[4*i+2]=255; icon.pixels[4*i+1]=160; icon.pixels[4*i+3]=255;
+        }
+    }
+    page.state.iconSequence = 4;
+    render(3, true, 900);
+    assert((pixels[24*width+168] & 0xffffff) == 0xffa000);
+    icon.ring = 0;
+    page.state.iconSequence = 6;
+    render(4, false, 0);
+    assert((pixels[9*width+216] & 0xffffff) == 0x101014);
+    if (argc == 2) {
+        BITMAPFILEHEADER file{};
+        file.bfType=0x4d42; file.bfOffBits=sizeof(file)+sizeof(h); file.bfSize=file.bfOffBits+width*height*4;
+        FILE* out = nullptr;
+        if (_wfopen_s(&out,argv[1],L"wb") != 0) return 1;
+        fwrite(&file,sizeof(file),1,out); fwrite(&h,sizeof(h),1,out);
+        fwrite(pixels,4,width*height,out); fclose(out);
+    }
+    SelectObject(dc,previous); DeleteObject(bitmap); DeleteDC(dc);
+    puts("Native glow, custom color and hidden quota ring passed.");
+}

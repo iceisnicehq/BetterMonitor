@@ -68,11 +68,19 @@ internal static class PreferencesAndAlerts
         Require(fresh.Placement == "tray" && !fresh.ShowStrip, "New settings should start in the tray.");
         Require(fresh.Thresholds["ram"] == 95, "New settings should alert at 95% memory.");
         Require(fresh.PluginGlass && !fresh.PluginShowIdleUsage, "The default popup should use glass and hide idle providers.");
+        Require(fresh.IconPath == "" && fresh.WorkingIconPath == "" && fresh.GlowColor == "#7C3AED", "Unexpected default icon source or color.");
+        Require(fresh.GlowIntensity == 80 && fresh.GlowRadius == 4 && fresh.IconSize == 0 && fresh.IconSpeed == 100, "Unexpected default icon appearance.");
+        Require(fresh.ShowQuotaRing && !fresh.FollowWindowsAnimations && fresh.IconAutoReload, "Unexpected default icon behavior.");
         fresh.PluginGlass = false;
         Require(fresh.PluginTransparencyPercent == 35 && fresh.PluginBlurRadius == 24, "Unexpected glass defaults.");
         fresh.PluginTransparencyPercent = 51;
         fresh.PluginBlurRadius = 0;
         fresh.PluginShowIdleUsage = true;
+        fresh.IconPath = "C:\\icons\\idle.webp";
+        fresh.WorkingIconPath = "C:\\icons\\working.gif";
+        fresh.GlowColor = "#123ABC"; fresh.GlowIntensity = 27; fresh.GlowRadius = 9;
+        fresh.IconSize = 32; fresh.IconSpeed = 150; fresh.ShowQuotaRing = false;
+        fresh.FollowWindowsAnimations = true; fresh.IconAutoReload = false; fresh.Animations = false;
         fresh.Providers = new string[0];
         fresh.Placement = "floating";
         fresh.LockPosition = false;
@@ -84,6 +92,25 @@ internal static class PreferencesAndAlerts
         Require(!saved.Clone().PluginGlass && saved.Clone().PluginShowIdleUsage, "Popup preferences did not survive loading and cloning.");
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
+        var icon = saved.Clone();
+        Require(icon.IconPath == fresh.IconPath && icon.WorkingIconPath == fresh.WorkingIconPath && icon.GlowColor == "#123ABC", "Icon paths or color were lost.");
+        Require(icon.GlowIntensity == 27 && icon.GlowRadius == 9 && icon.IconSize == 32 && icon.IconSpeed == 150, "Icon appearance was lost.");
+        Require(!icon.ShowQuotaRing && icon.FollowWindowsAnimations && !icon.IconAutoReload && !icon.Animations, "Icon behavior was lost.");
+    }
+
+    private static void CheckIconMigrationAndBounds()
+    {
+        File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
+        var migrated = Preferences.Load();
+        Require(!migrated.Animations && migrated.IconPath == "" && migrated.WorkingIconPath == "", "Legacy settings did not migrate.");
+        Require(migrated.GlowColor == "#7C3AED" && migrated.IconSpeed == 100 && migrated.IconAutoReload, "Legacy icon defaults were lost.");
+        migrated.GlowColor = "invalid"; migrated.GlowIntensity = 130; migrated.GlowRadius = 0;
+        migrated.IconSize = 90; migrated.IconSpeed = 1; migrated.IconPath = "  icon.png  ";
+        migrated.Validate();
+        Require(migrated.GlowColor == "#7C3AED" && migrated.GlowIntensity == 100 && migrated.GlowRadius == 1, "Icon glow bounds were not applied.");
+        Require(migrated.IconSize == 64 && migrated.IconSpeed == 25 && migrated.IconPath == "icon.png", "Icon size, speed or path bounds were not applied.");
+        migrated.IconSize = 0; migrated.Validate();
+        Require(migrated.IconSize == 0, "Automatic icon sizing was lost.");
     }
 
     public static void Main()
@@ -93,6 +120,7 @@ internal static class PreferencesAndAlerts
         Environment.SetEnvironmentVariable("BETTERMONITOR_SETTINGS_DIR", profile);
         try {
             CheckPersistence();
+            CheckIconMigrationAndBounds();
             CheckAlertTiming();
             Console.WriteLine("Settings persistence and alert timing checks passed.");
         } finally {

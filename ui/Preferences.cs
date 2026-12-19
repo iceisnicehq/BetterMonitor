@@ -12,6 +12,16 @@ namespace BetterMonitor
         public bool LockPosition { get; set; }
         public bool HoverDetails { get; set; }
         public bool Animations { get; set; }
+        public string IconPath { get; set; }
+        public string WorkingIconPath { get; set; }
+        public string GlowColor { get; set; }
+        public int GlowIntensity { get; set; }
+        public int IconSize { get; set; }
+        public int IconSpeed { get; set; }
+        public int GlowRadius { get; set; }
+        public bool ShowQuotaRing { get; set; }
+        public bool FollowWindowsAnimations { get; set; }
+        public bool IconAutoReload { get; set; }
         public bool PluginGlass { get; set; }
         public bool RefreshCodexLimits { get; set; }
         public int PluginTransparencyPercent { get; set; }
@@ -41,6 +51,9 @@ namespace BetterMonitor
         public Preferences()
         {
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
+            IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
+            GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
+            ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
             PluginTransparencyPercent = 35;
             PluginBlurRadius = 24;
             RefreshCodexLimits = true;
@@ -60,6 +73,9 @@ namespace BetterMonitor
         {
             return new Preferences {
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
+                IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
+                GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
+                ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
                 RefreshCodexLimits = RefreshCodexLimits,
@@ -113,6 +129,14 @@ namespace BetterMonitor
 
         public void Validate()
         {
+            IconPath = (IconPath ?? "").Trim();
+            WorkingIconPath = (WorkingIconPath ?? "").Trim();
+            GlowColor = (GlowColor ?? "").Trim();
+            if (!IsValidGlowColor(GlowColor)) GlowColor = "#7C3AED";
+            GlowIntensity = Math.Max(0, Math.Min(100, GlowIntensity));
+            IconSize = IconSize == 0 ? 0 : Math.Max(12, Math.Min(64, IconSize));
+            IconSpeed = Math.Max(25, Math.Min(200, IconSpeed));
+            GlowRadius = Math.Max(1, Math.Min(12, GlowRadius));
             string p = (Placement ?? "").Trim().ToLowerInvariant();
             Placement = p == "taskbar" || p == "floating" ? p : "tray";
             ShowStrip = Placement != "tray";
@@ -139,6 +163,13 @@ namespace BetterMonitor
             StripScalePercent = Math.Max(80, Math.Min(150, StripScalePercent == 0 ? 100 : StripScalePercent));
             AlertHoldSeconds = Math.Max(0, Math.Min(3600, AlertHoldSeconds));
             AlertCooldownMinutes = Math.Max(0, Math.Min(1440, AlertCooldownMinutes));
+        }
+
+        internal static bool IsValidGlowColor(string value)
+        {
+            if (value == null || value.Length != 7 || value[0] != '#') return false;
+            for (int i = 1; i < value.Length; i++) if (!Uri.IsHexDigit(value[i])) return false;
+            return true;
         }
     }
 }

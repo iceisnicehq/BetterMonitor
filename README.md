@@ -29,6 +29,34 @@ The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 r
 
 If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In v0.1, right-click its strip and choose **Exit**. TrafficMonitor starts and stops the new agent helper automatically.
 
+## Custom agent icons
+
+Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The plugin reads a local file you select. It has no connection to your ChatGPT avatar. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
+
+- Keep your file in a permanent local folder. With **Reload icon when source files change** enabled, replacing it at the same path updates the taskbar automatically. Clear both paths and save to restore the built-in Codex mark.
+- Set size to **0** for automatic sizing. TrafficMonitor limits the icon to the available row height. You can hide the quota ring, change animation speed and pick the glow color, intensity and radius. Set intensity to zero to disable just the glow.
+- **Animate agent activity and popup** controls motion. **Respect Windows animation settings** is off by default so remote sessions can still animate. Turn it on to honor reduced motion.
+- PNG, JPEG, BMP, GIF and simple filled SVG paths and shapes work directly. For WebP, APNG, MP4, MOV, M4V, AVI, MKV or WebM, install [FFmpeg](https://ffmpeg.org/download.html) on PATH or put ffmpeg.exe beside BetterMonitor.exe. Animated WebP needs the webp_anim demuxer. No FFmpeg binary is bundled.
+- The helper decodes at most six seconds of each clip into 64 × 64 transparent frames at 10 fps. Audio is ignored. Use local files up to 32 MB. TrafficMonitor controls redraw frequency.
+
+### Character packs
+
+Select a local `character.json` or zip it with its media at the archive root and use the extension `.bmdot` or `.zip`. Packs contain data only, up to 10 files and 32 MB unpacked. This example combines a still, a GIF and a four-frame sprite sheet.
+
+```json
+{
+  "version": 1,
+  "name": "My Dot",
+  "states": {
+    "idle": "idle.png",
+    "working": "working.gif",
+    "finished": { "file": "smile.png", "columns": 4, "rows": 1 }
+  }
+}
+```
+
+Only `idle` is required. `working` runs when the active count is positive. `finished` appears for two seconds when it reaches zero. `waiting` means the activity count is unknown. `error` is used from the last good pack if reloading fails. Missing states use the idle image. A separate working override takes priority. Sprite sheets use equal cells in row order, up to 60 cells. Glow settings are saved in plugin options independently of the pack.
+
 ## Optional CPU and GPU temperatures
 
 [Download the number-only temperature plugin](https://github.com/iceisnicehq/BetterMonitor/raw/refs/heads/main/portable/BetterMonitor-Temperatures-x64.zip) for **regular TrafficMonitor V1.86 x64**. It uses TrafficMonitor's own LibreHardwareMonitor sensors. HWiNFO can stay closed. The Lite edition lacks these sensors.
@@ -64,7 +92,7 @@ TrafficMonitor controls the taskbar window's placement, size and notification ic
 
 ![Codex popup with sample quota and scrollable active chats](docs/images/codex-popup.png)
 
-Hover over the Codex mark to open the dark, rounded usage panel. Move onto the panel to read or scroll. Move away from both the panel and the item to close it. Plugin options control background translucency, animation and hover delay. The quota ring changes from green through amber to red as the remaining allowance falls. A moving highlight indicates that a chat is working.
+Hover over the agent icon to open the dark, rounded usage panel. Move onto the panel to read or scroll. Move away from both the panel and the item to close it. Plugin options control background translucency, animation and hover delay. The quota ring changes from green through amber to red as the remaining allowance falls. A violet glow pulses around the icon while a chat is working.
 
 Open **Plug-in Manage → BetterMonitor → Options** in TrafficMonitor. Enable **Frosted glass** and adjust **Transparency** (0–85%) and **Blur strength** (0–60 DIP). Save and reopen the popup. Higher transparency shows more of the desktop. Higher blur softens more detail. The effect uses an in-memory image of the area directly behind the popup when it opens. The image stays fixed during that hover and is released on close. Windows transparency and high-contrast settings take precedence.
 
@@ -94,7 +122,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.5.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.5.1/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.6.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.6.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

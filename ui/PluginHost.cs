@@ -27,6 +27,7 @@ namespace BetterMonitor
         private readonly Process _parent;
         private readonly MemoryMappedFile _mapping;
         private readonly MemoryMappedViewAccessor _access;
+        private readonly IconPublisher _icons;
         private readonly Application _app;
         private readonly AgentPopover _popover;
         private readonly Window _popup;
@@ -60,6 +61,11 @@ namespace BetterMonitor
             _mapping = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.ReadWrite);
             _access = _mapping.CreateViewAccessor(0, MapSize, MemoryMappedFileAccess.ReadWrite);
             if (_access.ReadInt32(0) != Magic || _access.ReadInt32(4) != pid) throw new InvalidDataException("Invalid TrafficMonitor companion mapping.");
+            if (_access.ReadInt32(28) == IconPublisher.MapSize) {
+                _access.Dispose();
+                _access = _mapping.CreateViewAccessor(0, IconPublisher.MapSize, MemoryMappedFileAccess.ReadWrite);
+                _icons = new IconPublisher(_access);
+            }
             // A first click can start this helper. Resume after the last request
             // actually handled, including when a helper has been restarted.
             _settingsCounter = ReadUInt32(20); _clickCounter = ReadUInt32(24);
@@ -369,11 +375,13 @@ namespace BetterMonitor
         }
         private void WriteConfig()
         {
-            _access.Write(96, Remaining()); _access.Write(100, ActiveCount());
+            int count = ActiveCount();
+            _access.Write(96, Remaining()); _access.Write(100, count);
             _access.Write(104, _preferences.PluginAgentPadding); _access.Write(108, _preferences.PluginAgentGap);
             _access.Write(112, _preferences.PluginFontSizePt); _access.Write(116, AnimationsEnabled ? 1 : 0);
+            if (_icons != null) _icons.Update(_preferences, count, AnimationsEnabled);
         }
-        private bool AnimationsEnabled { get { return _preferences != null && _preferences.Animations && SystemParameters.ClientAreaAnimation; } }
+        private bool AnimationsEnabled { get { return _preferences != null && _preferences.Animations && (!_preferences.FollowWindowsAnimations || SystemParameters.ClientAreaAnimation); } }
         private int Remaining()
         {
             if (_lastFrame == null) return -1;

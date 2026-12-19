@@ -21,7 +21,14 @@
 #include "mark.h"
 namespace {
 constexpr std::uint32_t kMagic = 0x424D3033;
-constexpr std::size_t kMappingSize = 128;
+// Preserve the original 128-byte control block for older companions.
+struct IconFrame {
+    DWORD color; // COLORREF
+    LONG intensity, radius, ring, speed, custom;
+    BYTE pixels[64 * 64 * 4]; // premultiplied BGRA
+};
+static_assert(sizeof(IconFrame) == 16408);
+constexpr std::size_t kMappingSize = 128 + sizeof(IconFrame);
 constexpr wchar_t kItemQuotaId[] = L"bm_agents_quota";
 constexpr wchar_t kItemActiveId[] = L"bm_agents_active";
 constexpr wchar_t kItemStatusId[] = L"bm_agents_status";
@@ -34,7 +41,8 @@ struct SharedState {
     volatile LONG shutdown;            // 8
     volatile LONG optionsRequests;     // 12
     volatile LONG clickRequests;       // 16
-    std::uint8_t reserved[12];         // 20..31
+    std::uint8_t reserved[8];          // 20..27
+    DWORD mapBytes;                   // 28
     LONG quotaLeft, quotaTop, quotaRight, quotaBottom; // 32..47
     volatile LONG quotaStamp;          // 48
     std::uint8_t reserved2[12];        // 52..63
@@ -47,9 +55,10 @@ struct SharedState {
     volatile LONG gapDips;             // 108
     volatile LONG fontPt;              // 112, 0 inherit
     volatile LONG animations;          // 116
-    std::uint8_t reserved4[8];         // 120..127
+    volatile LONG iconSize;            // 120, DIP (0 auto)
+    volatile LONG iconSequence;        // 124, odd while publishing
 };
-static_assert(sizeof(SharedState) == kMappingSize, "mapping ABI must stay 128 bytes");
+static_assert(sizeof(SharedState) == 128, "mapping ABI must stay 128 bytes");
 static_assert(offsetof(SharedState, magic) == 0 && offsetof(SharedState, parentPid) == 4, "mapping header ABI changed");
 static_assert(offsetof(SharedState, shutdown) == 8 && offsetof(SharedState, optionsRequests) == 12 && offsetof(SharedState, clickRequests) == 16, "mapping request ABI changed");
 static_assert(offsetof(SharedState, quotaLeft) == 32 && offsetof(SharedState, quotaStamp) == 48, "quota rect ABI changed");
@@ -201,7 +210,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.5.1";
+        case TMI_VERSION: return L"0.6.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -309,7 +318,8 @@ public:
     }
     int dip_px(HDC dc, int dips) const { return MulDiv(dips, std::max(1, dpi_taskbar(dc)), 96); }
     int cached_ring_diameter(HDC dc, int h, int preferredDips) const {
-        const int preferred = dip_px(dc, preferredDips);
+        const int size = setting(120, 12, 64, preferredDips);
+        const int preferred = dip_px(dc, size);
         return h > 0 ? std::max(8, std::min(preferred, h - dip_px(dc, 1))) : preferred;
     }
     bool animations() const { return setting(116, 0, 1, 1) != 0; }
@@ -335,6 +345,7 @@ private:
         state_ = static_cast<SharedState*>(MapViewOfFile(mapping_, FILE_MAP_ALL_ACCESS, 0, 0, kMappingSize));
         if (!state_) { CloseHandle(mapping_); mapping_ = nullptr; return; }
         ZeroMemory(state_, kMappingSize);
+        state_->mapBytes = static_cast<DWORD>(kMappingSize);
         state_->magic = kMagic;
         state_->parentPid = pid;
         state_->primaryRemaining = -1;
@@ -453,6 +464,7 @@ struct CachedGlyph {
     COLORREF markColor{};
     bool animated{};
     int frame{};
+    LONG sequence{};
     HBITMAP bitmap{};
     HDC dc{};
     std::uint64_t used{};
@@ -473,17 +485,28 @@ struct GlyphCache {
 // Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
 // idle states as DIBs: the host repaints this surface ten times per second.
 void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
-                      COLORREF hueColor, COLORREF markColor, bool animated) {
+                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64()) {
     if (!dc || diameter < 8) return;
-    constexpr int frameCount = 18;
-    const int frame = animated ? static_cast<int>((GetTickCount64() / 100) % frameCount) : 0;
     static GlyphCache cache;
     std::lock_guard<std::mutex> cacheGuard(cache.mutex);
+    // Keep the last complete frame if the helper is midway through an update.
+    static IconFrame icon{RGB(124, 58, 237), 80, 4, 1, 100, 0, {}};
+    static LONG sequence = 0;
+    const LONG before = state ? InterlockedCompareExchange(&state->iconSequence, 0, 0) : 0;
+    if (before && !(before & 1) && before != sequence) {
+        IconFrame next;
+        CopyMemory(&next, reinterpret_cast<const BYTE*>(state) + 128, sizeof(next));
+        if (before == InterlockedCompareExchange(&state->iconSequence, 0, 0)) {
+            icon = next;
+            sequence = before;
+        }
+    }
+    const int frame = animated ? static_cast<int>((ticks * std::clamp(icon.speed, 25L, 200L) / 10000) % 18) : 0;
     ++cache.clock;
     for (auto& entry : cache.entries) {
         if (entry.diameter == diameter && entry.percent == percent &&
             entry.hueColor == hueColor && entry.markColor == markColor &&
-            entry.animated == animated && entry.frame == frame) {
+            entry.animated == animated && entry.frame == frame && entry.sequence == sequence) {
             entry.used = cache.clock;
             BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
             AlphaBlend(dc, left, top, diameter, diameter, entry.dc, 0, 0, diameter, diameter, blend);
@@ -505,16 +528,15 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
                        : Rgb{88, 92, 99});
     const Rgb fill = mix(hue, {255, 255, 255}, 0.12);
     const double quota = percent < 0 ? 0.0 : std::clamp(percent, 0, 100) / 100.0;
-    const double orbitCenter = animated ? frame * (2.0 * 3.14159265358979323846 / frameCount) : 0.0;
-    const double orbitHalfWidth = 0.48;
-    const Rgb gleam = mix(hue, {255, 255, 255}, percent < 0 ? 0.72 : 0.82);
-    // At useful sizes draw the licensed Codex silhouette; the tiny standalone
-    // quota ring keeps a crisp >_ mark once the glyph falls below 13 pixels.
-    const double markSize = diameter * 0.60;
+    const double pulse = 0.5 - 0.5 * std::cos(frame * 6.283185307179586 / 18);
+    const double strength = animated ? std::clamp(icon.intensity, 0L, 100L) / 100.0 : 0;
+    const Rgb glow = rgb(icon.color);
+    const double blur = std::clamp(icon.radius, 1L, 12L) * scale * dpi / 96.0;
+    const double markSize = diameter * (icon.ring ? (icon.custom ? 0.66 : 0.60) : 0.84);
     const double markLeft = (side - markSize * scale) / 2.0;
     const double markTop = (side - markSize * scale) / 2.0;
     const bool simpleGlyph = markSize <= 13.0;
-    const Rgb logoColor = rgb(markColor);
+    const Rgb baseLogo = rgb(markColor);
     const double glyphScale = diameter / 20.0;
     const double gx = center + 0.35 * scale * glyphScale;
     const double gy = center;
@@ -542,25 +564,31 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
                 const double angle = theta < 0 ? theta + tau : theta;
                 Rgb color{};
                 double alpha = 0;
-                if (std::abs(dist - radius) <= stroke / 2.0) {
+                if (icon.ring && std::abs(dist - radius) <= stroke / 2.0) {
                     color = rail;
                     alpha = percent == 0 ? 0.94 : 0.82;
                     if (percent >= 0 && angle <= quota * tau) {
                         color = fill;
                         alpha = 1.0;
                     }
-                    if (animated) {
-                        double delta = std::remainder(angle - orbitCenter, tau);
-                        const double distance = std::abs(delta);
-                        if (distance < orbitHalfWidth) {
-                            const double intensity = (0.25 + 0.75 * std::cos(distance / orbitHalfWidth * 1.5707963267948966));
-                            color = mix(color, gleam, intensity);
-                            alpha = std::min(1.0, alpha + 0.08 + 0.25 * intensity);
-                        }
-                    }
+                } else if (strength > 0) {
+                    const double edge = std::max(0.0, dist - markSize * scale * (0.32 + pulse * 0.09));
+                    const double falloff = edge / blur;
+                    const double clip = std::clamp((center - dist) / scale, 0.0, 1.0);
+                    alpha = strength * (0.35 + pulse * 0.65) * std::exp(-falloff * falloff) * clip;
+                    color = glow;
                 }
                 double logoAlpha = 0;
-                if (!simpleGlyph) {
+                Rgb logoColor = mix(baseLogo, glow, strength * (0.16 + 0.42 * pulse));
+                if (icon.custom) {
+                    const int u = static_cast<int>(std::floor((x - markLeft) * 64 / (markSize * scale)));
+                    const int v = static_cast<int>(std::floor((y - markTop) * 64 / (markSize * scale)));
+                    if (u >= 0 && u < 64 && v >= 0 && v < 64) {
+                        const BYTE* pixel = icon.pixels + 4 * (v * 64 + u);
+                        logoAlpha = pixel[3] / 255.0;
+                        if (logoAlpha > 0) logoColor = {pixel[2] / logoAlpha, pixel[1] / logoAlpha, pixel[0] / logoAlpha};
+                    }
+                } else if (!simpleGlyph) {
                     const double maxCoordinate = kCodexMarkSize - 1.0;
                     const double u = (x - markLeft) / (markSize * scale) * maxCoordinate;
                     const double v = (y - markTop) / (markSize * scale) * maxCoordinate;
@@ -622,7 +650,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         auto oldest = std::min_element(cache.entries.begin(), cache.entries.end(), [](const CachedGlyph& a, const CachedGlyph& b) { return a.used < b.used; });
         if (oldest != cache.entries.end()) { DeleteDC(oldest->dc); DeleteObject(oldest->bitmap); cache.entries.erase(oldest); }
     }
-    cache.entries.push_back({diameter, percent, hueColor, markColor, animated, frame, bitmap, memoryDc, cache.clock});
+    cache.entries.push_back({diameter, percent, hueColor, markColor, animated, frame, sequence, bitmap, memoryDc, cache.clock});
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     AlphaBlend(dc, left, top, diameter, diameter, memoryDc, 0, 0, diameter, diameter, blend);
     (void)old;
@@ -676,7 +704,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                   static_cast<BYTE>(hue.b));
         const bool running = animations() && active_count() > 0;
         draw_agent_glyph(dc, ringCx - diameter / 2, cy - diameter / 2, diameter,
-                         knownPercent, ringHue, color, running);
+                         knownPercent, ringHue, color, running, state_, dpi_taskbar(dc));
         const std::wstring value = percent < 0 ? L"--%" : std::to_wstring(std::clamp(percent, 0, 100)) + L"%";
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {

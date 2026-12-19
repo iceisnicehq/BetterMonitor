@@ -84,7 +84,7 @@ namespace BetterMonitor
             }
         }
 
-        private static string LoadLogoGeometry(string asset)
+        internal static string LoadLogoGeometry(string asset)
         {
             try
             {

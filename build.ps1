@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.5.1'
+    [string]$OutputDirectory = 'dist/v0.6.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +24,7 @@ try {
     $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
     $references = @(
         'System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.Web.Extensions.dll',
-        'System.Xaml.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll',
+        'System.IO.Compression.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll',
         'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll'
     )
     $ui = Join-Path $out 'BetterMonitor.exe'
@@ -42,6 +42,11 @@ try {
     if ($Test) {
         $scrollCheck = Join-Path $out 'ChatScrollTest.exe'
         $wpfReferences = $references | ForEach-Object { "/reference:$(Join-Path $framework $_)" }
+        $iconTest = Join-Path $out 'IconMediaTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$iconTest" @wpfReferences ui\Preferences.cs ui\IconMedia.cs ui\IconSource.cs ui\IconPublisher.cs tests\IconMediaTest.cs
+        if ($LASTEXITCODE) { throw 'Icon test build failed.' }
+        & $iconTest assets\codex.svg assets\openai.svg
+        if ($LASTEXITCODE) { throw 'Icon tests failed.' }
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 "/out:$scrollCheck" "/reference:$ui" @wpfReferences tests\ChatScroll.cs
         if ($LASTEXITCODE) { throw 'Chat list test build failed.' }
         & $scrollCheck
@@ -57,7 +62,7 @@ try {
     Copy-Item -LiteralPath 'README.md', 'NOTICE.md' -Destination $out -Force
     Copy-Item -LiteralPath 'plugin/vendor/LICENSE' -Destination (Join-Path $out 'LICENSE-TrafficMonitor.txt') -Force
 
-    & (Join-Path $PSScriptRoot 'tools/build-plugin.ps1') -OutputDirectory $out
+    & (Join-Path $PSScriptRoot 'tools/build-plugin.ps1') -OutputDirectory $out -Test:$Test
     if ($LASTEXITCODE) { throw 'TrafficMonitor plugin build failed.' }
 
     $zip = Join-Path $out 'BetterMonitor-TrafficMonitor-x64.zip'
