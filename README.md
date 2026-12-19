@@ -31,9 +31,17 @@ If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In
 
 ## Taskbar activity
 
-The allowance ring drains from the top down both sides, keeping the last colored segment below the pet. At zero only the neutral track remains. The percentage turns red below 15% remaining. The activity sweep is independent of the allowance.
+The allowance ring drains from the top down both sides, keeping the last colored segment below the pet. At zero only the neutral track remains. The percentage turns red below your low allowance threshold (15% by default). The activity sweep is independent of the allowance.
 
 While agents run, the count appears beside a small rotating pattern of dots. A dash (–) means idle. A question mark means the count is unavailable. The same indicator appears in **Agent status** and **Active agents**. Turning off **Animate agent activity and popup** keeps the count and removes the spinner. The working GIF timer is independent of the spinner.
+
+## Codex allowance notifications
+
+Open **Plug-in Manage → BetterMonitor → Options → Codex allowance**. Set **Low allowance threshold** from 1% to 99% remaining. The taskbar percentage turns red below that level. **Notify me at or below this level** is on by default and can be turned off separately.
+
+A confirmed reading at or below the threshold triggers one Windows notification for the primary Codex allowance period, including the remaining percentage and local reset time. The helper saves the last notified reset timestamp in `quota-alert-reset.txt` alongside its settings so restarting TrafficMonitor does not repeat the alert. Missing, expired and estimated readings do not trigger alerts.
+
+Click **Test** to send a sample without changing your allowance or consuming the next alert. Windows notification settings and Do Not Disturb can silence banners. The notification icon is temporary. Click **Save** to apply your settings.
 
 ## Custom agent icons
 
@@ -160,7 +168,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.11.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.11.1/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.12.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.12.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

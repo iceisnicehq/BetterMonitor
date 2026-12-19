@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.11.1'
+    [string]$OutputDirectory = 'dist/v0.12.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,7 +52,7 @@ try {
         & $scrollCheck
         if ($LASTEXITCODE) { throw 'Chat list test failed.' }
         $check = Join-Path $PSScriptRoot 'target/preferences-alerts-test.exe'
-        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$check" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll ui\Preferences.cs ui\Alerts.cs tests\PreferencesAndAlerts.cs
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$check" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll ui\Preferences.cs ui\Alerts.cs ui\QuotaAlerts.cs tests\PreferencesAndAlerts.cs
         if ($LASTEXITCODE) { throw 'Settings and alert test build failed.' }
         & $check
         if ($LASTEXITCODE) { throw 'Settings or alert check failed.' }

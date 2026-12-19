@@ -1,4 +1,4 @@
-// Host for the native TrafficMonitor taskbar items. It never creates the standalone strip or tray icon.
+// Host for the native TrafficMonitor taskbar items. It never creates the standalone strip or a permanent tray icon.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -38,6 +38,7 @@ namespace BetterMonitor
         private Process _engine;
         private Preferences _preferences;
         private PluginOptions _options;
+        private readonly QuotaAlerts _quotaAlerts = new QuotaAlerts();
         private bool _disposed, _pointerPopup, _pointerItem, _shown;
         private bool _transitioning;
         private bool _renderSubscribed;
@@ -340,6 +341,7 @@ namespace BetterMonitor
             if (_disposed) return;
             if (_options == null || !_options.IsLoaded) {
                 _options = new PluginOptions(_preferences, ApplyPreferences);
+                _options.TestQuotaAlert += _quotaAlerts.Test;
                 _options.Closed += delegate { _options = null; };
             }
             // The request comes from another process. Windows may deny foreground
@@ -381,6 +383,7 @@ namespace BetterMonitor
         private void WriteConfig()
         {
             int count = ActiveCount();
+            _access.Write(52, _preferences.LowQuotaPercent);
             _access.Write(96, Remaining()); _access.Write(100, count);
             _access.Write(104, _preferences.PluginAgentPadding); _access.Write(108, _preferences.PluginAgentGap);
             _access.Write(112, _preferences.PluginFontSizePt); _access.Write(116, AnimationsEnabled ? 1 : 0);
@@ -389,12 +392,22 @@ namespace BetterMonitor
         private bool AnimationsEnabled { get { return _preferences != null && _preferences.Animations && (!_preferences.FollowWindowsAnimations || SystemParameters.ClientAreaAnimation); } }
         private int Remaining()
         {
+            long ignored;
+            return Remaining(out ignored);
+        }
+        private int Remaining(out long resetAt)
+        {
+            resetAt = 0;
             if (_lastFrame == null) return -1;
             IDictionary<string, object> codex; object obj; if (!_lastFrame.TryGetValue("codex", out obj) || (codex = obj as IDictionary<string, object>) == null) return -1;
             object primaryObj; IDictionary<string, object> primary;
             if (!codex.TryGetValue("primary", out primaryObj) || (primary = primaryObj as IDictionary<string, object>) == null) return -1;
             object value; double used; if (!primary.TryGetValue("used_pct", out value) || !Double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out used)) return -1;
-            object reset; double resetAt; if (primary.TryGetValue("reset_at", out reset) && Double.TryParse(Convert.ToString(reset, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out resetAt) && resetAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return -1;
+            if (Double.IsNaN(used) || used < 0 || used > 100) return -1;
+            resetAt = Timestamp(primary, "reset_at");
+            if (resetAt > 0 && resetAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return -1;
+            object estimate;
+            if (primary.TryGetValue("estimated_reset", out estimate) && Object.Equals(estimate, true)) resetAt = 0;
             return Math.Max(0, Math.Min(100, (int)Math.Round(100.0 - used)));
         }
         private int ActiveCount()
@@ -437,6 +450,9 @@ namespace BetterMonitor
                 }
             }
             _lastFrame = frame;
+            long resetAt;
+            int remaining = Remaining(out resetAt);
+            _quotaAlerts.Observe(_preferences, remaining, resetAt);
             _popover.Update(frame);
             WriteConfig();
             if (_shown && _popup.IsVisible) PositionPopup();
@@ -583,6 +599,7 @@ namespace BetterMonitor
         {
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
             if (_poll != null) _poll.Stop(); if (_hover != null) _hover.Stop(); if (_leave != null) _leave.Stop(); StopTransition();
+            _quotaAlerts.Dispose();
             SuppressNativeTooltip(IntPtr.Zero, false); StopEngine();
             try { ReleasePopupBackdrop(); if (_options != null) _options.Close(); if (_popup != null) _popup.Close(); } catch { }
             if (_access != null) _access.Dispose(); if (_mapping != null) _mapping.Dispose(); if (_parent != null) _parent.Dispose();

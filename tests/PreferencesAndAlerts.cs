@@ -94,6 +94,7 @@ internal static class PreferencesAndAlerts
         fresh.WorkingPauseMinutes = 5;
         fresh.PetLayout = PetLayer.RingInFront;
         fresh.PetRingOpacity = 51;
+        fresh.LowQuotaPercent = 27; fresh.NotifyLowQuota = false;
         fresh.Save();
         var saved = Preferences.Load();
         Require(saved.Providers.Length == 0, "System-only selection must persist.");
@@ -102,6 +103,7 @@ internal static class PreferencesAndAlerts
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
         var icon = saved.Clone();
+        Require(icon.LowQuotaPercent == 27 && !icon.NotifyLowQuota, "Quota settings lost.");
         Require(icon.PetLayout == PetLayer.RingInFront && icon.PetRingOpacity == 51, "Layer settings lost.");
         Require(icon.WorkingMode == WorkingPlayback.Once && icon.WorkingPauseMinutes == 5, "Working playback lost.");
         Require(icon.UseSpriteSheet && icon.Sheet.Path == fresh.Sheet.Path &&
@@ -117,6 +119,7 @@ internal static class PreferencesAndAlerts
     {
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
+        Require(migrated.LowQuotaPercent == 15 && migrated.NotifyLowQuota, "Missing default quota warning.");
         Require(migrated.PetLayout == PetLayer.Depth && migrated.PetRingOpacity == 68, "Missing default pet layer.");
         Require(migrated.WorkingMode == WorkingPlayback.Timed && migrated.WorkingPauseMinutes == 3, "Missing quiet playback defaults.");
         Require(!migrated.Animations && migrated.IconPath == "" && migrated.WorkingIconPath == "", "Legacy settings did not migrate.");
@@ -130,6 +133,29 @@ internal static class PreferencesAndAlerts
         Require(migrated.IconSize == 0, "Automatic icon sizing was lost.");
     }
 
+    private static void CheckQuotaAlerts()
+    {
+        var gate = new QuotaAlertGate();
+        var prefs = new Preferences { LowQuotaPercent = 27 };
+        const long now = 1800000000, reset = now + 3600;
+        Require(!gate.Due(prefs, 28, reset, now), "Premature warning.");
+        Require(!gate.Due(prefs, -1, reset, now) && !gate.Due(prefs, 0, 0, now) &&
+            !gate.Due(prefs, 0, now, now), "Unknown or expired allowance alerted.");
+        prefs.NotifyLowQuota = false;
+        Require(!gate.Due(prefs, 1, reset, now), "Disabled notification fired.");
+        prefs.NotifyLowQuota = true;
+        Require(gate.Due(prefs, 27, reset, now) && gate.Due(prefs, 20, reset, now), "Missed threshold or skipped reading.");
+        gate.Record(reset);
+        Require(!gate.Due(prefs, 0, reset, now), "Repeated alert.");
+        var restarted = new QuotaAlertGate();
+        Require(!restarted.Due(prefs, 14, reset + 1, now + 1), "Repeated after restart.");
+        Require(restarted.Due(prefs, 22, reset + 3600, reset + 1), "Next reset did not rearm.");
+        prefs.LowQuotaPercent = -1; prefs.Validate();
+        Require(prefs.LowQuotaPercent == 1, "Invalid minimum threshold.");
+        prefs.LowQuotaPercent = 101; prefs.Validate();
+        Require(prefs.LowQuotaPercent == 99, "Invalid maximum threshold.");
+    }
+
     public static void Main()
     {
         string profile = Path.Combine(Path.GetTempPath(), "BetterMonitorTest-" + Guid.NewGuid().ToString("N"));
@@ -139,6 +165,7 @@ internal static class PreferencesAndAlerts
             CheckPersistence();
             CheckIconMigrationAndBounds();
             CheckAlertTiming();
+            CheckQuotaAlerts();
             Console.WriteLine("Settings persistence and alert timing checks passed.");
         } finally {
             Directory.Delete(profile, true);

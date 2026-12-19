@@ -66,6 +66,8 @@ namespace BetterMonitor
         public bool ShowActivitySweep { get; set; }
         public PetLayer PetLayout { get; set; }
         public int PetRingOpacity { get; set; }
+        public int LowQuotaPercent { get; set; }
+        public bool NotifyLowQuota { get; set; }
         public bool ShowQuotaRing { get; set; }
         public bool FollowWindowsAnimations { get; set; }
         public bool IconAutoReload { get; set; }
@@ -102,6 +104,7 @@ namespace BetterMonitor
             IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
             WorkingMode = WorkingPlayback.Timed; WorkingPauseMinutes = 3;
             GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
+            LowQuotaPercent = 15; NotifyLowQuota = true;
             PetLayout = PetLayer.Depth; PetRingOpacity = 68;
             ShowActivitySweep = true; ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
             PluginTransparencyPercent = 35;
@@ -127,6 +130,7 @@ namespace BetterMonitor
                 IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
                 WorkingMode = WorkingMode, WorkingPauseMinutes = WorkingPauseMinutes,
                 GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
+                LowQuotaPercent = LowQuotaPercent, NotifyLowQuota = NotifyLowQuota,
                 PetLayout = PetLayout, PetRingOpacity = PetRingOpacity,
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
@@ -190,6 +194,7 @@ namespace BetterMonitor
             if (!IsValidGlowColor(GlowColor)) GlowColor = "#7C3AED";
             GlowIntensity = Math.Max(0, Math.Min(100, GlowIntensity));
             IconSize = IconSize == 0 ? 0 : Math.Max(12, Math.Min(64, IconSize));
+            LowQuotaPercent = Math.Max(1, Math.Min(99, LowQuotaPercent));
             if (!Enum.IsDefined(typeof(PetLayer), PetLayout)) PetLayout = PetLayer.Depth;
             PetRingOpacity = Math.Max(10, Math.Min(100, PetRingOpacity));
             if (!Enum.IsDefined(typeof(WorkingPlayback), WorkingMode)) WorkingMode = WorkingPlayback.Timed;

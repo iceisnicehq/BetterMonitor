@@ -21,7 +21,9 @@ namespace BetterMonitor
         private TextBox _padding, _gap, _font, _delay;
         private readonly CheckBox _animations, _glass, _idleUsage;
         private readonly Slider _transparency, _blur;
-        private readonly CheckBox _refreshLimits;
+        private readonly CheckBox _refreshLimits, _notifyLowQuota;
+        private readonly Slider _lowQuota;
+        internal event Action<int> TestQuotaAlert;
         private TextBox _iconPath, _workingIconPath, _glowColor, _iconSize;
         private Slider _glowIntensity, _glowRadius, _iconSpeed;
         private ComboBox _petLayout;
@@ -48,6 +50,22 @@ namespace BetterMonitor
             var cancel = Button("Cancel", false); cancel.Margin = new Thickness(0, 0, 8, 0); cancel.Click += delegate { Close(); };
             footer.Children.Add(cancel); footer.Children.Add(saveButton); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
             var content = new StackPanel(); _content = content; var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content }; root.Children.Add(scroll);
+            content.Children.Add(Label("Codex allowance", 17, true));
+            _lowQuota = AddSlider(content, "Low allowance threshold", _draft.LowQuotaPercent, 99, "% left", 1);
+            var alertRow = new DockPanel();
+            var test = Button("Test", false);
+            test.ToolTip = "Send a sample notification without changing your allowance";
+            test.Click += delegate {
+                var handler = TestQuotaAlert;
+                if (handler != null) handler((int)_lowQuota.Value);
+            };
+            DockPanel.SetDock(test, Dock.Right); alertRow.Children.Add(test);
+            _notifyLowQuota = new CheckBox { Content = "Notify me at or below this level", IsChecked = _draft.NotifyLowQuota,
+                VerticalAlignment = VerticalAlignment.Center, Foreground = Foreground };
+            alertRow.Children.Add(_notifyLowQuota);
+            content.Children.Add(alertRow);
+            var help = Label("One notification per reset period. The percentage turns red below the threshold.", 12, false);
+            help.Margin = new Thickness(0, 5, 0, 16); content.Children.Add(help);
             content.Children.Add(Label("Agent display", 17, true));
             _padding = AddNumber(content, "Side padding (DIP)", _draft.PluginAgentPadding, "0", "24");
             _gap = AddNumber(content, "Space between icon and text (DIP)", _draft.PluginAgentGap, "0", "24");
@@ -270,6 +288,8 @@ namespace BetterMonitor
             if (_validating) return;
             try {
                 _draft.PluginAgentPadding = Number(_padding); _draft.PluginAgentGap = Number(_gap); _draft.PluginFontSizePt = Number(_font); _draft.HoverDelayMs = Number(_delay);
+                _draft.LowQuotaPercent = (int)_lowQuota.Value;
+                _draft.NotifyLowQuota = _notifyLowQuota.IsChecked == true;
                 _draft.Animations = _animations.IsChecked == true;
                 _draft.PluginGlass = _glass.IsChecked == true;
                 _draft.PluginTransparencyPercent = (int)_transparency.Value;

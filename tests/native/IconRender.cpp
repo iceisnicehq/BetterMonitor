@@ -135,11 +135,12 @@ int wmain(int argc, wchar_t** argv) {
                      RGB(255,255,255), false, &page.state, 96, 0, layout.inkDiameter);
     SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255,255,255));
     RECT upper{279,8,360,24}, lower{279,24,360,40};
-    for (int percent : {-1, 0, 1, 14, 15, 16, 100}) {
+    for (int threshold : {1, 15, 27, 99})
+    for (int percent : {-1, 0, 1, 14, 15, 16, 26, 27, 28, 98, 99, 100}) {
         GdiFlush();
         for (int y=upper.top; y<upper.bottom; ++y)
             std::fill(pixels + y*width + upper.left, pixels + y*width + upper.right, 0xff101014u);
-        draw_percentage(dc, upper, percent, true);
+        draw_percentage(dc, upper, percent, true, threshold);
         GdiFlush();
         assert(GetTextColor(dc) == RGB(255,255,255));
         int maxGreen = 0, maxRed = 0;
@@ -148,7 +149,7 @@ int wmain(int argc, wchar_t** argv) {
             maxGreen = std::max(maxGreen, int(GetGValue(pixel)));
             maxRed = std::max(maxRed, int(GetBValue(pixel))); // BGRA DIB
         }
-        assert(maxRed > 200 && (maxGreen < 140) == (percent >= 0 && percent < 15));
+        assert(maxRed > 200 && (maxGreen < 140) == (percent >= 0 && percent < threshold));
     }
     puts("Symmetric bottom arc and low percentage color checks passed.");
     assert(activity_text(0) == L"\u2013" && activity_text(-1) == L"?" && activity_text(12) == L"12");

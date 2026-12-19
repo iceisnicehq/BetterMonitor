@@ -45,7 +45,8 @@ struct SharedState {
     DWORD mapBytes;                   // 28
     LONG quotaLeft, quotaTop, quotaRight, quotaBottom; // 32..47
     volatile LONG quotaStamp;          // 48
-    std::uint8_t reserved2[12];        // 52..63
+    volatile LONG lowQuotaPercent;    // 52, percent remaining
+    std::uint8_t reserved2[8];         // 56..63
     LONG activeLeft, activeTop, activeRight, activeBottom; // 64..79
     volatile LONG activeStamp;         // 80
     std::uint8_t reserved3[12];        // 84..95
@@ -63,6 +64,7 @@ static_assert(offsetof(SharedState, magic) == 0 && offsetof(SharedState, parentP
 static_assert(offsetof(SharedState, shutdown) == 8 && offsetof(SharedState, optionsRequests) == 12 && offsetof(SharedState, clickRequests) == 16, "mapping request ABI changed");
 static_assert(offsetof(SharedState, quotaLeft) == 32 && offsetof(SharedState, quotaStamp) == 48, "quota rect ABI changed");
 static_assert(offsetof(SharedState, activeLeft) == 64 && offsetof(SharedState, activeStamp) == 80, "active rect ABI changed");
+static_assert(offsetof(SharedState, lowQuotaPercent) == 52, "quota threshold ABI changed");
 static_assert(offsetof(SharedState, primaryRemaining) == 96 && offsetof(SharedState, animations) == 116, "companion settings ABI changed");
 
 std::atomic<bool> g_stop{false};
@@ -243,7 +245,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.11.1";
+        case TMI_VERSION: return L"0.12.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -351,6 +353,7 @@ private:
         state_->mapBytes = static_cast<DWORD>(kMappingSize);
         state_->magic = kMagic;
         state_->parentPid = pid;
+        state_->lowQuotaPercent = 15;
         state_->primaryRemaining = -1;
         state_->activeCount = -1;
         state_->paddingDips = 4;
@@ -801,10 +804,10 @@ void draw_spinner(HDC dc, int left, int top, int size, COLORREF color, ULONGLONG
     DeleteObject(image);
 }
 
-int draw_percentage(HDC dc, RECT row, int percent, bool darkMode) {
+int draw_percentage(HDC dc, RECT row, int percent, bool darkMode, int threshold) {
     const auto text = percent < 0 ? L"--%" : std::to_wstring(percent) + L"%";
     const auto original = GetTextColor(dc);
-    if (percent >= 0 && percent < 15)
+    if (percent >= 0 && percent < threshold)
         SetTextColor(dc, darkMode ? RGB(255, 88, 88) : RGB(192, 28, 38));
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &row,
               DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
@@ -864,6 +867,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int diameter = cached_ring_diameter(dc, h, item.kind_ == ItemKind::Status ? 36 : 20);
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
+        const int threshold = setting(52, 1, 99, 15);
         const int percent = remaining();
         const int knownPercent = percent < 0 ? -1 : std::clamp(percent, 0, 100);
         const auto hue = quota_color(knownPercent, darkMode);
@@ -883,7 +887,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {
             RECT textRect{textLeft, y, x + w, y + h};
-            draw_percentage(dc, textRect, knownPercent, darkMode);
+            draw_percentage(dc, textRect, knownPercent, darkMode, threshold);
         } else {
             const int count = active_count();
             if (statusCanStack) {
@@ -891,7 +895,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                 RECT lower{textLeft, y + h / 2, x + w, y + h};
                 const int upperDc = SaveDC(dc);
                 IntersectClipRect(dc, upper.left, upper.top, upper.right, upper.bottom);
-                draw_percentage(dc, upper, knownPercent, darkMode);
+                draw_percentage(dc, upper, knownPercent, darkMode, threshold);
                 if (upperDc) RestoreDC(dc, upperDc);
                 const int lowerDc = SaveDC(dc);
                 IntersectClipRect(dc, lower.left, lower.top, lower.right, lower.bottom);
@@ -899,7 +903,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
                 if (lowerDc) RestoreDC(dc, lowerDc);
             } else {
                 RECT row{textLeft, y, x + w, y + h};
-                row.left += draw_percentage(dc, row, knownPercent, darkMode);
+                row.left += draw_percentage(dc, row, knownPercent, darkMode, threshold);
                 draw_activity(dc, row, count, animations(), GetTickCount64(), L" / ");
             }
         }
