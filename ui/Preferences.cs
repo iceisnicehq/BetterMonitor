@@ -43,6 +43,7 @@ namespace BetterMonitor
         }
     }
 
+    public enum PetLayer { Depth = 1, RingInFront, FitInside, PetInFront }
     public enum WorkingPlayback { Timed, Once, Off, Loop }
 
     public sealed class Preferences
@@ -63,6 +64,8 @@ namespace BetterMonitor
         public int IconSpeed { get; set; }
         public int GlowRadius { get; set; }
         public bool ShowActivitySweep { get; set; }
+        public PetLayer PetLayout { get; set; }
+        public int PetRingOpacity { get; set; }
         public bool ShowQuotaRing { get; set; }
         public bool FollowWindowsAnimations { get; set; }
         public bool IconAutoReload { get; set; }
@@ -99,6 +102,7 @@ namespace BetterMonitor
             IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
             WorkingMode = WorkingPlayback.Timed; WorkingPauseMinutes = 3;
             GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
+            PetLayout = PetLayer.Depth; PetRingOpacity = 68;
             ShowActivitySweep = true; ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
             PluginTransparencyPercent = 35;
             PluginBlurRadius = 24;
@@ -123,6 +127,7 @@ namespace BetterMonitor
                 IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
                 WorkingMode = WorkingMode, WorkingPauseMinutes = WorkingPauseMinutes,
                 GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
+                PetLayout = PetLayout, PetRingOpacity = PetRingOpacity,
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
@@ -185,6 +190,8 @@ namespace BetterMonitor
             if (!IsValidGlowColor(GlowColor)) GlowColor = "#7C3AED";
             GlowIntensity = Math.Max(0, Math.Min(100, GlowIntensity));
             IconSize = IconSize == 0 ? 0 : Math.Max(12, Math.Min(64, IconSize));
+            if (!Enum.IsDefined(typeof(PetLayer), PetLayout)) PetLayout = PetLayer.Depth;
+            PetRingOpacity = Math.Max(10, Math.Min(100, PetRingOpacity));
             if (!Enum.IsDefined(typeof(WorkingPlayback), WorkingMode)) WorkingMode = WorkingPlayback.Timed;
             WorkingPauseMinutes = Math.Max(1, Math.Min(5, WorkingPauseMinutes));
             IconSpeed = Math.Max(25, Math.Min(200, IconSpeed));

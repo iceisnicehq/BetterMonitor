@@ -210,7 +210,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.9.0";
+        case TMI_VERSION: return L"0.10.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -521,7 +521,13 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double center = side / 2.0;
     // Reserve a transparent margin in the existing item. The ring stays put
     // when activity starts and the halo cannot overwrite neighboring readings.
-    const double margin = icon.ring && inkDiameter ? (diameter - inkDiameter) * scale * 0.5 : side * 0.105;
+    // Packed by IconPublisher.RingStyle. Legacy flags and the built-in mark
+    // retain the original geometry. Pet artwork uses the full taskbar slot.
+    enum class Layer { Legacy, Depth, RingInFront, FitInside, PetInFront };
+    const auto layer = icon.custom ? static_cast<Layer>((icon.ring >> 8) & 255) : Layer::Legacy;
+    const bool portrait = layer != Layer::Legacy;
+    const double opacity = portrait ? std::clamp((icon.ring >> 16) & 255L, 10L, 100L) / 100.0 : 1.0;
+    const double margin = portrait ? side * 0.045 : icon.ring && inkDiameter ? (diameter - inkDiameter) * scale * 0.5 : side * 0.105;
     const double outer = std::max(2.0, center - margin);
     const double stroke = std::max(4.0, side * 0.076);
     const double radius = outer - stroke / 2.0;
@@ -536,7 +542,9 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double strength = animated ? std::clamp(icon.intensity, 0L, 100L) / 100.0 : 0;
     const Rgb glow = rgb(icon.color);
     const double blur = std::clamp(icon.radius, 1L, 12L) * scale * dpi / 96.0;
-    const double markSize = icon.ring ? (outer * 2 / scale) * (icon.custom ? 0.75 : 0.71) : diameter * 0.80;
+    // The diagonal of a square fits within the inner edge in Fit mode.
+    const double markSize = layer == Layer::FitInside ? (outer - stroke) * std::sqrt(2.0) / scale :
+        portrait ? diameter : icon.ring ? (outer * 2 / scale) * (icon.custom ? 0.75 : 0.71) : diameter * 0.80;
     const double head = frame * 6.283185307179586 / 18;
     const double energy = strength * (0.50 + pulse * 0.50);
     const Rgb halo = mix(glow, {255,255,255}, 0.10 + pulse * 0.17);
@@ -571,7 +579,8 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                 const double angle = theta < 0 ? theta + tau : theta;
                 Rgb color{};
                 double alpha = 0;
-                if (icon.ring && std::abs(dist - radius) <= stroke / 2.0) {
+                const bool onRing = icon.ring && std::abs(dist - radius) <= stroke / 2.0;
+                if (onRing) {
                     color = rail;
                     alpha = percent == 0 ? 0.94 : 0.82;
                     if (percent >= 0 && angle <= quota * tau) {
@@ -580,7 +589,8 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                     }
                     // Mode 1 adds a clockwise white head and a short fading tail.
                     // Mode 2 keeps only the allowance arc.
-                    if (animated && icon.ring == 1) {
+                    alpha *= opacity;
+                    if (animated && (icon.ring & 255) == 1) {
                         double behind = head - angle;
                         if (behind < -0.13) behind += tau;
                         if (behind > tau - 0.13) behind -= tau;
@@ -633,17 +643,28 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                                                 segment_distance(x, y, cursorX1, cursorY, cursorX2, cursorY)});
                     logoAlpha = gd <= glyphStroke / 2.0 ? 1.0 : 0.0;
                 }
-                if (logoAlpha > 0) {
-                    const double baseAlpha = alpha;
-                    const double outputAlpha = logoAlpha + baseAlpha * (1.0 - logoAlpha);
-                    if (outputAlpha > 0) {
-                        color = {(logoColor.r * logoAlpha + color.r * baseAlpha * (1.0 - logoAlpha)) / outputAlpha,
-                                 (logoColor.g * logoAlpha + color.g * baseAlpha * (1.0 - logoAlpha)) / outputAlpha,
-                                 (logoColor.b * logoAlpha + color.b * baseAlpha * (1.0 - logoAlpha)) / outputAlpha};
-                        alpha = outputAlpha;
-                    }
+                // A portrait has a transparent silhouette above the equator.
+                // Tuck its shoulders inside the lower arc. Blend the two layer
+                // orders only over the sides so there is no horizontal seam.
+                double ringFront = 0;
+                if (layer == Layer::Depth) {
+                    const double t = std::clamp((y / side - 0.27) / 0.20, 0.0, 1.0);
+                    const double front = t * t * (3.0 - 2.0 * t);
+                    if (dist > outer) logoAlpha *= 1.0 - front;
+                    if (onRing) ringFront = front;
+                } else if (layer == Layer::RingInFront) {
+                    if (dist > outer) logoAlpha = 0;
+                    if (onRing) ringFront = 1;
                 }
-                ar += color.r * alpha; ag += color.g * alpha; ab += color.b * alpha; aa += alpha;
+                // Premultiplied source-over in either order. The combined
+                // coverage is identical, only the overlap changes ownership.
+                const double overlap = alpha * logoAlpha;
+                const double petWeight = logoAlpha - overlap * ringFront;
+                const double baseWeight = alpha - overlap * (1.0 - ringFront);
+                ar += logoColor.r * petWeight + color.r * baseWeight;
+                ag += logoColor.g * petWeight + color.g * baseWeight;
+                ab += logoColor.b * petWeight + color.b * baseWeight;
+                aa += petWeight + baseWeight;
             }
             const double a = aa / samples;
             if (a <= 0) continue;

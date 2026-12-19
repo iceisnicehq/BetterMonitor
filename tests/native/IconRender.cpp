@@ -51,6 +51,31 @@ int wmain(int argc, wchar_t** argv) {
     sample(900, 1, 80, false);
     assert(!preview[1 * 32 + 16] && !white(preview[27 * 32 + 16]));
 
+    // A solid red test sprite makes occlusion unambiguous. Green only
+    // appears where the allowance arc is in front of the sprite.
+    BYTE red[64 * 64 * 4]{};
+    for (int i = 0; i < 4096; ++i) red[4*i+2] = red[4*i+3] = 255;
+    auto layer = [&](int mode, int opacity, bool sweep = false) {
+        const int flags = (sweep ? 1 : 2) | (mode << 8) | (opacity << 16);
+        BMPreviewV1(reinterpret_cast<std::uint32_t*>(preview), red, 0x7C3AED, 0, 4,
+                    flags, 100, 900, sweep, 32, 1);
+    };
+    constexpr int top = 2*32+16, bottom = 29*32+16;
+    layer(1, 68);
+    assert(preview[top] == 0xffff0000 && preview[bottom] != preview[top]);
+    assert(preview[31*32] == 0 && preview[16*32+16] == 0xffff0000);
+    const auto blended = preview[bottom];
+    layer(2, 68);
+    assert(preview[top] == blended && preview[bottom] == blended);
+    layer(2, 100);
+    assert(GetGValue(preview[bottom]) > GetGValue(blended));
+    layer(3, 68);
+    assert(preview[16*32+16] == 0xffff0000 && (preview[bottom] >> 24) < 200);
+    layer(4, 68);
+    assert(preview[top] == 0xffff0000 && preview[bottom] == preview[top]);
+    layer(1, 68, true);
+    assert(white(preview[bottom]));
+
     icon.custom = 1;
     for (int i=0; i<4096; ++i) {
         if (std::hypot(i%64-31.5, i/64-31.5) < 30) {

@@ -119,7 +119,8 @@ namespace BetterMonitor
                 int index = IconPublisher.WorkingIndex(mode, pause, speed, ticks, _workingFrames.Length);
                 custom = index < 0 ? _idlePose ?? _workingFrames[0] : _workingFrames[index];
             }
-            int ring = _quotaRing.IsChecked == true ? (_sweep.IsChecked == true ? 1 : 2) : 0;
+            int ring = IconPublisher.RingStyle(_quotaRing.IsChecked == true, _sweep.IsChecked == true,
+                (PetLayer)(_petLayout.SelectedIndex + 1), (int)_petOpacity.Value);
             int zoom = Math.Min(4, 96 / size);
             _render(_previewBuffer, custom, Convert.ToInt32(color.Substring(1), 16), (int)_glowIntensity.Value,
                 (int)_glowRadius.Value, ring, speed, (ulong)ticks, motion ? 1 : 0, size, zoom);

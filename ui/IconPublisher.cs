@@ -35,6 +35,13 @@ namespace BetterMonitor
             return elapsed >= duration ? -1 : (int)(elapsed * speed / 10000);
         }
 
+        // Preserve the control block size. The low byte retains the original
+        // ring/sweep mode, followed by custom icon layer and opacity.
+        internal static int RingStyle(bool show, bool sweep, PetLayer layout, int opacity)
+        {
+            return show ? (sweep ? 1 : 2) | ((int)layout << 8) | (opacity << 16) : 0;
+        }
+
         public void Update(Preferences prefs, int count, bool animate)
         {
             long now = _time.ElapsedMilliseconds;
@@ -93,7 +100,7 @@ namespace BetterMonitor
             _view.Write(128, (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16));
             _view.Write(132, prefs.GlowIntensity);
             _view.Write(136, prefs.GlowRadius);
-            _view.Write(140, prefs.ShowQuotaRing ? (prefs.ShowActivitySweep ? 1 : 2) : 0);
+            _view.Write(140, RingStyle(prefs.ShowQuotaRing, prefs.ShowActivitySweep, prefs.PetLayout, prefs.PetRingOpacity));
             _view.Write(144, prefs.IconSpeed);
             _view.Write(148, pixels == null ? 0 : 1);
             if (pixels != null) _view.WriteArray(152, pixels, 0, pixels.Length);

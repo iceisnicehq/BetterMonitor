@@ -24,6 +24,8 @@ namespace BetterMonitor
         private readonly CheckBox _refreshLimits;
         private TextBox _iconPath, _workingIconPath, _glowColor, _iconSize;
         private Slider _glowIntensity, _glowRadius, _iconSpeed;
+        private ComboBox _petLayout;
+        private Slider _petOpacity;
         private CheckBox _quotaRing, _followWindows, _autoReload;
         private ToggleButton _iconToggle;
         private StackPanel _content;
@@ -127,6 +129,26 @@ namespace BetterMonitor
             single.Children.Add(Label("PNG, JPEG, GIF, WebP, APNG, BMP, SVG, MP4, WebM, MOV, character.json, .bmdot or .zip. Video, WebP and APNG require FFmpeg on PATH or next to BetterMonitor.exe.", 11, false));
             _iconSize = AddNumber(options, "Icon size (DIP, 0 = automatic)", _draft.IconSize, "0", "64");
             AddActivityPreview(options);
+            _quotaRing = IconCheck(options, "Show quota ring", _draft.ShowQuotaRing);
+            var layers = new StackPanel { IsEnabled = _draft.ShowQuotaRing, Margin = new Thickness(0, 4, 0, 0) };
+            options.Children.Add(layers);
+            layers.Children.Add(Label("Pet and ring", 12, true));
+            _petLayout = Selector("Pet and ring layering");
+            _petLayout.ItemsSource = new[] { "Depth effect", "Ring in front", "Fit pet inside", "Pet in front" };
+            _petLayout.SelectedIndex = (int)_draft.PetLayout - 1;
+            layers.Children.Add(_petLayout);
+            var description = Label("", 11, false);
+            description.Margin = new Thickness(0, 5, 0, 9);
+            layers.Children.Add(description);
+            string[] hints = {
+                "The pet peeks over the top of the ring. The lower arc sits in front.",
+                "The full ring sits over the pet.",
+                "The pet fits completely inside the ring.",
+                "The pet covers the ring wherever they overlap."
+            };
+            description.Text = hints[_petLayout.SelectedIndex];
+            _petLayout.SelectionChanged += delegate { description.Text = hints[_petLayout.SelectedIndex]; };
+            _petOpacity = AddSlider(layers, "Pet ring opacity", _draft.PetRingOpacity, 100, "%", 10);
             _iconSpeed = AddSlider(options, "Animation speed", _draft.IconSpeed, 200, "%", 25);
             _glowIntensity = AddSlider(options, "Glow intensity", _draft.GlowIntensity, 100, "%");
             _glowRadius = AddSlider(options, "Glow radius", _draft.GlowRadius, 12, " DIP", 1);
@@ -135,10 +157,9 @@ namespace BetterMonitor
             var chooseColor = Button("Choose…", false); chooseColor.Margin = new Thickness(8, 0, 0, 0);
             chooseColor.Click += ChooseGlowColor; DockPanel.SetDock(chooseColor, Dock.Right); colorRow.Children.Add(chooseColor);
             _glowColor = TextField(_draft.GlowColor, "Glow color"); colorRow.Children.Add(_glowColor); options.Children.Add(colorRow);
-            _quotaRing = IconCheck(options, "Show quota ring", _draft.ShowQuotaRing);
             _sweep = IconCheck(options, "White sweep while agents run", _draft.ShowActivitySweep);
             _sweep.IsEnabled = _draft.ShowQuotaRing;
-            _quotaRing.Click += delegate { _sweep.IsEnabled = _quotaRing.IsChecked == true; };
+            _quotaRing.Click += delegate { layers.IsEnabled = _sweep.IsEnabled = _quotaRing.IsChecked == true; };
             _followWindows = IconCheck(options, "Respect Windows animation settings", _draft.FollowWindowsAnimations);
             _autoReload = IconCheck(options, "Reload icon when source files change", _draft.IconAutoReload);
             Closed += delegate { _previewTimer.Stop(); _previewVersion++; };
@@ -268,6 +289,8 @@ namespace BetterMonitor
                 _draft.WorkingMode = (WorkingPlayback)_workingMode.SelectedIndex;
                 _draft.WorkingPauseMinutes = _workingPause.SelectedIndex + 1;
                 _draft.IconSpeed = (int)_iconSpeed.Value; _draft.GlowIntensity = (int)_glowIntensity.Value;
+                _draft.PetLayout = (PetLayer)(_petLayout.SelectedIndex + 1);
+                _draft.PetRingOpacity = (int)_petOpacity.Value;
                 _draft.ShowActivitySweep = _sweep.IsChecked == true;
                 _draft.GlowRadius = (int)_glowRadius.Value; _draft.ShowQuotaRing = _quotaRing.IsChecked == true;
                 _draft.FollowWindowsAnimations = _followWindows.IsChecked == true; _draft.IconAutoReload = _autoReload.IsChecked == true;
