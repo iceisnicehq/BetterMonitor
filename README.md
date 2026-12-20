@@ -134,9 +134,11 @@ On Windows 11, **Settings related to Windows11 → Window horizontal offset** le
 
 TrafficMonitor controls the taskbar window's placement, size and notification icon. Use its tray **Exit** command to close the application. Remove the plugin by quitting TrafficMonitor and deleting only `plugins\BetterMonitorAgents.dll` and `plugins\BetterMonitor\`.
 
-## Agent hover
+## Agent click and hover
 
 ![Codex popup with sample quota and scrollable active chats](docs/images/codex-popup.png)
+
+Single-click the agent icon, quota or count to open the registered ChatGPT desktop app on Windows. If the ChatGPT package is unavailable, the click keeps the usage panel shortcut. Right-click still opens TrafficMonitor’s menu.
 
 Hover over the agent icon to open the dark, rounded usage panel. Move onto the panel to read or scroll. Move away from both the panel and the item to close it. Plugin options control background translucency, animation and hover delay. The quota ring changes from green through amber to red as the remaining allowance falls. A violet glow pulses around the icon while a chat is working.
 
@@ -168,7 +170,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.12.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.12.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.12.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.12.1/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

@@ -140,7 +140,13 @@ namespace BetterMonitor
                     _hover.Stop();
                     if (!_pointerPopup && _shown) ScheduleLeave();
                 }
-                if (clicks != _clickCounter) { _clickCounter = clicks; if (_pointerItem) ShowPopup(false); _access.Write(24, clicks); }
+                if (clicks != _clickCounter) {
+                    // The host already hit-tested the click. The pointer can have
+                    // left the taskbar by the time this polling tick runs.
+                    _clickCounter = clicks;
+                    _access.Write(24, clicks);
+                    if (!CodexPackage.OpenChatGpt() && _pointerItem) ShowPopup(false);
+                }
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion stopped: " + ex.Message); Dispose(); _app.Shutdown(); }
         }
 

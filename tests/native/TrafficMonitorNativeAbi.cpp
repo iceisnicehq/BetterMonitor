@@ -534,8 +534,12 @@ void move_to_neighbor(HWND hwnd) {
 void click_agent_item(HWND hwnd) {
     for (const auto& slot : g_test.items) {
         if (equal_id(slot.id, L"bm_agents_status")) {
-            slot.item->OnMouseEvent(IPluginItem::MT_LCLICKED, g_test.agentLeft + 8,
-                g_test.agentTop + 16, hwnd, IPluginItem::MF_TASKBAR_WND);
+            if (slot.item->OnMouseEvent(IPluginItem::MT_RCLICKED, 0, 0, hwnd, IPluginItem::MF_TASKBAR_WND) ||
+                slot.item->OnMouseEvent(IPluginItem::MT_LCLICKED, 0, 0, hwnd, 0))
+                fail(L"The plugin intercepted a context click or a non-taskbar click.");
+            if (!slot.item->OnMouseEvent(IPluginItem::MT_LCLICKED, g_test.agentLeft + 8,
+                g_test.agentTop + 16, hwnd, IPluginItem::MF_TASKBAR_WND))
+                fail(L"The agent item did not handle a taskbar left click.");
             return;
         }
     }
