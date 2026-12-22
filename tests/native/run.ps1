@@ -1,7 +1,7 @@
 # Build and run the standalone native ABI host against the packaged plugin.
 [CmdletBinding()]
 param(
-    [string]$Archive = 'dist/v0.12.1/BetterMonitor-TrafficMonitor-x64.zip',
+    [string]$Archive = 'dist/v0.13.0/BetterMonitor-TrafficMonitor-x64.zip',
     [switch]$KeepRunDirectory,
     [switch]$CompileOnly
 )

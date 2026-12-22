@@ -20,7 +20,12 @@ namespace BetterMonitor
 
         public static IconSource Load(Preferences prefs)
         {
-            if (!prefs.UseSpriteSheet) return Load(prefs.IconPath, prefs.WorkingIconPath);
+            if (!prefs.UseSpriteSheet) {
+                var media = Load(prefs.IconPath, prefs.WorkingIconPath);
+                media.AddGifs("idle", prefs.IconPath, prefs.IdleGifs, prefs.ShuffleIdle);
+                media.AddGifs("working", prefs.WorkingIconPath, prefs.WorkingGifs, prefs.ShuffleWorking);
+                return media;
+            }
             var sheet = prefs.Sheet;
             if (String.IsNullOrWhiteSpace(sheet.Path)) throw new InvalidDataException("Choose a sprite sheet first.");
             var result = new IconSource();
@@ -53,6 +58,48 @@ namespace BetterMonitor
         {
             byte[][] frames;
             return _clips.TryGetValue(state, out frames) || _clips.TryGetValue("idle", out frames) ? frames : null;
+        }
+
+        private readonly Dictionary<string, GifPlaylist> _lists = new Dictionary<string, GifPlaylist>();
+        private string _previousState;
+
+        private void AddGifs(string state, string primary, string[] paths, bool shuffle)
+        {
+            if (paths == null || paths.Length == 0) return;
+            var clips = new List<byte[][]>();
+            byte[][] first;
+            if (_clips.TryGetValue(state, out first)) clips.Add(first);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!String.IsNullOrWhiteSpace(primary)) seen.Add(Path.GetFullPath(primary));
+            foreach (var path in paths) {
+                if (String.IsNullOrWhiteSpace(path) || !seen.Add(Path.GetFullPath(path))) continue;
+                if (clips.Count >= 12) throw new InvalidDataException("Choose up to 12 clips per state.");
+                if (!String.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Additional files must be GIFs.");
+                Watch(path);
+                clips.Add(IconMedia.Decode(path));
+            }
+            if (clips.Count == 0) return;
+            _clips[state] = clips[0];
+            if (clips.Count > 1) _lists[state] = new GifPlaylist(clips.ToArray(), shuffle);
+        }
+
+        public bool HasFinished { get { return _clips.ContainsKey("finished"); } }
+
+        public byte[] Frame(string state, long elapsed, int speed, WorkingPlayback mode, int pause)
+        {
+            bool restart = state != _previousState;
+            _previousState = state;
+            var frames = Clip(state);
+            if (frames == null) return null;
+            bool working = state == "working";
+            if (!working) mode = WorkingPlayback.Loop;
+            GifPlaylist list;
+            string key = _clips.ContainsKey(state) ? state : "idle";
+            if (_lists.TryGetValue(key, out list))
+                return list.Frame(elapsed, speed, mode, pause, restart) ?? (Clip("idle") ?? frames)[0];
+            int index = IconPublisher.WorkingIndex(mode, pause, speed, elapsed, frames.Length);
+            return index < 0 ? (Clip("idle") ?? frames)[0] : frames[index];
         }
 
         private static long Stamp(string path)
@@ -161,6 +208,68 @@ namespace BetterMonitor
                 if (watch) Watch(media);
                 _clips[state] = IconMedia.Decode(media, columns, rows);
             }
+        }
+    }
+
+    // One shuffled pass visits every clip. Keep the last selection across
+    // sessions to avoid repeats at the boundary between two passes.
+    internal sealed class GifPlaylist
+    {
+        private readonly byte[][][] _clips;
+        private readonly int[] _order;
+        private readonly Random _random;
+        private int _next, _current = -1;
+        private long _start, _lastElapsed;
+
+        internal GifPlaylist(byte[][][] clips, bool shuffle)
+        {
+            _clips = clips;
+            _order = new int[clips.Length];
+            _next = clips.Length;
+            if (shuffle) _random = new Random(Guid.NewGuid().GetHashCode());
+        }
+
+        private void Advance()
+        {
+            if (_next == _order.Length) {
+                _next = 0;
+                for (int i = 0; i < _order.Length; i++) _order[i] = i;
+                if (_random != null) {
+                    for (int i = _order.Length - 1; i > 0; i--) {
+                        int j = _random.Next(i + 1);
+                        int tmp = _order[i]; _order[i] = _order[j]; _order[j] = tmp;
+                    }
+                    if (_order.Length > 1 && _order[0] == _current) {
+                        _order[0] = _order[1]; _order[1] = _current;
+                    }
+                }
+            }
+            _current = _order[_next++];
+        }
+
+        internal byte[] Frame(long elapsed, int speed, WorkingPlayback mode, int pause, bool restart)
+        {
+            if (mode == WorkingPlayback.Off) return null;
+            if (_current < 0 || restart || elapsed < _lastElapsed) {
+                Advance();
+                _start = 0;
+            }
+            _lastElapsed = elapsed;
+            var clip = _clips[_current];
+            long duration = (clip.Length * 10000L + speed - 1) / speed;
+            // Keep a still image legible alongside animated files.
+            if (clip.Length == 1) duration = 1000;
+            long age = elapsed - _start;
+            if (age >= duration) {
+                if (mode == WorkingPlayback.Once) return null;
+                long interval = duration + (mode == WorkingPlayback.Timed ? pause * 60000L : 0);
+                if (age < interval) return null;
+                Advance();
+                clip = _clips[_current];
+                _start = elapsed;
+                age = 0;
+            }
+            return clip[Math.Min(clip.Length - 1, (int)(age * speed / 10000))];
         }
     }
 }

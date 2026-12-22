@@ -66,29 +66,21 @@ namespace BetterMonitor
                 _pending = null;
             }
             if (_pending == null && now >= _nextCheck && (_nextCheck == 0 || prefs.IconAutoReload)
-                && (prefs.UseSpriteSheet || !String.IsNullOrEmpty(prefs.IconPath) || !String.IsNullOrEmpty(prefs.WorkingIconPath))) {
+                && (prefs.UseSpriteSheet || !String.IsNullOrEmpty(prefs.IconPath) || !String.IsNullOrEmpty(prefs.WorkingIconPath)
+                    || prefs.IdleGifs.Length > 0 || prefs.WorkingGifs.Length > 0)) {
                 _loading = prefs;
                 var previous = _source;
                 _pending = Task.Run(() => previous != null && !previous.Changed()
                     ? previous : IconSource.Load(prefs));
             }
 
-            if (_active && count == 0) _finishedUntil = now + 2000;
+            if (_active && count == 0) _finishedUntil = _source != null && _source.HasFinished ? now + 2000 : 0;
             _active = count > 0;
             string state = _failed ? "error" : count < 0 ? "waiting" : _active ? "working" :
                 now < _finishedUntil ? "finished" : "idle";
             if (_state != state) { _state = state; _started = now; }
-            var frames = _source == null ? null : _source.Clip(state);
-            int index = !animate || frames == null ? 0 : (int)(((now - _started) * prefs.IconSpeed / 10000) % frames.Length);
-            if (state == "working" && frames != null) {
-                index = WorkingIndex(prefs.WorkingMode, prefs.WorkingPauseMinutes, prefs.IconSpeed,
-                    animate ? now - _started : 0, frames.Length);
-                if (index < 0) {
-                    frames = _source.Clip("idle") ?? frames;
-                    index = 0;
-                }
-            }
-            var pixels = frames == null ? null : frames[index];
+            var pixels = _source == null ? null : _source.Frame(state, animate ? now - _started : 0,
+                prefs.IconSpeed, prefs.WorkingMode, prefs.WorkingPauseMinutes);
             if (!_dirty && pixels == _last) return;
 
             // Sequence is odd during a write. The DLL never waits for the helper.

@@ -55,6 +55,10 @@ namespace BetterMonitor
         public bool UseSpriteSheet { get; set; }
         public SpriteLayout Sheet { get; set; }
         public string IconPath { get; set; }
+        public string[] IdleGifs { get; set; }
+        public string[] WorkingGifs { get; set; }
+        public bool ShuffleIdle { get; set; }
+        public bool ShuffleWorking { get; set; }
         public string WorkingIconPath { get; set; }
         public string GlowColor { get; set; }
         public int GlowIntensity { get; set; }
@@ -101,6 +105,8 @@ namespace BetterMonitor
         {
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
             Sheet = new SpriteLayout();
+            IdleGifs = new string[0]; WorkingGifs = new string[0];
+            ShuffleIdle = true; ShuffleWorking = true;
             IconPath = ""; WorkingIconPath = ""; GlowColor = "#7C3AED";
             WorkingMode = WorkingPlayback.Timed; WorkingPauseMinutes = 3;
             GlowIntensity = 80; IconSize = 0; IconSpeed = 100; GlowRadius = 4;
@@ -127,6 +133,9 @@ namespace BetterMonitor
             return new Preferences {
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
                 UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),
+                IdleGifs = (string[])(IdleGifs ?? new string[0]).Clone(),
+                WorkingGifs = (string[])(WorkingGifs ?? new string[0]).Clone(),
+                ShuffleIdle = ShuffleIdle, ShuffleWorking = ShuffleWorking,
                 IconPath = IconPath, WorkingIconPath = WorkingIconPath, GlowColor = GlowColor,
                 WorkingMode = WorkingMode, WorkingPauseMinutes = WorkingPauseMinutes,
                 GlowIntensity = GlowIntensity, IconSize = IconSize, IconSpeed = IconSpeed, GlowRadius = GlowRadius,
@@ -188,6 +197,8 @@ namespace BetterMonitor
         {
             if (Sheet == null) Sheet = new SpriteLayout();
             Sheet.Normalize();
+            if (IdleGifs == null) IdleGifs = new string[0];
+            if (WorkingGifs == null) WorkingGifs = new string[0];
             IconPath = (IconPath ?? "").Trim();
             WorkingIconPath = (WorkingIconPath ?? "").Trim();
             GlowColor = (GlowColor ?? "").Trim();

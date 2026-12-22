@@ -65,6 +65,14 @@ Open **Configure icon → Pet and ring**. The live preview shows the selected la
 
 **Pet ring opacity** ranges from 10% to 100%, with a default of 68%. The white activity sweep can brighten the translucent arc. These settings leave the built-in Codex mark unchanged.
 
+### GIF playlists
+
+Under **Configure icon → Image, clip or pack**, add GIFs to the idle and working lists separately. Select multiple files at once. The primary file counts toward the limit of 12 per list. Keep the files in their selected locations.
+
+Enable **Shuffle** for a random order without repeats until the list is exhausted. Turn it off to play in list order. Each clip finishes before the next begins while the state stays the same. A change between working and idle switches lists immediately, except for packs with a dedicated finished animation.
+
+Choose **Continuous loop** for uninterrupted working animation. Timed replay waits between clips, and Once at start advances on the next working session.
+
 ### Working animation
 
 Under **Configure icon → Working animation**, choose how your working GIF, clip or sprite row plays. **Timed replay** plays it once when work starts, holds the first idle frame, then repeats after a pause of 1–5 minutes (default 3). The pause starts after the clip finishes. More agents joining an active session do not restart it.
@@ -170,7 +178,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.12.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.12.1/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.13.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.13.0/BetterMonitor-win-x64.zip
 ```
 
 The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

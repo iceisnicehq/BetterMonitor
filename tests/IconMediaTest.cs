@@ -13,8 +13,37 @@ class IconMediaTest
     {
         if (!ok) throw new Exception(description);
     }
+    static void CheckPlaylist()
+    {
+        var clips = new byte[3][][];
+        for (byte i = 0; i < clips.Length; i++)
+            clips[i] = new[] { new byte[] { i, 0 }, new byte[] { i, 1 } };
+        var shuffled = new GifPlaylist(clips, true);
+        int last = -1;
+        for (int pass = 0; pass < 20; pass++) {
+            int mask = 0;
+            for (int j = 0; j < 3; j++) {
+                int t = (pass * 3 + j) * 200;
+                var a = shuffled.Frame(t, 100, WorkingPlayback.Loop, 1, false);
+                var b = shuffled.Frame(t + 100, 100, WorkingPlayback.Loop, 1, false);
+                Check(a[0] != last && a[0] == b[0] && a[1] == 0 && b[1] == 1, "full GIF, no repeat");
+                mask |= 1 << a[0];
+                last = a[0];
+            }
+            Check(mask == 7, "every GIF per pass");
+        }
+        var ordered = new GifPlaylist(clips, false);
+        Check(ordered.Frame(0, 100, WorkingPlayback.Timed, 1, false)[0] == 0, "primary first");
+        Check(ordered.Frame(60199, 100, WorkingPlayback.Timed, 1, false) == null, "list pause");
+        Check(ordered.Frame(60200, 100, WorkingPlayback.Timed, 1, false)[0] == 1, "next timed GIF");
+        Check(ordered.Frame(0, 100, WorkingPlayback.Once, 1, true)[0] == 2, "next session");
+        Check(ordered.Frame(60000, 100, WorkingPlayback.Once, 1, false) == null, "once per session");
+        Check(ordered.Frame(0, 100, WorkingPlayback.Off, 1, true) == null, "disabled");
+    }
+
     static void Main(string[] args)
     {
+        CheckPlaylist();
         Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 0, 7) == 0, "start");
         Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 699, 7) == 6, "last frame");
         Check(IconPublisher.WorkingIndex(WorkingPlayback.Timed, 3, 100, 700, 7) == -1, "rest");

@@ -95,6 +95,9 @@ internal static class PreferencesAndAlerts
         fresh.PetLayout = PetLayer.RingInFront;
         fresh.PetRingOpacity = 51;
         fresh.LowQuotaPercent = 27; fresh.NotifyLowQuota = false;
+        fresh.WorkingGifs = new[] { "one.gif", "two.gif" };
+        fresh.IdleGifs = new[] { "wait.gif" };
+        fresh.ShuffleWorking = false;
         fresh.Save();
         var saved = Preferences.Load();
         Require(saved.Providers.Length == 0, "System-only selection must persist.");
@@ -103,6 +106,9 @@ internal static class PreferencesAndAlerts
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
         var icon = saved.Clone();
+        Require(icon.WorkingGifs.Length == 2 && icon.IdleGifs[0] == "wait.gif" && !icon.ShuffleWorking && icon.ShuffleIdle, "GIF list settings lost.");
+        icon.WorkingGifs[0] = "edited.gif";
+        Require(saved.WorkingGifs[0] == "one.gif", "GIF list draft isolation");
         Require(icon.LowQuotaPercent == 27 && !icon.NotifyLowQuota, "Quota settings lost.");
         Require(icon.PetLayout == PetLayer.RingInFront && icon.PetRingOpacity == 51, "Layer settings lost.");
         Require(icon.WorkingMode == WorkingPlayback.Once && icon.WorkingPauseMinutes == 5, "Working playback lost.");

@@ -14,8 +14,7 @@ namespace BetterMonitor
     {
         private CheckBox _sweep;
         private ComboBox _workingMode, _workingPause;
-        private byte[] _idlePose;
-        private byte[][] _workingFrames;
+        private IconSource _playlistPreview;
         private readonly byte[] _sheetPixels = new byte[64 * 64 * 4];
         private readonly byte[] _previewBuffer = new byte[128 * 96 * 4];
         private readonly Stopwatch _previewClock = new Stopwatch();
@@ -91,7 +90,7 @@ namespace BetterMonitor
                 if (_render == null) { _activityHint.Text = "Update the plugin DLL"; return; }
                 _previewClock.Restart(); DrawActivity(); _activityTimer.Start();
             };
-            _iconToggle.Unchecked += delegate { _activityTimer.Stop(); _workingFrames = null; };
+            _iconToggle.Unchecked += delegate { _activityTimer.Stop(); _playlistPreview = null; };
             Closed += delegate {
                 _activityTimer.Stop();
                 _render = null;
@@ -115,9 +114,8 @@ namespace BetterMonitor
             if (_sheetMode.IsChecked == true) {
                 var cell = WorkingCell(mode, pause, speed, ticks);
                 if (cell != null) { cell.CopyPixels(_sheetPixels, 256, 0); custom = _sheetPixels; }
-            } else if (_workingFrames != null) {
-                int index = IconPublisher.WorkingIndex(mode, pause, speed, ticks, _workingFrames.Length);
-                custom = index < 0 ? _idlePose ?? _workingFrames[0] : _workingFrames[index];
+            } else if (_playlistPreview != null) {
+                custom = _playlistPreview.Frame("working", ticks, speed, mode, pause);
             }
             int ring = IconPublisher.RingStyle(_quotaRing.IsChecked == true, _sweep.IsChecked == true,
                 (PetLayer)(_petLayout.SelectedIndex + 1), (int)_petOpacity.Value);

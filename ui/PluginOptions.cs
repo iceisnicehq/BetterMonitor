@@ -35,6 +35,7 @@ namespace BetterMonitor
         private Image _previewImage;
         private TextBlock _previewText;
         private DispatcherTimer _previewTimer;
+        private GifListEditor _idleGifs, _workingGifs;
         private int _previewVersion;
         private bool _validating;
 
@@ -128,7 +129,9 @@ namespace BetterMonitor
             var single = new StackPanel();
             AddSheetEditor(options, single);
             single.Children.Add(Label("Idle icon", 12, true));
-            _iconPath = AddIconPath(single, "Idle icon", _draft.IconPath, "Built-in");
+            _iconPath = AddIconPath(single, "Idle icon", _draft.IconPath, "Built-in", false,
+                delegate { _idleGifs.Normalize(); });
+            _idleGifs = new GifListEditor(this, single, _iconPath, "Idle", _draft.IdleGifs, _draft.ShuffleIdle);
             _iconPath.TextChanged += delegate { QueuePreview(); };
             var preview = new DockPanel { Margin = new Thickness(0, 4, 0, 12), LastChildFill = true };
             _previewImage = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
@@ -142,7 +145,9 @@ namespace BetterMonitor
             _previewText.VerticalAlignment = VerticalAlignment.Center; _previewText.Margin = new Thickness(10, 0, 0, 0);
             preview.Children.Add(_previewText); single.Children.Add(preview);
             single.Children.Add(Label("Working icon (empty uses idle)", 12, true));
-            _workingIconPath = AddIconPath(single, "Working icon", _draft.WorkingIconPath, "Use idle icon");
+            _workingIconPath = AddIconPath(single, "Working icon", _draft.WorkingIconPath, "Use idle icon", false,
+                delegate { _workingGifs.Normalize(); });
+            _workingGifs = new GifListEditor(this, single, _workingIconPath, "Working", _draft.WorkingGifs, _draft.ShuffleWorking);
             _workingIconPath.TextChanged += delegate { QueuePreview(); };
             single.Children.Add(Label("PNG, JPEG, GIF, WebP, APNG, BMP, SVG, MP4, WebM, MOV, character.json, .bmdot or .zip. Video, WebP and APNG require FFmpeg on PATH or next to BetterMonitor.exe.", 11, false));
             _iconSize = AddNumber(options, "Icon size (DIP, 0 = automatic)", _draft.IconSize, "0", "64");
@@ -183,7 +188,7 @@ namespace BetterMonitor
             Closed += delegate { _previewTimer.Stop(); _previewVersion++; };
         }
 
-        private TextBox AddIconPath(Panel parent, string name, string path, string clearText, bool sheet = false)
+        private TextBox AddIconPath(Panel parent, string name, string path, string clearText, bool sheet = false, Action afterClear = null)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var clear = Button("Clear", false); clear.Margin = new Thickness(6, 0, 0, 0);
@@ -194,7 +199,7 @@ namespace BetterMonitor
             System.Windows.Automation.AutomationProperties.SetName(browse, "Browse for " + name.ToLowerInvariant());
             DockPanel.SetDock(browse, Dock.Right); row.Children.Add(browse);
             var field = TextField(path, name + " path"); row.Children.Add(field);
-            clear.Click += delegate { field.Text = ""; };
+            clear.Click += delegate { field.Text = ""; if (afterClear != null) afterClear(); };
             browse.Click += delegate {
                 var dialog = new OpenFileDialog {
                     Title = "Choose " + name.ToLowerInvariant(), CheckFileExists = true,
@@ -237,17 +242,21 @@ namespace BetterMonitor
         private void QueuePreview()
         {
             _previewVersion++;
-            _workingFrames = null; _idlePose = null;
+            _playlistPreview = null;
             if (_iconToggle.IsChecked != true) return;
             if (_sheetMode.IsChecked == true) { QueueSheet(); return; }
             _previewTimer.Stop();
             _previewImage.Source = null;
-            if (String.IsNullOrWhiteSpace(_iconPath.Text)) {
+            string idlePath; string[] idleExtras;
+            _idleGifs.GetPaths(out idlePath, out idleExtras);
+            if (String.IsNullOrWhiteSpace(idlePath)) {
                 _previewText.Text = "Built-in Codex icon";
                 var geometry = Program.LoadLogoGeometry("Codex");
                 if (!String.IsNullOrEmpty(geometry))
                     _previewImage.Source = new DrawingImage(new GeometryDrawing(Foreground, null, Geometry.Parse(geometry)));
-                if (!String.IsNullOrWhiteSpace(_workingIconPath.Text)) _previewTimer.Start();
+                string working; string[] extras;
+                _workingGifs.GetPaths(out working, out extras);
+                if (!String.IsNullOrWhiteSpace(working)) _previewTimer.Start();
                 return;
             }
             _previewText.Text = "Loading preview…"; _previewTimer.Start();
@@ -255,17 +264,18 @@ namespace BetterMonitor
 
         private void LoadPreview()
         {
-            string path = _iconPath.Text.Trim(), working = _workingIconPath.Text.Trim();
+            Preferences snapshot = _draft.Clone();
+            snapshot.UseSpriteSheet = false;
+            ReadGifOptions(snapshot);
             int version = _previewVersion;
             ThreadPool.QueueUserWorkItem(delegate {
                 IconSource source = null;
-                try { source = IconSource.Load(path, working); } catch { }
+                try { source = IconSource.Load(snapshot); } catch { }
                 Dispatcher.BeginInvoke(new Action(delegate {
                     if (!IsLoaded || version != _previewVersion) return;
                     if (source == null) { _previewText.Text = "Preview unavailable"; return; }
-                    _workingFrames = source.Clip("working");
+                    _playlistPreview = source;
                     var idle = source.Clip("idle");
-                    _idlePose = idle == null ? null : idle[0];
                     _previewClock.Restart();
                     if (idle != null) {
                         _previewImage.Source = IconSource.Bitmap(idle[0]);
@@ -295,7 +305,7 @@ namespace BetterMonitor
                 _draft.PluginTransparencyPercent = (int)_transparency.Value;
                 _draft.PluginBlurRadius = (int)_blur.Value;
                 ReadSheetOptions();
-                _draft.IconPath = _iconPath.Text.Trim(); _draft.WorkingIconPath = _workingIconPath.Text.Trim();
+                ReadGifOptions(_draft);
                 _draft.GlowColor = _glowColor.Text.Trim();
                 if (!Preferences.IsValidGlowColor(_draft.GlowColor)) {
                     MessageBox.Show(this, "Enter a glow color in #RRGGBB format.", "Check the options", MessageBoxButton.OK, MessageBoxImage.Information);
