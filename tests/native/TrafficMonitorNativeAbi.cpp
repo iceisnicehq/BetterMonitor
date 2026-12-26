@@ -215,22 +215,16 @@ bool hardware_visible() { return window_visible_with_title(kHardwareTitle); }
 bool options_visible() { return window_visible_with_title(kOptionsTitle); }
 bool native_tooltip_hidden() { return g_nativeTooltip && !IsWindowVisible(g_nativeTooltip); }
 bool native_tooltip_visible() { return g_nativeTooltip && IsWindowVisible(g_nativeTooltip); }
-// TrafficMonitor V1.86 relays pointer messages to its tooltip separately
-// from the plug-in click. Exercise that path on the test HWND only.
+// The harness registers TTF_SUBCLASS. Send the actual button sequence to
+// its owner so the common control relays exactly one event per message.
 void check_tooltip_after_click(HWND host) {
     POINT pt{};
-    GetCursorPos(&pt);
-    MSG msg{};
-    msg.hwnd = host;
-    msg.pt = pt;
-    ScreenToClient(host, &pt);
-    msg.lParam = MAKELPARAM(pt.x, pt.y);
-    for (UINT event : {WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE}) {
-        msg.message = event;
-        msg.wParam = event == WM_LBUTTONDOWN ? MK_LBUTTON : 0;
-        msg.time = GetTickCount();
-        SendMessageW(g_nativeTooltip, TTM_RELAYEVENT, 0, reinterpret_cast<LPARAM>(&msg));
-    }
+    if (!GetCursorPos(&pt) || !ScreenToClient(host, &pt))
+        fail(L"Could not locate the pointer in the test taskbar.");
+    LPARAM pos = MAKELPARAM(pt.x, pt.y);
+    SendMessageW(host, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+    SendMessageW(host, WM_LBUTTONUP, 0, pos);
+    SendMessageW(host, WM_MOUSEMOVE, 0, pos);
     if (wait_until(native_tooltip_visible, 350))
         fail(L"TrafficMonitor's tooltip reappeared after a taskbar button event.");
 }
@@ -699,7 +693,6 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
     if (popup_visible()) fail(L"The full agent statistics window appeared during simple hover.");
     if (!native_tooltip_hidden()) fail(L"The native tooltip stayed visible while the agent usage strip was open.");
     if (pointer_over_usage()) fail(L"The usage strip intercepted the pointer during simple hover.");
-    check_tooltip_after_click(window);
     RECT bar{};
     POINT start{g_test.agentLeft,g_test.agentTop};
     if (!GetWindowRect(usage,&bar) || !ClientToScreen(window,&start)) fail(L"Could not measure the agent and usage strip.");
@@ -720,8 +713,10 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         if (!native_tooltip_hidden()) fail(L"The native tooltip was not suppressed by hardware hover.");
         check_tooltip_after_click(window);
     } else {
-        if (!hardware_hidden() || !wait_until(native_tooltip_visible, 2000))
+        if (!hardware_hidden() || !wait_until(native_tooltip_visible, 2000)) {
+            dump_hover_state(L"hardware-fallback");
             fail(L"With HardwareHover disabled, the native tooltip did not return over hardware readings.");
+        }
     }
     move_to_agent(window);
     if (!wait_until(hardware_hidden, 3000) || !wait_until(native_tooltip_hidden, 2000)) {
@@ -738,6 +733,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"The usage strip captured pointer transit or allowed a native tooltip to reappear.");
     }
+    check_tooltip_after_click(window);
     click_agent_item(window);
     if (clickDllPath) click_agent_item_without_companion(clickDllPath, window);
     plugin->DataRequired();
@@ -760,6 +756,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         fail(L"Moving the mouse away from the agent item did not dismiss the usage strip.");
     }
     if (hardwareHover ? !wait_until(hardware_visible, 6000) : !wait_until(native_tooltip_visible, 2000)) {
+        dump_hover_state(L"hardware-after-click");
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"The expected hardware hover or restored native tooltip did not appear over the neighboring reading.");
     }
