@@ -1,7 +1,8 @@
 # Build and run the standalone native ABI host against the packaged plugin.
 [CmdletBinding()]
 param(
-    [string]$Archive = 'dist/v0.13.0/BetterMonitor-TrafficMonitor-x64.zip',
+    [string]$Archive = 'dist/v0.14.0/BetterMonitor-TrafficMonitor-x64.zip',
+    [string]$OutputDirectory = 'target/native-abi',
     [switch]$KeepRunDirectory,
     [switch]$CompileOnly
 )
@@ -22,7 +23,11 @@ if (-not $vsPath) { throw 'Visual Studio 2019 or later x64 C++ Build Tools were 
 $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
 if (-not (Test-Path -LiteralPath $vcvars -PathType Leaf)) { throw "x64 compiler setup script not found: $vcvars" }
 
-$target = Join-Path $repo 'target/native-abi'
+$target = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
+    [System.IO.Path]::GetFullPath($OutputDirectory)
+} else {
+    [System.IO.Path]::GetFullPath((Join-Path $repo $OutputDirectory))
+}
 New-Item -ItemType Directory -Force -Path $target | Out-Null
 $hostExe = Join-Path $target 'TrafficMonitorNativeAbi.exe'
 $hostObject = Join-Path $target 'TrafficMonitorNativeAbi.obj'
@@ -80,6 +85,10 @@ try {
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or -not (Test-Path -LiteralPath $helper -PathType Leaf)) {
         throw 'Release archive does not contain the plugin DLL and WPF helper at the expected relative paths.'
     }
+    $clickOnlyDir = Join-Path $runFull 'click-only'
+    New-Item -ItemType Directory -Path $clickOnlyDir | Out-Null
+    $clickOnlyDll = Join-Path $clickOnlyDir 'BetterMonitorAgents.dll'
+    Copy-Item -LiteralPath $dll -Destination $clickOnlyDll
 
     $codexHome = Join-Path $runFull 'codex-fixture'
     $settingsDir = Join-Path $runFull 'settings-fixture'
@@ -104,6 +113,8 @@ try {
         Roots = @{ codex = $codexHome }
         IntervalMs = 1000
         HoverDelayMs = 600
+        RefreshCodexLimits = $false
+        DotShortcut = $false
         PluginAgentPadding = 4
         PluginAgentGap = 4
         PluginFontSizePt = 0
@@ -118,7 +129,7 @@ try {
     $env:BETTERMONITOR_INTERVAL_MS = '1000'
     Write-Output "Running native host against isolated package: $packageDir"
     $bitmap = Join-Path $target 'BetterMonitorNativeRows.bmp'
-    & $hostExe $dll '--bitmap' $bitmap
+    & $hostExe $dll '--bitmap' $bitmap '--click-dll' $clickOnlyDll
     if ($LASTEXITCODE) { throw "Native host failed with exit code $LASTEXITCODE." }
 } finally {
     $env:CODEX_HOME = $oldCodexHome

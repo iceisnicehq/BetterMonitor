@@ -15,6 +15,10 @@ namespace BetterMonitor
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args != null && args.Length == 2 && args[0] == "--dot-panel") {
+                DotClient.Run(args[1]);
+                return;
+            }
             if (args != null && args.Length > 0 && String.Equals(args[0], "--trafficmonitor", StringComparison.OrdinalIgnoreCase)) {
                 if (args.Length != 3 || String.IsNullOrWhiteSpace(args[1]) || String.IsNullOrWhiteSpace(args[2])) return;
                 PluginHost.Run(args[1], args[2], LoadLogoGeometry("Codex"));

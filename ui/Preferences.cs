@@ -1,4 +1,4 @@
-// User settings and atomic persistence for BetterMonitor.
+﻿// User settings and atomic persistence for BetterMonitor.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -51,6 +51,12 @@ namespace BetterMonitor
         public bool ShowStrip { get; set; }
         public bool LockPosition { get; set; }
         public bool HoverDetails { get; set; }
+        public bool DotExpanded { get; set; }
+        public bool DotUseAvatar { get; set; }
+        public int DotTransparencyPercent { get; set; }
+        public int DotBlurRadius { get; set; }
+        public bool DotReplyPreview { get; set; }
+        public bool DotShortcut { get; set; }
         public bool Animations { get; set; }
         public bool UseSpriteSheet { get; set; }
         public SpriteLayout Sheet { get; set; }
@@ -103,6 +109,7 @@ namespace BetterMonitor
 
         public Preferences()
         {
+            DotUseAvatar = true; DotShortcut = true; DotReplyPreview = true;
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
             Sheet = new SpriteLayout();
             IdleGifs = new string[0]; WorkingGifs = new string[0];
@@ -113,6 +120,7 @@ namespace BetterMonitor
             LowQuotaPercent = 15; NotifyLowQuota = true;
             PetLayout = PetLayer.Depth; PetRingOpacity = 68;
             ShowActivitySweep = true; ShowQuotaRing = true; FollowWindowsAnimations = false; IconAutoReload = true;
+            DotTransparencyPercent = 26; DotBlurRadius = 44;
             PluginTransparencyPercent = 35;
             PluginBlurRadius = 24;
             RefreshCodexLimits = true;
@@ -131,6 +139,7 @@ namespace BetterMonitor
         public Preferences Clone()
         {
             return new Preferences {
+                DotExpanded = DotExpanded, DotUseAvatar = DotUseAvatar, DotShortcut = DotShortcut, DotReplyPreview = DotReplyPreview,
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
                 UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),
                 IdleGifs = (string[])(IdleGifs ?? new string[0]).Clone(),
@@ -143,6 +152,7 @@ namespace BetterMonitor
                 PetLayout = PetLayout, PetRingOpacity = PetRingOpacity,
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
+                DotTransparencyPercent = DotTransparencyPercent, DotBlurRadius = DotBlurRadius,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
                 RefreshCodexLimits = RefreshCodexLimits,
                 ShowNetwork = ShowNetwork, ShowCpu = ShowCpu, ShowRam = ShowRam, ShowGpu = ShowGpu,
@@ -231,6 +241,8 @@ namespace BetterMonitor
             IntervalMs = Math.Max(1000, Math.Min(10000, IntervalMs == 0 ? 5000 : IntervalMs));
             HoverDelayMs = Math.Max(0, Math.Min(5000, HoverDelayMs));
             PluginAgentPadding = Math.Max(0, Math.Min(24, PluginAgentPadding));
+            DotTransparencyPercent = Math.Max(0, Math.Min(85, DotTransparencyPercent));
+            DotBlurRadius = Math.Max(0, Math.Min(60, DotBlurRadius));
             PluginTransparencyPercent = Math.Max(0, Math.Min(85, PluginTransparencyPercent));
             PluginBlurRadius = Math.Max(0, Math.Min(60, PluginBlurRadius));
             PluginAgentGap = Math.Max(0, Math.Min(24, PluginAgentGap));

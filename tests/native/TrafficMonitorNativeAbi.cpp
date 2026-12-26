@@ -537,13 +537,37 @@ void click_agent_item(HWND hwnd) {
             if (slot.item->OnMouseEvent(IPluginItem::MT_RCLICKED, 0, 0, hwnd, IPluginItem::MF_TASKBAR_WND) ||
                 slot.item->OnMouseEvent(IPluginItem::MT_LCLICKED, 0, 0, hwnd, 0))
                 fail(L"The plugin intercepted a context click or a non-taskbar click.");
-            if (!slot.item->OnMouseEvent(IPluginItem::MT_LCLICKED, g_test.agentLeft + 8,
-                g_test.agentTop + 16, hwnd, IPluginItem::MF_TASKBAR_WND))
-                fail(L"The agent item did not handle a taskbar left click.");
             return;
         }
     }
     fail(L"Could not find the combined agent item to click.");
+}
+
+void click_agent_item_without_companion(const wchar_t* dllPath, HWND hwnd) {
+    HMODULE library = LoadLibraryExW(dllPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!library) fail(L"Could not load the isolated click-test plugin copy.");
+    using GetPlugin = ITMPlugin* (__cdecl*)();
+    auto getPlugin = reinterpret_cast<GetPlugin>(GetProcAddress(library, "TMPluginGetInstance"));
+    ITMPlugin* plugin = getPlugin ? getPlugin() : nullptr;
+    if (!plugin || plugin->GetAPIVersion() != 7) { FreeLibrary(library); fail(L"Isolated click-test plugin did not expose ABI version 7."); }
+    TestTrafficMonitor host;
+    plugin->OnInitialize(&host);
+    IPluginItem* agent = nullptr;
+    for (int i = 0; i < 8; ++i) {
+        IPluginItem* item = plugin->GetItem(i);
+        if (!item) break;
+        if (equal_id(item->GetItemId(), L"bm_agents_status")) agent = item;
+    }
+    if (!agent) { FreeLibrary(library); fail(L"Isolated plugin did not expose the combined agent item."); }
+    if (agent->OnMouseEvent(IPluginItem::MT_LCLICKED, 0, 0, hwnd, 0) ||
+        agent->OnMouseEvent(IPluginItem::MT_RCLICKED, 0, 0, hwnd, IPluginItem::MF_TASKBAR_WND)) {
+        FreeLibrary(library); fail(L"The isolated plugin intercepted a non-taskbar or context click.");
+    }
+    if (!agent->OnMouseEvent(IPluginItem::MT_LCLICKED, g_test.agentLeft + 8,
+        g_test.agentTop + 16, hwnd, IPluginItem::MF_TASKBAR_WND)) {
+        FreeLibrary(library); fail(L"The agent item did not handle a taskbar left click.");
+    }
+    if (!FreeLibrary(library)) fail(L"Could not unload the isolated click-test plugin copy.");
 }
 
 void nudge_cursor_inside_agent(HWND hwnd) {
@@ -579,7 +603,7 @@ void close_options_window() {
     if (hwnd) SendMessageW(hwnd, WM_CLOSE, 0, 0);
 }
 
-int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
+int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickDllPath) {
     g_bitmapPath = bitmapPath ? bitmapPath : L"";
     HMODULE library = LoadLibraryExW(dllPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!library) {
@@ -654,6 +678,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
         fail(L"The native popup was not sized to its rounded agent content.");
     }
     click_agent_item(window);
+    if (clickDllPath) click_agent_item_without_companion(clickDllPath, window);
     plugin->DataRequired();
     move_into_popup();
     const ULONGLONG frameDeadline = GetTickCount64() + 1800;
@@ -716,9 +741,9 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 4 || wcscmp(argv[2], L"--bitmap") != 0) {
-        std::fwprintf(stderr, L"Usage: TrafficMonitorNativeAbi.exe <path-to-BetterMonitorAgents.dll> --bitmap <output-bmp>\n");
+    if ((argc != 4 && argc != 6) || wcscmp(argv[2], L"--bitmap") != 0 || (argc == 6 && wcscmp(argv[4], L"--click-dll") != 0)) {
+        std::fwprintf(stderr, L"Usage: TrafficMonitorNativeAbi.exe <path-to-BetterMonitorAgents.dll> --bitmap <output-bmp> [--click-dll <isolated-DLL-copy>]\n");
         return 2;
     }
-    return run(argv[1], argv[3]);
+    return run(argv[1], argv[3], argc == 6 ? argv[5] : nullptr);
 }

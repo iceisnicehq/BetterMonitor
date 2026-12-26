@@ -1,7 +1,7 @@
 # Compile and validate the TrafficMonitor x64 plugin using the installed MSVC.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'dist/v0.13.0',
+    [string]$OutputDirectory = 'dist/v0.14.0',
     [switch]$Temperatures,
     [switch]$Test
 )
@@ -57,7 +57,7 @@ $compilerArgs = @(
 $compilerArgs += $sources | ForEach-Object { $_.FullName }
 $compilerArgs += @(
     '/link', '/MACHINE:X64', "/IMPLIB:$objDir\$pluginName.lib",
-    'user32.lib', 'gdi32.lib', 'msimg32.lib', 'ole32.lib'
+    'user32.lib', 'gdi32.lib', 'msimg32.lib', 'ole32.lib', 'oleaut32.lib', 'shell32.lib', 'uuid.lib'
 )
 & cl.exe @compilerArgs
 if ($LASTEXITCODE) { throw 'MSVC plugin compilation failed.' }
@@ -66,6 +66,7 @@ $headers = & dumpbin.exe /headers $dll | Out-String
 if ($headers -notmatch '8664 machine \(x64\)') { throw 'The produced plugin is not an x64 DLL.' }
 $exports = & dumpbin.exe /exports $dll | Out-String
 if ($exports -notmatch '(?m)\bTMPluginGetInstance\b') { throw 'The plugin does not export TMPluginGetInstance.' }
+if (!$Temperatures -and $exports -notmatch '(?m)\bBMOpenDot\b') { throw 'The plugin does not export the normal-user Dot launcher.' }
 $dependencies = & dumpbin.exe /dependents $dll | Out-String
 if ($dependencies -match '(?im)\b(?:VCRUNTIME|MSVCP|CONCRT)[^\s]*\.dll\b') {
     throw 'The plugin imports a Visual C++ runtime DLL despite the required /MT build.'

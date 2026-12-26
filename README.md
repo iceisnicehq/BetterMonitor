@@ -1,6 +1,6 @@
 # BetterMonitor Agents for TrafficMonitor
 
-TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native **Agent status** item with a quota ring, the percentage remaining and the number of active agents. Hover over the item to see usage details. The taskbar item draws directly onto TrafficMonitor's surface and follows its font and text color.
+TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native **Agent status** item with a quota ring, the percentage remaining and the number of active agents. Hover to check usage. Click the pet to message or call your ChatGPT Dot. The taskbar item draws directly onto TrafficMonitor's surface and follows its font and text color.
 
 ## Download
 
@@ -9,7 +9,7 @@ TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native *
 | You already have TrafficMonitor and want to keep your setup | [Plugin only](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-TrafficMonitor-x64.zip) |
 | You want a ready-to-run copy with the taskbar layout configured | [TrafficMonitor with the plugin](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-win-x64.zip) |
 
-Both downloads include the same plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
+Both downloads include the same plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. The Dot conversation and voice controls also need the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is already present on most Windows 11 installations. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
 
 The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 runtime. If Windows reports a missing runtime DLL, install the x64 package. [Download the Microsoft runtime](https://aka.ms/vc14/vc_redist.x64.exe)
 
@@ -18,7 +18,7 @@ The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 r
 **Existing TrafficMonitor V1.86 x64 (standard or Lite)**
 
 1. From TrafficMonitor's tray menu, choose **Exit**.
-2. Extract **BetterMonitor-TrafficMonitor-x64.zip**. Copy its **plugins** folder into the folder containing your existing **TrafficMonitor.exe**. Merge folders and replace older BetterMonitor files if prompted. The DLL should end up at `plugins\BetterMonitorAgents.dll`, with its two helper executables in `plugins\BetterMonitor\`.
+2. Extract **BetterMonitor-TrafficMonitor-x64.zip**. Copy its **plugins** folder into the folder containing your existing **TrafficMonitor.exe**. Merge folders and replace older BetterMonitor files if prompted. The DLL should end up at `plugins\BetterMonitorAgents.dll`, with the helper executables, WebView2 DLLs and terms together in `plugins\BetterMonitor\`. Leave any existing temperature plugin and INI files in place.
 3. Start **TrafficMonitor.exe**. In the taskbar window's **Display settings**, enable **Agent status** and place it after the system readings. The separate quota and count items are also available if you prefer a different arrangement.
 
 **New portable copy**
@@ -45,7 +45,7 @@ Click **Test** to send a sample without changing your allowance or consuming the
 
 ## Custom agent icons
 
-Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The plugin reads a local file you select. It has no connection to your ChatGPT avatar. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
+Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The taskbar pet uses your local files. The Dot panel can show the animation from your ChatGPT account independently. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
 
 - Keep your file in a permanent local folder. With **Reload icon when source files change** enabled, replacing it at the same path updates the taskbar automatically. Clear both paths and save to restore the built-in Codex mark.
 - Set size to **0** for automatic sizing. In two-row Agent status, the built-in mark’s ring extends one pixel above and below the text when space allows. Custom pets use a larger ring inside the same slot. TrafficMonitor limits the icon to the available row height. You can hide the quota ring, change animation speed and pick the glow color, intensity and radius. The live **Activity preview** shows the working icon at two sizes with a sample 85% allowance. It reacts before you save and works even when no agent is running. The halo uses up to 4 DIP of available space on either side. Use 4 DIP for both side padding and the icon-to-text gap to see its full width. Set intensity to zero to disable just the glow.
@@ -142,15 +142,31 @@ On Windows 11, **Settings related to Windows11 → Window horizontal offset** le
 
 TrafficMonitor controls the taskbar window's placement, size and notification icon. Use its tray **Exit** command to close the application. Remove the plugin by quitting TrafficMonitor and deleting only `plugins\BetterMonitorAgents.dll` and `plugins\BetterMonitor\`.
 
-## Agent click and hover
+## Talk to your Dot
+
+Click **Agent status**, the quota, or the count. The compact panel opens over the pet. Use **Ctrl + Alt + .** to toggle it when the shortcut is available. Right-click still opens TrafficMonitor’s menu.
+
+1. On first use, select the expand icon and sign in to [ChatGPT Dot](https://chatgpt.com/dots) inside the panel. Select **Back to Dot** if you land on a different page. Your ChatGPT account needs access to [Dots](https://learn.chatgpt.com/docs/dots/channels).
+2. Type in the compact panel. Press **Enter** to send or **Shift + Enter** for a new line. Select **+** for attachments or the microphone for dictation. The conversation remains available if a site control changes or if a web draft needs your attention.
+3. Hide the conversation with **Esc**, **×**, or a second click on the taskbar item. Three animated dots show a pending reply. Select the reply preview to reopen the conversation. To keep message text off your desktop, disable **Show reply text above the taskbar**.
+4. Use the phone to start a voice call. Approve microphone access in the panel if prompted. Hiding the panel keeps the call running. The floating call bar shows elapsed time and has mute and hang-up controls. Select the timer to return. **Use the red handset to end the call.** Exiting TrafficMonitor also closes the session.
+5. The chart button keeps the usage view beside Dot when space permits. You can still hover for usage with Dot closed.
+
+Open **Plug-in Manage → BetterMonitor → Options → Dot panel** to choose the starting size, avatar, reply privacy, shortcut, transparency and blur. Turn off **Use ChatGPT’s Dot avatar when available** for your local animation in the compact view. The allowance ring and local GIF playlists stay independent of the conversation.
+
+### Memory and privacy
+
+The compact view uses WPF. Opening it alone does not load a browser with the default settings. A nonempty draft can start warming the embedded conversation. Calls, attachments, dictation and expanded chat use the signed-in ChatGPT site in a separate, normal-user WebView2 process. There is no API key to configure. The site controls availability, call limits and network access. Changes to its layout or language can affect compact controls and reply detection. If a button is unavailable, expand the conversation and use ChatGPT’s own controls.
+
+An idle, dismissed web session exits after a short grace period. A call, an unfinished reply or an unsent draft can keep resources in use. The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A separate `DotAppearance.json` holds the display name and small idle animation frames for the native view. The plugin does not put chat contents, audio, account links or credentials into the taskbar’s shared memory. Reply previews are transient. To remove the local session and avatar, exit TrafficMonitor and delete those two items only. Leave `settings.json` in place to keep your preferences.
+
+## Agent hover
 
 ![Codex popup with sample quota and scrollable active chats](docs/images/codex-popup.png)
 
-Single-click the agent icon, quota or count to open the registered ChatGPT desktop app on Windows. If the ChatGPT package is unavailable, the click keeps the usage panel shortcut. Right-click still opens TrafficMonitor’s menu.
+Move onto the usage panel to read and scroll. Move away from both the panel and the item to close it. The quota ring changes from green through amber to red. The working glow, sweep and hover delay are adjustable.
 
-Hover over the agent icon to open the dark, rounded usage panel. Move onto the panel to read or scroll. Move away from both the panel and the item to close it. Plugin options control background translucency, animation and hover delay. The quota ring changes from green through amber to red as the remaining allowance falls. A violet glow pulses around the icon while a chat is working.
-
-Open **Plug-in Manage → BetterMonitor → Options** in TrafficMonitor. Enable **Frosted glass** and adjust **Transparency** (0–85%) and **Blur strength** (0–60 DIP). Save and reopen the popup. Higher transparency shows more of the desktop. Higher blur softens more detail. The effect uses an in-memory image of the area directly behind the popup when it opens. The image stays fixed during that hover and is released on close. Windows transparency and high-contrast settings take precedence.
+Enable **Frosted glass** in the plugin options. The usage panel and Dot have separate transparency and blur controls. Higher transparency shows more of the desktop. Higher blur softens more detail. The effect uses an in-memory sample of the area behind the window when it opens. The blurred sample stays fixed until dismissal. Dot blends it with the live background and animates the transition. No desktop image is written to disk.
 
 Codex is the default provider. Scroll inside **Active chats** to see longer lists. The allowance, reset time and chat count stay visible. Other providers appear during active work if you have enabled them. To show recorded usage from an idle provider, turn on **Include usage from idle providers** in the plugin options. This also covers providers whose local files report usage after a session closes.
 
@@ -174,17 +190,19 @@ The host can store its settings beside its executable in a writable portable ins
 
 ## Build on Windows
 
-Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The plugin links its C++ runtime statically. The helper uses the .NET Framework compiler and WPF libraries supplied with Windows.
+Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The plugin links its C++ runtime statically. The helper uses the .NET Framework compiler and WPF libraries supplied with Windows. The build downloads the pinned Microsoft.Web.WebView2 SDK from NuGet and checks its SHA-256 before extraction.
 
 ```powershell
 .\build.ps1 -Test
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.13.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.13.0/BetterMonitor-win-x64.zip
+.\tools\test-dot.ps1
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.14.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.14.0/BetterMonitor-win-x64.zip
 ```
 
-The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.
+`test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.
 
 ## Credits
 
 * **TrafficMonitor** by Zhong Yang supplies the application, taskbar UI, system monitoring, alerts and plugin ABI. The bundled host is the upstream release. Its original license is included. [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) · [V1.86 release](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86)
+* [**ChatGPT Dot Orb**](https://github.com/canyrtcn/chatgpt-dot-orb) by canyrtcn and contributors informed the isolated web session and voice controls. [OpenAI’s Dot channels guide](https://learn.chatgpt.com/docs/dots/channels) describes the menu bar interaction that inspired this Windows panel.
 * **Vorssaint Utils** informed local agent detection and the popup's allowance and live-chat layout. **CodeNotch** inspired the remaining-allowance ring. [Vorssaint's agent view](https://github.com/vorssaint/vorssaint-utils/blob/fe2010cc7c76bad6fcaab035b37355da989f7553/Sources/Vorssaint/UI/Notch/NotchAgentsView.swift) · [CodeNotch](https://github.com/vinzdg/codenotch)
 * **LobeHub Icons** supplied the Codex artwork. **Simple Icons** supplied the OpenAI mark used by the legacy standalone UI. **ClaudeUsageTray** documented Claude Desktop's Windows history locations. [Codex artwork](https://lobehub.com/icons/codex) · [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) · [Licenses](NOTICE.md)

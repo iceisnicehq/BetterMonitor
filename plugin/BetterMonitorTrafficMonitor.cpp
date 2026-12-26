@@ -46,10 +46,12 @@ struct SharedState {
     LONG quotaLeft, quotaTop, quotaRight, quotaBottom; // 32..47
     volatile LONG quotaStamp;          // 48
     volatile LONG lowQuotaPercent;    // 52, percent remaining
-    std::uint8_t reserved2[8];         // 56..63
+    volatile LONG panelState;         // 56, bit 0 panel open, bit 1 voice in call
+    volatile LONG petCenterX;         // 60, client coordinate of the painted ring
     LONG activeLeft, activeTop, activeRight, activeBottom; // 64..79
     volatile LONG activeStamp;         // 80
-    std::uint8_t reserved3[12];        // 84..95
+    std::uint8_t reserved3[4];         // 84..87
+    volatile LONG64 clickWindow;      // 88, actual taskbar HWND for the click
     volatile LONG primaryRemaining;    // 96, -1 unknown
     volatile LONG activeCount;         // 100, -1 unknown
     volatile LONG paddingDips;         // 104
@@ -65,6 +67,8 @@ static_assert(offsetof(SharedState, shutdown) == 8 && offsetof(SharedState, opti
 static_assert(offsetof(SharedState, quotaLeft) == 32 && offsetof(SharedState, quotaStamp) == 48, "quota rect ABI changed");
 static_assert(offsetof(SharedState, activeLeft) == 64 && offsetof(SharedState, activeStamp) == 80, "active rect ABI changed");
 static_assert(offsetof(SharedState, lowQuotaPercent) == 52, "quota threshold ABI changed");
+static_assert(offsetof(SharedState, petCenterX) == 60 && offsetof(SharedState, clickWindow) == 88, "anchor ABI changed");
+static_assert(offsetof(SharedState, panelState) == 56, "panel state ABI changed");
 static_assert(offsetof(SharedState, primaryRemaining) == 96 && offsetof(SharedState, animations) == 116, "companion settings ABI changed");
 
 std::atomic<bool> g_stop{false};
@@ -245,7 +249,7 @@ public:
         case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.13.0";
+        case TMI_VERSION: return L"0.14.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -331,9 +335,12 @@ public:
     int remaining() const { return read_value(96); }
     int active_count() const { return read_value(100); }
     void draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode);
-    int click() {
+    int click(void* hwnd) {
         ensure_mapping();
-        if (state_) InterlockedIncrement(&state_->clickRequests);
+        if (state_) {
+            InterlockedExchange64(&state_->clickWindow, reinterpret_cast<LONG64>(hwnd));
+            InterlockedIncrement(&state_->clickRequests);
+        }
         poll_and_start_helper();
         return 1;
     }
@@ -426,8 +433,8 @@ const wchar_t* Item::GetItemName() const {
     return L"Agent status";
 }
 int Item::GetItemWidthEx(void* hdc) const { return owner_.width(static_cast<HDC>(hdc), kind_); }
-int Item::OnMouseEvent(MouseEventType type, int, int, void*, int flags) {
-    return type == MT_LCLICKED && (flags & MF_TASKBAR_WND) ? owner_.click() : 0;
+int Item::OnMouseEvent(MouseEventType type, int, int, void* hwnd, int flags) {
+    return type == MT_LCLICKED && (flags & MF_TASKBAR_WND) ? owner_.click(hwnd) : 0;
 }
 void Item::DrawItem(void* hdc, int x, int y, int w, int h, bool darkMode) {
     owner_.draw(*this, static_cast<HDC>(hdc), x, y, w, h, darkMode);
@@ -496,6 +503,7 @@ struct CachedGlyph {
     bool animated{};
     int frame{};
     LONG sequence{};
+    LONG panelState{};
     int dpi{};
     HBITMAP bitmap{};
     HDC dc{};
@@ -519,7 +527,7 @@ int animation_frame(ULONGLONG ticks, LONG speed) {
 }
 
 void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hueColor,
-                  COLORREF markColor, bool animated, const IconFrame& icon, int dpi, int frame, int inkDiameter = 0, int gutter = 0) {
+                  COLORREF markColor, bool animated, const IconFrame& icon, int dpi, int frame, int inkDiameter = 0, int gutter = 0, LONG panelState = 0) {
     constexpr int scale = 4;
     const int samples = scale * scale;
     const int side = diameter * scale;
@@ -571,6 +579,15 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double cursorY = gy + 2.3 * scale * glyphScale;
     const double glyphStroke = std::max(2.6, diameter * scale * 0.10);
     const double tau = 2.0 * 3.14159265358979323846;
+    const bool panelOpen = (panelState & 1) != 0;
+    const bool inCall = (panelState & 2) != 0;
+    const double chevronHalfWidth = markSize * scale * 0.26;
+    const double chevronTop = center - markSize * scale * 0.12;
+    const double chevronBottom = center + markSize * scale * 0.12;
+    const double chevronStroke = std::max(2.4, diameter * scale * 0.075);
+    const double liveX = center + markSize * scale * 0.34;
+    const double liveY = center - markSize * scale * 0.34;
+    const double liveRadius = std::max(3.2, diameter * scale / 32.0 * 1.15);
 
     for (int py = 0; py < diameter; ++py) {
         for (int px = 0; px < width; ++px) {
@@ -627,7 +644,15 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                 }
                 double logoAlpha = 0;
                 Rgb logoColor = mix(baseLogo, glow, strength * (0.10 + 0.32 * pulse));
-                if (icon.custom) {
+                if (panelOpen) {
+                    const double chevronDistance = std::min(
+                        segment_distance(x, y, center - chevronHalfWidth, chevronTop, center, chevronBottom),
+                        segment_distance(x, y, center, chevronBottom, center + chevronHalfWidth, chevronTop));
+                    const double edge = std::clamp(chevronStroke / 2.0 + scale * 0.45 + 0.5 - chevronDistance, 0.0, 1.0);
+                    const double white = std::clamp(chevronStroke / 2.0 + 0.5 - chevronDistance, 0.0, 1.0);
+                    logoAlpha = edge;
+                    logoColor = mix({24, 26, 32}, {255,255,255}, white);
+                } else if (icon.custom) {
                     const int u = static_cast<int>(std::floor((x - markLeft) * 64 / (markSize * scale)));
                     const int v = static_cast<int>(std::floor((y - markTop) * 64 / (markSize * scale)));
                     if (u >= 0 && u < 64 && v >= 0 && v < 64) {
@@ -682,10 +707,28 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                 const double overlap = alpha * logoAlpha;
                 const double petWeight = logoAlpha - overlap * ringFront;
                 const double baseWeight = alpha - overlap * (1.0 - ringFront);
-                ar += logoColor.r * petWeight + color.r * baseWeight;
-                ag += logoColor.g * petWeight + color.g * baseWeight;
-                ab += logoColor.b * petWeight + color.b * baseWeight;
-                aa += petWeight + baseWeight;
+                double sampleR = logoColor.r * petWeight + color.r * baseWeight;
+                double sampleG = logoColor.g * petWeight + color.g * baseWeight;
+                double sampleB = logoColor.b * petWeight + color.b * baseWeight;
+                double sampleA = petWeight + baseWeight;
+                if (inCall) {
+                    const double liveDistance = std::hypot(x - liveX, y - liveY);
+                    const double outline = std::clamp(liveRadius + scale * 0.55 + 0.5 - liveDistance, 0.0, 1.0);
+                    const double dot = std::clamp(liveRadius + 0.5 - liveDistance, 0.0, 1.0);
+                    const Rgb outlineColor{16, 16, 20}, liveColor{48, 224, 112};
+                    sampleR = outlineColor.r * outline + sampleR * (1.0 - outline);
+                    sampleG = outlineColor.g * outline + sampleG * (1.0 - outline);
+                    sampleB = outlineColor.b * outline + sampleB * (1.0 - outline);
+                    sampleA = outline + sampleA * (1.0 - outline);
+                    sampleR = liveColor.r * dot + sampleR * (1.0 - dot);
+                    sampleG = liveColor.g * dot + sampleG * (1.0 - dot);
+                    sampleB = liveColor.b * dot + sampleB * (1.0 - dot);
+                    sampleA = dot + sampleA * (1.0 - dot);
+                }
+                ar += sampleR;
+                ag += sampleG;
+                ab += sampleB;
+                aa += sampleA;
             }
             const double a = aa / samples;
             if (a <= 0) continue;
@@ -719,6 +762,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         }
     }
     const int frame = animated ? animation_frame(ticks, icon.speed) : 0;
+    const LONG panelState = state ? InterlockedCompareExchange(&state->panelState, 0, 0) & 3 : 0;
     // Width is derived from existing cache keys. Only the glow reaches
     // into the gutters. The pet and quota ring keep their original size.
     const int gutter = animated && icon.intensity > 0 ? MulDiv(4, dpi, 96) : 0;
@@ -727,7 +771,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
     for (auto& entry : cache.entries) {
         if (entry.diameter == diameter && entry.inkDiameter == inkDiameter && entry.percent == percent &&
             entry.hueColor == hueColor && entry.markColor == markColor &&
-            entry.animated == animated && entry.frame == frame && entry.sequence == sequence && entry.dpi == dpi) {
+            entry.animated == animated && entry.frame == frame && entry.sequence == sequence && entry.panelState == panelState && entry.dpi == dpi) {
             entry.used = cache.clock;
             BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
             AlphaBlend(dc, left - gutter, top, width, diameter, entry.dc, 0, 0, width, diameter, blend);
@@ -735,7 +779,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         }
     }
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * diameter);
-    render_glyph(pixels.data(), diameter, percent, hueColor, markColor, animated, icon, dpi, frame, inkDiameter, gutter);
+    render_glyph(pixels.data(), diameter, percent, hueColor, markColor, animated, icon, dpi, frame, inkDiameter, gutter, panelState);
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -755,7 +799,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         auto oldest = std::min_element(cache.entries.begin(), cache.entries.end(), [](const CachedGlyph& a, const CachedGlyph& b) { return a.used < b.used; });
         if (oldest != cache.entries.end()) { DeleteDC(oldest->dc); DeleteObject(oldest->bitmap); cache.entries.erase(oldest); }
     }
-    cache.entries.push_back({diameter, inkDiameter, percent, hueColor, markColor, animated, frame, sequence, dpi, bitmap, memoryDc, cache.clock});
+    cache.entries.push_back({diameter, inkDiameter, percent, hueColor, markColor, animated, frame, sequence, panelState, dpi, bitmap, memoryDc, cache.clock});
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     AlphaBlend(dc, left - gutter, top, width, diameter, memoryDc, 0, 0, width, diameter, blend);
     (void)old;
@@ -867,6 +911,8 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int diameter = cached_ring_diameter(dc, h, item.kind_ == ItemKind::Status ? 36 : 20);
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
+        if (state_ && taskbarPaint_.load(std::memory_order_relaxed))
+            InterlockedExchange(&state_->petCenterX, ringCx);
         const int threshold = setting(52, 1, 99, 15);
         const int percent = remaining();
         const int knownPercent = percent < 0 ? -1 : std::clamp(percent, 0, 100);

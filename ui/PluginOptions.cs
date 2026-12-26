@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -20,9 +20,10 @@ namespace BetterMonitor
         private readonly Dictionary<string, TextBox> _roots = new Dictionary<string, TextBox>();
         private TextBox _padding, _gap, _font, _delay;
         private readonly CheckBox _animations, _glass, _idleUsage;
-        private readonly Slider _transparency, _blur;
+        private readonly Slider _transparency, _blur, _dotTransparency, _dotBlur;
         private readonly CheckBox _refreshLimits, _notifyLowQuota;
         private readonly Slider _lowQuota;
+        private readonly CheckBox _dotExpanded, _dotAvatar, _dotShortcut, _dotPreview;
         internal event Action<int> TestQuotaAlert;
         private TextBox _iconPath, _workingIconPath, _glowColor, _iconSize;
         private Slider _glowIntensity, _glowRadius, _iconSpeed;
@@ -67,6 +68,15 @@ namespace BetterMonitor
             content.Children.Add(alertRow);
             var help = Label("One notification per reset period. The percentage turns red below the threshold.", 12, false);
             help.Margin = new Thickness(0, 5, 0, 16); content.Children.Add(help);
+            content.Children.Add(Label("Dot panel", 16, true));
+            _dotExpanded = IconCheck(content, "Open with a larger conversation", _draft.DotExpanded);
+            _dotAvatar = IconCheck(content, "Use ChatGPT’s Dot avatar when available", _draft.DotUseAvatar);
+            _dotPreview = IconCheck(content, "Show reply text above the taskbar", _draft.DotReplyPreview);
+            _dotShortcut = IconCheck(content, "Toggle Dot with Ctrl + Alt + .", _draft.DotShortcut);
+            _dotTransparency = AddSlider(content, "Dot transparency", _draft.DotTransparencyPercent, 85, "%");
+            _dotBlur = AddSlider(content, "Dot blur strength", _draft.DotBlurRadius, 60, " DIP");
+            var note = Label("Click your taskbar pet for Dot. Hover for allowance and activity. The panel uses a separate ChatGPT sign-in.", 12, false);
+            note.Margin = new Thickness(0, 3, 0, 12); content.Children.Add(note);
             content.Children.Add(Label("Agent display", 17, true));
             _padding = AddNumber(content, "Side padding (DIP)", _draft.PluginAgentPadding, "0", "24");
             _gap = AddNumber(content, "Space between icon and text (DIP)", _draft.PluginAgentGap, "0", "24");
@@ -77,9 +87,12 @@ namespace BetterMonitor
             content.Children.Add(_animations);
             content.Children.Add(_glass);
             var glassSettings = new StackPanel { IsEnabled = _draft.PluginGlass };
-            _transparency = AddSlider(glassSettings, "Transparency", _draft.PluginTransparencyPercent, 85, "%");
-            _blur = AddSlider(glassSettings, "Blur strength", _draft.PluginBlurRadius, 60, " DIP");
-            _glass.Click += delegate { glassSettings.IsEnabled = _glass.IsChecked == true; };
+            _transparency = AddSlider(glassSettings, "Usage transparency", _draft.PluginTransparencyPercent, 85, "%");
+            _blur = AddSlider(glassSettings, "Usage blur strength", _draft.PluginBlurRadius, 60, " DIP");
+            _dotTransparency.IsEnabled = _dotBlur.IsEnabled = _draft.PluginGlass;
+            _glass.Click += delegate {
+                _dotTransparency.IsEnabled = _dotBlur.IsEnabled = glassSettings.IsEnabled = _glass.IsChecked == true;
+            };
             content.Children.Add(glassSettings);
             AddIconOptions(content);
             content.Children.Add(Label("Providers", 14, true));
@@ -298,6 +311,12 @@ namespace BetterMonitor
             if (_validating) return;
             try {
                 _draft.PluginAgentPadding = Number(_padding); _draft.PluginAgentGap = Number(_gap); _draft.PluginFontSizePt = Number(_font); _draft.HoverDelayMs = Number(_delay);
+                _draft.DotExpanded = _dotExpanded.IsChecked == true;
+                _draft.DotUseAvatar = _dotAvatar.IsChecked == true;
+                _draft.DotReplyPreview = _dotPreview.IsChecked == true;
+                _draft.DotTransparencyPercent = (int)_dotTransparency.Value;
+                _draft.DotBlurRadius = (int)_dotBlur.Value;
+                _draft.DotShortcut = _dotShortcut.IsChecked == true;
                 _draft.LowQuotaPercent = (int)_lowQuota.Value;
                 _draft.NotifyLowQuota = _notifyLowQuota.IsChecked == true;
                 _draft.Animations = _animations.IsChecked == true;

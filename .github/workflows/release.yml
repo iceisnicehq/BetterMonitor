@@ -86,7 +86,12 @@ jobs:
           $reported = & "$pluginDir/BetterMonitor/bettermonitor-engine.exe" --version
           if ($LASTEXITCODE -ne 0 -or $reported -ne "bettermonitor-engine $version") { throw 'Collector version mismatch' }
           Expand-Archive -LiteralPath $addon -DestinationPath "$check/addon"
-          foreach ($file in 'BetterMonitorAgents.dll','BetterMonitor/BetterMonitor.exe','BetterMonitor/bettermonitor-engine.exe') {
+          $components = @(
+            'BetterMonitorAgents.dll','BetterMonitor/BetterMonitor.exe','BetterMonitor/bettermonitor-engine.exe',
+            'BetterMonitor/Microsoft.Web.WebView2.Core.dll','BetterMonitor/Microsoft.Web.WebView2.Wpf.dll',
+            'BetterMonitor/WebView2Loader.dll','BetterMonitor/WebView2-LICENSE.txt','BetterMonitor/WebView2-NOTICE.txt'
+          )
+          foreach ($file in $components) {
             if ((Get-FileHash "$pluginDir/$file").Hash -ne (Get-FileHash "$check/addon/plugins/$file").Hash) { throw "Package mismatch: $file" }
           }
           foreach ($asset in $archive,$addon) {

@@ -2,3 +2,4 @@
 /dist/
 /artifacts/
 /tools/.cache/
+/.cache/webview2/

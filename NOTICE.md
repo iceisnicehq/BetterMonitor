@@ -10,4 +10,8 @@ The plugin displays the Codex mark from LobeHub Icons, copyright 2023 LobeHub. T
 
 The legacy standalone UI uses the OpenAI mark from Simple Icons 11.15.0 under CC0. [Artwork](https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/openai.svg) · [License](https://github.com/simple-icons/simple-icons/blob/11.15.0/LICENSE.md)
 
+The BetterMonitor helper redistributes Microsoft.Web.WebView2 1.0.3650.58, including the managed Core and WPF assemblies and the x64 WebView2Loader native library. The package is obtained from the official NuGet HTTPS flat-container endpoint. Microsoft's required redistribution notice and license terms are included as **WebView2-NOTICE.txt** and **WebView2-LICENSE.txt** in the release and plugin packages. The WebView2 Runtime is a separate Microsoft component and is not included.
+
+[ChatGPT Dot Orb](https://github.com/canyrtcn/chatgpt-dot-orb) informed the design of the embedded conversation and call controls. Copyright (c) 2026 canyrtcn / ChatGPT Dot Orb Contributors. [Upstream MIT license](https://github.com/canyrtcn/chatgpt-dot-orb/blob/main/LICENSE). BetterMonitor implements its own WPF and WebView2 integration. ChatGPT and Dot are provided by OpenAI.
+
 [CodeNotch](https://github.com/vinzdg/codenotch) inspired the allowance indicator. [Vorssaint Utils](https://github.com/vorssaint/vorssaint-utils) informed the provider integrations and agent dashboard. [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) documented Windows Claude Desktop history locations. BetterMonitor is an independent project.

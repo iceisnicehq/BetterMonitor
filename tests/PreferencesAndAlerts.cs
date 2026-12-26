@@ -66,6 +66,7 @@ internal static class PreferencesAndAlerts
     {
         var fresh = Preferences.Load();
         Require(fresh.Placement == "tray" && !fresh.ShowStrip, "New settings should start in the tray.");
+        Require(!fresh.DotExpanded && fresh.DotUseAvatar && fresh.DotShortcut && fresh.DotReplyPreview && fresh.DotBlurRadius == 44 && fresh.DotTransparencyPercent == 26, "Unexpected default Dot options.");
         Require(fresh.Thresholds["ram"] == 95, "New settings should alert at 95% memory.");
         Require(fresh.PluginGlass && !fresh.PluginShowIdleUsage, "The default popup should use glass and hide idle providers.");
         Require(fresh.IconPath == "" && fresh.WorkingIconPath == "" && fresh.GlowColor == "#7C3AED", "Unexpected default icon source or color.");
@@ -83,6 +84,8 @@ internal static class PreferencesAndAlerts
         fresh.FollowWindowsAnimations = true; fresh.IconAutoReload = false; fresh.Animations = false;
         fresh.Providers = new string[0];
         fresh.Placement = "floating";
+        fresh.DotExpanded = true; fresh.DotUseAvatar = false; fresh.DotShortcut = false; fresh.DotReplyPreview = false;
+        fresh.DotBlurRadius = 37; fresh.DotTransparencyPercent = 20;
         fresh.LockPosition = false;
         fresh.Thresholds["ram"] = 87;
         Require(!fresh.UseSpriteSheet, "Old settings must keep the original source.");
@@ -104,6 +107,7 @@ internal static class PreferencesAndAlerts
         Require(saved.Clone().PluginTransparencyPercent == 51 && saved.Clone().PluginBlurRadius == 0, "Glass settings were lost.");
         Require(!saved.Clone().PluginGlass && saved.Clone().PluginShowIdleUsage, "Popup preferences did not survive loading and cloning.");
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
+        Require(saved.DotExpanded && !saved.DotUseAvatar && !saved.DotShortcut && !saved.DotReplyPreview && saved.DotBlurRadius == 37 && saved.DotTransparencyPercent == 20, "Dot options did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
         var icon = saved.Clone();
         Require(icon.WorkingGifs.Length == 2 && icon.IdleGifs[0] == "wait.gif" && !icon.ShuffleWorking && icon.ShuffleIdle, "GIF list settings lost.");
@@ -125,6 +129,7 @@ internal static class PreferencesAndAlerts
     {
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
+        Require(!migrated.DotExpanded && migrated.DotUseAvatar && migrated.DotShortcut && migrated.DotReplyPreview && migrated.DotBlurRadius == 44 && migrated.DotTransparencyPercent == 26, "Missing Dot option defaults were not applied to legacy settings.");
         Require(migrated.LowQuotaPercent == 15 && migrated.NotifyLowQuota, "Missing default quota warning.");
         Require(migrated.PetLayout == PetLayer.Depth && migrated.PetRingOpacity == 68, "Missing default pet layer.");
         Require(migrated.WorkingMode == WorkingPlayback.Timed && migrated.WorkingPauseMinutes == 3, "Missing quiet playback defaults.");

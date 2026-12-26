@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.13.0'
+    [string]$OutputDirectory = 'dist/v0.14.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +13,9 @@ try {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
     )
     New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+    & (Join-Path $PSScriptRoot 'tools/get-webview2.ps1') -DestinationDirectory $out
+    if ($LASTEXITCODE) { throw 'WebView2 dependency preparation failed.' }
 
     if ($Test) {
         cargo test --locked --target $target
@@ -35,6 +38,11 @@ try {
         '/resource:assets/codex.svg,BetterMonitor.Codex.svg', "/out:$ui"
     )
     $argsCsc += $references | ForEach-Object { "/reference:$(Join-Path $framework $_)" }
+    $argsCsc += @(
+        "/reference:$(Join-Path $out 'Microsoft.Web.WebView2.Core.dll')",
+        "/reference:$(Join-Path $out 'Microsoft.Web.WebView2.Wpf.dll')"
+    )
+    $argsCsc += '/resource:ui/DotSurface.js,BetterMonitor.DotSurface.js'
     $argsCsc += Get-ChildItem -LiteralPath 'ui' -Filter '*.cs' | ForEach-Object { $_.FullName }
     & (Join-Path $framework 'csc.exe') @argsCsc
     if ($LASTEXITCODE) { throw 'Windows UI build failed.' }
@@ -56,6 +64,18 @@ try {
         if ($LASTEXITCODE) { throw 'Settings and alert test build failed.' }
         & $check
         if ($LASTEXITCODE) { throw 'Settings or alert check failed.' }
+        $dotCheck = Join-Path $out 'DotBoundsAndNavigationTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$dotCheck" "/reference:$ui" /reference:System.Drawing.dll tests\DotBoundsAndNavigation.cs
+        if ($LASTEXITCODE) { throw 'Dot test build failed.' }
+        Push-Location $out
+        try { & $dotCheck $ui }
+        finally { Pop-Location }
+        if ($LASTEXITCODE) { throw 'Dot navigation, bounds, or protocol checks failed.' }
+        $appearanceCheck = Join-Path $out 'DotAppearanceCheck.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$appearanceCheck" @wpfReferences ui\DotAppearance.cs tests\DotAppearanceCheck.cs
+        if ($LASTEXITCODE) { throw 'Dot appearance test build failed.' }
+        & $appearanceCheck
+        if ($LASTEXITCODE) { throw 'Dot appearance test failed.' }
     }
 
     Copy-Item -LiteralPath "target/$target/release/bettermonitor-engine.exe" -Destination (Join-Path $out 'bettermonitor-engine.exe') -Force
@@ -79,7 +99,7 @@ try {
         $pluginDir = Join-Path $package 'plugins/BetterMonitor'
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
         $stageCreated = $true
-        Copy-Item -LiteralPath (Join-Path $out 'BetterMonitor.exe'), (Join-Path $out 'bettermonitor-engine.exe') -Destination $pluginDir
+        Copy-Item -LiteralPath (Join-Path $out 'BetterMonitor.exe'), (Join-Path $out 'bettermonitor-engine.exe'), (Join-Path $out 'Microsoft.Web.WebView2.Core.dll'), (Join-Path $out 'Microsoft.Web.WebView2.Wpf.dll'), (Join-Path $out 'WebView2Loader.dll'), (Join-Path $out 'WebView2-LICENSE.txt'), (Join-Path $out 'WebView2-NOTICE.txt') -Destination $pluginDir
         Copy-Item -LiteralPath (Join-Path $out 'plugins/BetterMonitorAgents.dll') -Destination (Join-Path $package 'plugins')
         Copy-Item -LiteralPath (Join-Path $out 'README.md'), (Join-Path $out 'NOTICE.md') -Destination $package
         Copy-Item -LiteralPath 'plugin/vendor/LICENSE' -Destination (Join-Path $package 'LICENSE')

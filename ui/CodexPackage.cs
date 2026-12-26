@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -18,23 +17,6 @@ namespace BetterMonitor
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int GetPackagePathByFullName(string name, ref uint length, StringBuilder path);
-
-        internal static bool OpenChatGpt()
-        {
-            try {
-                if (FindFile(@"app\ChatGPT.exe") == null) return false;
-                // Let the desktop shell activate the registered app at the user's
-                // normal privilege level, even when TrafficMonitor runs elevated.
-                string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                using (Process.Start(new ProcessStartInfo(explorer, @"shell:AppsFolder\" + Family + "!App") {
-                    UseShellExecute = false
-                })) { }
-                return true;
-            } catch (Exception ex) {
-                Trace.WriteLine("ChatGPT activation failed. " + ex.Message);
-                return false;
-            }
-        }
 
         internal static string Find() { return FindFile(@"app\resources\codex.exe"); }
 

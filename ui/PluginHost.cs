@@ -1,4 +1,4 @@
-// Host for the native TrafficMonitor taskbar items. It never creates the standalone strip or a permanent tray icon.
+﻿// Host for the native TrafficMonitor taskbar items. It never creates the standalone strip or a permanent tray icon.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -38,6 +38,10 @@ namespace BetterMonitor
         private Process _engine;
         private Preferences _preferences;
         private PluginOptions _options;
+        private readonly DotChannel _dot = new DotChannel();
+        private HwndSource _shortcut;
+        private bool _shortcutSet, _wasPinned;
+        private System.Drawing.Rectangle _lastDotBounds;
         private readonly QuotaAlerts _quotaAlerts = new QuotaAlerts();
         private bool _disposed, _pointerPopup, _pointerItem, _shown;
         private bool _transitioning;
@@ -85,9 +89,15 @@ namespace BetterMonitor
             _hover = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(Math.Max(1, _preferences.HoverDelayMs)) };
             _hover.Tick += delegate { _hover.Stop(); if (_pointerItem && !_disposed) ShowPopup(false); };
             _leave = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(220) };
-            _leave.Tick += delegate { _leave.Stop(); if (!_pointerPopup && !_pointerItem) HidePopup(); };
+            _leave.Tick += delegate { _leave.Stop(); if (!_pointerPopup && !_pointerItem && !_dot.Usage) HidePopup(); };
             _app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            _dot.LaunchFailed += delegate {
+                _app.Dispatcher.BeginInvoke(new Action(delegate {
+                    if (!_disposed) MessageBox.Show("The Dot panel could not start. Check that Explorer is running and that the full plugin package is installed.", "BetterMonitor");
+                }));
+            };
+            SetShortcut();
             ApplyConfig(); StartEngine(); _poll.Start();
         }
 
@@ -112,6 +122,26 @@ namespace BetterMonitor
                 uint settings = ReadUInt32(12), clicks = ReadUInt32(16);
                 if (settings != _settingsCounter) { ShowOptionsDialog(); _settingsCounter = settings; _access.Write(20, settings); }
                 WriteConfig();
+                _dot.Poll(_preferences, _access);
+                _access.Write(56, (_dot.Open ? 1 : 0) | (_dot.Calling ? 2 : 0));
+                if (_lastDotBounds != _dot.Bounds) {
+                    _lastDotBounds = _dot.Bounds;
+                    if (_shown && _popup.IsVisible && _motionTo == 1) {
+                        var oldBounds = _popupBounds;
+                        PositionPopup();
+                        if (_popupBounds != oldBounds) {
+                            // Exclude the previous window from its own glass
+                            // capture, then reveal it from the new near edge.
+                            _popup.Hide();
+                            ShowPopup(false);
+                        }
+                    }
+                }
+                if (_dot.Usage != _wasPinned) {
+                    _wasPinned = _dot.Usage;
+                    if (_wasPinned) ShowPopup(false);
+                    else if (!_pointerPopup && !_pointerItem) ScheduleLeave();
+                }
                 PopupRect first, second;
                 bool hasFirst = ReadRect(32, 48, out first), hasSecond = ReadRect(64, 80, out second);
                 bool shellTaskbarHit = false; IntPtr shellRoot = IntPtr.Zero;
@@ -138,19 +168,84 @@ namespace BetterMonitor
                 } else {
                     SuppressNativeTooltip(hostWindow, false, overHost);
                     _hover.Stop();
-                    if (!_pointerPopup && _shown) ScheduleLeave();
+                    if (!_pointerPopup && _shown && !_dot.Usage) ScheduleLeave();
                 }
                 if (clicks != _clickCounter) {
                     // The host already hit-tested the click. The pointer can have
                     // left the taskbar by the time this polling tick runs.
                     _clickCounter = clicks;
                     _access.Write(24, clicks);
-                    if (!CodexPackage.OpenChatGpt() && _pointerItem) ShowPopup(false);
+                    if (!_pointerItem && hostWindow != IntPtr.Zero && (hasFirst || hasSecond)) {
+                        _anchor = hasFirst ? screenFirst : screenSecond;
+                        _anchorDpi = GetDpiForWindow(hostWindow);
+                    }
+                    if (_anchorDpi == 0) _anchorDpi = 96;
+                    ToggleDot();
                 }
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion stopped: " + ex.Message); Dispose(); _app.Shutdown(); }
         }
 
-        private bool ReadRect(int offset, int stampOffset, out PopupRect rect)
+        private void ToggleDot()
+        {
+            if (_disposed) return;
+            IntPtr reported = new IntPtr(_access.ReadInt64(88));
+            if (IsValidTaskbar(reported)) _taskbarWindow = reported;
+            if (!IsValidTaskbar(_taskbarWindow)) {
+                // A shortcut can be the first interaction, before any hover.
+                EnumWindows(delegate(IntPtr window, IntPtr unused) {
+                    if (IsValidTaskbar(window)) _taskbarWindow = window;
+                    else {
+                        string kind = WindowClass(window);
+                        if (kind == "Shell_TrayWnd" || kind == "Shell_SecondaryTrayWnd") {
+                            var child = FindTaskbarHostChild(window);
+                            if (child != IntPtr.Zero) _taskbarWindow = child;
+                        }
+                    }
+                    return !IsValidTaskbar(_taskbarWindow);
+                }, IntPtr.Zero);
+            }
+            int center = Int32.MinValue;
+            PopupRect item;
+            if (IsValidTaskbar(_taskbarWindow) && (ReadRect(32,48,out item,true) || ReadRect(64,80,out item,true))) {
+                _anchor = ToScreen(item,_taskbarWindow);
+                _anchorDpi = GetDpiForWindow(_taskbarWindow);
+                var pet = new POINT { X = _access.ReadInt32(60), Y = item.Top };
+                if (pet.X > item.Left && pet.X < item.Right && ClientToScreen(_taskbarWindow,ref pet))
+                    center = pet.X;
+            } else if (_anchor.Right <= _anchor.Left || !IsValidTaskbar(_taskbarWindow)) {
+                POINT point; GetCursorPos(out point);
+                _anchor = new PopupRect { Left = point.X, Top = point.Y, Right = point.X + 1, Bottom = point.Y + 1 };
+                _anchorDpi = 96;
+            }
+            if (_anchorDpi == 0) _anchorDpi = 96;
+            var bounds = System.Drawing.Rectangle.FromLTRB(_anchor.Left, _anchor.Top, _anchor.Right, _anchor.Bottom);
+            _dot.Toggle(bounds, center, (int)_anchorDpi, _preferences, _access);
+        }
+
+        private void SetShortcut()
+        {
+            if (_preferences.DotShortcut == _shortcutSet) return;
+            if (!_preferences.DotShortcut) {
+                UnregisterHotKey(_shortcut.Handle, 1);
+                _shortcutSet = false;
+                return;
+            }
+            if (_shortcut == null) {
+                _shortcut = new HwndSource(new HwndSourceParameters("BetterMonitor shortcut") {
+                    ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0
+                });
+                _shortcut.AddHook(delegate(IntPtr window, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
+                    if (msg == 0x0312 && wp == new IntPtr(1)) {
+                        handled = true;
+                        _app.Dispatcher.BeginInvoke(new Action(ToggleDot));
+                    }
+                    return IntPtr.Zero;
+                });
+            }
+            _shortcutSet = RegisterHotKey(_shortcut.Handle, 1, 0x4003, 0xBE); // Ctrl+Alt+period, no repeat
+        }
+
+        private bool ReadRect(int offset, int stampOffset, out PopupRect rect, bool allowLastDraw = false)
         {
             rect = new PopupRect();
             uint before = ReadUInt32(stampOffset);
@@ -159,7 +254,7 @@ namespace BetterMonitor
             uint after = ReadUInt32(stampOffset);
             uint age = unchecked(GetTickCount() - before);
             int width = w - x, height = h - y;
-            if (before != after || age > 1200 || width <= 0 || height <= 0 || width > 2000 || height > 300) return false;
+            if (before != after || (!allowLastDraw && age > 1200) || width <= 0 || height <= 0 || width > 2000 || height > 300) return false;
             rect = new PopupRect { Left = x, Top = y, Right = w, Bottom = h };
             return true;
         }
@@ -240,6 +335,8 @@ namespace BetterMonitor
             _popup.Width = widthDip; _popup.Height = heightDip; _popup.UpdateLayout();
             int width = (int)Math.Round(widthDip * scale), height = (int)Math.Round(heightDip * scale);
             _popupBounds = ComputePopupBounds(_anchor.Left, _anchor.Top, _anchor.Right, _anchor.Bottom, work, width, height, (int)Math.Round(6 * scale));
+            if (!_dot.Bounds.IsEmpty)
+                _popupBounds = SideBounds(_popupBounds, _dot.Bounds, work, (int)Math.Round(8 * scale));
             _popup.Left = _popupBounds.Left / scale; _popup.Top = _popupBounds.Top / scale;
             IntPtr hwnd = new WindowInteropHelper(_popup).EnsureHandle();
             SetWindowPos(hwnd, HWND_TOPMOST, _popupBounds.Left, _popupBounds.Top, _popupBounds.Width, _popupBounds.Height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -255,6 +352,21 @@ namespace BetterMonitor
             return new System.Drawing.Rectangle(x, y, width, height);
         }
 
+        internal static System.Drawing.Rectangle SideBounds(System.Drawing.Rectangle popup, System.Drawing.Rectangle dot,
+            System.Drawing.Rectangle work, int gap)
+        {
+            int right = dot.Right + gap, left = dot.Left - gap - popup.Width;
+            if (left >= work.Left || right + popup.Width <= work.Right) {
+                popup.X = left >= work.Left ? left : right;
+                popup.Y = Math.Max(work.Top, Math.Min(dot.Bottom - popup.Height, work.Bottom - popup.Height));
+            } else if (dot.Top - gap - popup.Height >= work.Top) {
+                popup.Y = dot.Top - gap - popup.Height;
+            } else if (dot.Bottom + gap + popup.Height <= work.Bottom) {
+                popup.Y = dot.Bottom + gap;
+            }
+            return popup;
+        }
+
         private void HidePopup()
         {
             _hover.Stop(); _leave.Stop();
@@ -268,7 +380,7 @@ namespace BetterMonitor
         {
             if (_motion == target) {
                 StopTransition(); _motionTo = target; ApplyPopupMotion();
-                if (target == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+                if (target == 0 && !_pointerPopup && !_pointerItem && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
                 return;
             }
             _motionFrom = _motion; _motionTo = target; _motionStart = _transitionClock.ElapsedMilliseconds;
@@ -291,13 +403,14 @@ namespace BetterMonitor
             _motion = _motionFrom + (_motionTo - _motionFrom) * t; ApplyPopupMotion();
             if (elapsed < duration) return;
             _motion = _motionTo; StopTransition(); ApplyPopupMotion();
-            if (_motionTo == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+            if (_motionTo == 0 && !_pointerPopup && !_pointerItem && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
         }
 
         private void ApplyPopupMotion()
         {
             _popup.Opacity = _motion;
-            _popover.ContentMotion.Y = 6 * (1 - _motion);
+            _popover.ContentMotion.Y = (!_dot.Bounds.IsEmpty ? 0 : 6) * (1 - _motion);
+            _popover.ContentMotion.X = !_dot.Bounds.IsEmpty ? (_popupBounds.Left > _dot.Bounds.Left ? -14 : 14) * (1 - _motion) : 0;
         }
 
         private void SuppressNativeTooltip(IntPtr host, bool suppress, bool relayHostMouseMove = false)
@@ -363,11 +476,11 @@ namespace BetterMonitor
             if (next == null || _disposed) return;
             Preferences value = next.Clone(); value.Validate(); value.Save();
             bool restart = EngineSettingsChanged(_preferences, value);
-            _preferences = value; _popover.ApplyPreferences(value); _hover.Interval = TimeSpan.FromMilliseconds(Math.Max(1, value.HoverDelayMs));
+            _preferences = value; SetShortcut(); _popover.ApplyPreferences(value); _hover.Interval = TimeSpan.FromMilliseconds(Math.Max(1, value.HoverDelayMs));
             ConfigureNativeGlass();
             if (!AnimationsEnabled && _transitioning) {
                 double target = _motionTo; StopTransition(); _motion = target; ApplyPopupMotion();
-                if (target == 0 && !_pointerPopup && !_pointerItem && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+                if (target == 0 && !_pointerPopup && !_pointerItem && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
             }
             ApplyConfig(); if (restart) { StopEngine(); StartEngine(); }
         }
@@ -605,12 +718,17 @@ namespace BetterMonitor
         {
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
             if (_poll != null) _poll.Stop(); if (_hover != null) _hover.Stop(); if (_leave != null) _leave.Stop(); StopTransition();
+            _dot.Dispose();
+            if (_shortcutSet) UnregisterHotKey(_shortcut.Handle, 1);
+            if (_shortcut != null) _shortcut.Dispose();
             _quotaAlerts.Dispose();
             SuppressNativeTooltip(IntPtr.Zero, false); StopEngine();
             try { ReleasePopupBackdrop(); if (_options != null) _options.Close(); if (_popup != null) _popup.Close(); } catch { }
             if (_access != null) _access.Dispose(); if (_mapping != null) _mapping.Dispose(); if (_parent != null) _parent.Dispose();
         }
 
+        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         private struct PopupRect { public int Left, Top, Right, Bottom; public bool Contains(int x, int y) { return x >= Left && x < Right && y >= Top && y < Bottom; } }
         [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
@@ -626,6 +744,7 @@ namespace BetterMonitor
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
         private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, EnumWindowsProc callback, IntPtr lParam);
         [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, int command);
