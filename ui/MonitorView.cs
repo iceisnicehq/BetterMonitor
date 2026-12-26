@@ -354,7 +354,16 @@ namespace BetterMonitor
         private static string Status(IDictionary<string, object> codex, IDictionary<string, object> primary, double? current)
         { string s = StringOr(codex, "status", ""); if (!String.IsNullOrEmpty(s)) return s; if (!current.HasValue) return "Usage unknown"; return "Allowance available"; }
         private static string ResetText(double? unix) { if (!unix.HasValue) return "time unknown"; try { return DateTimeOffset.FromUnixTimeSeconds((long)unix.Value).ToLocalTime().ToString("ddd, MMM d · HH:mm", CultureInfo.CurrentCulture); } catch { return "time unknown"; } }
-        private static string Countdown(double? unix) { if (!unix.HasValue) return "countdown unknown"; double minutes = (unix.Value - DateTimeOffset.UtcNow.ToUnixTimeSeconds()) / 60.0; if (minutes <= 0) return "expired"; TimeSpan t = TimeSpan.FromMinutes(minutes); return t.TotalDays >= 1 ? "in " + (int)t.TotalDays + "d " + t.Hours + "h" : "in " + (int)t.TotalHours + "h " + t.Minutes + "m"; }
+        private static string Countdown(double? unix)
+        {
+            if (!unix.HasValue || Double.IsNaN(unix.Value) || Double.IsInfinity(unix.Value) ||
+                unix.Value < -62135596800.0 || unix.Value > 253402300799.0) return "countdown unknown";
+            double minutes = (unix.Value - DateTimeOffset.UtcNow.ToUnixTimeSeconds()) / 60.0;
+            if (minutes <= 0) return "expired";
+            if (minutes > TimeSpan.MaxValue.TotalMinutes) return "countdown unknown";
+            TimeSpan t = TimeSpan.FromMinutes(minutes);
+            return t.TotalDays >= 1 ? "in " + (int)t.TotalDays + "d " + t.Hours + "h" : "in " + (int)t.TotalHours + "h " + t.Minutes + "m";
+        }
 
         private sealed class Ring : FrameworkElement
         {

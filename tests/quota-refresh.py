@@ -49,6 +49,26 @@ def read_frames(process, frames):
         pass
 
 
+def same_second(engine, root):
+    """One reading for the ring, the last graph point and today's usage."""
+    now = int(time.time())
+    midnight = int(dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+    ts = max(now - 3, midnight)
+    reset = now + 86400
+    for order in [(0.1, 0.9), (0.9, 0.1)]:
+        home = root / ("forward" if order[0] < order[1] else "reverse")
+        sessions = home / "sessions"
+        sessions.mkdir(parents=True)
+        append_jsonl(sessions / "turn.jsonl", quota(midnight - 60, 10, reset),
+                     *(quota(ts + n, 11 if n < .5 else 14, reset) for n in order))
+        env = dict(os.environ, CODEX_HOME=str(home), BETTERMONITOR_CODEX_ROOT=str(home),
+                   BETTERMONITOR_PROVIDERS="codex")
+        data = json.loads(subprocess.check_output([engine, "--once"], env=env, timeout=30))["codex"]
+        observed = (data["primary"]["used_pct"], data["history"][-1]["remaining"],
+                    data["used_today_pct"], data["observed_at"])
+        assert observed == (14, 86, 4, ts), (order, observed)
+
+
 def test(engine, root):
     now = int(time.time())
     codex_home = root / "codex"
@@ -196,5 +216,6 @@ def test(engine, root):
 if __name__ == "__main__":
     executable = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/bettermonitor-engine.exe").resolve()
     with tempfile.TemporaryDirectory(prefix="bettermonitor-quota-refresh-") as temp:
+        same_second(executable, Path(temp))
         test(executable, Path(temp))
     print("Codex quota refresh stream regression passed.")

@@ -1,5 +1,7 @@
 # Credits and licenses
 
+The Windows collector uses [unicode-normalization](https://crates.io/crates/unicode-normalization) and [tinyvec](https://crates.io/crates/tinyvec) to compare chat titles before display. The agent packages include their MIT and Unicode notices in `LICENSE-Normalization.txt`.
+
 The complete portable package includes the unmodified TrafficMonitor V1.86 x64 Lite application, skins, translations and resources by Zhong Yang and contributors. The native add-on uses the V1.86 plugin interface header. The original TrafficMonitor copyright and Anti 996 License Version 1.0 (Draft) are included in **LICENSE** in each distributed package and in **plugin/vendor/LICENSE** in the repository. The taskbar preset and BetterMonitor agent plugin are distributed alongside the upstream application.
 
 * [TrafficMonitor source at V1.86](https://github.com/zhongyang219/TrafficMonitor/tree/V1.86)

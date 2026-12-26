@@ -8,8 +8,9 @@ TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native *
 |---|---|
 | You already have TrafficMonitor and want to keep your setup | [Plugin only](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-TrafficMonitor-x64.zip) |
 | You want a ready-to-run copy with the taskbar layout configured | [TrafficMonitor with the plugin](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-win-x64.zip) |
+| You use regular TrafficMonitor and want red CPU and green GPU temperatures | [Temperature plugin](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-Temperatures-x64.zip) |
 
-Both downloads include the same plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. The Dot conversation and voice controls also need the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is already present on most Windows 11 installations. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
+The first two downloads include the same agent plugin. The complete package uses the official **TrafficMonitor V1.86 x64 Lite** binary and includes its skins and translations. The agent helper uses .NET Framework 4.8. The Dot conversation and voice controls also need the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is already present on most Windows 11 installations. [Release notes and SHA-256 files](https://github.com/iceisnicehq/BetterMonitor/releases)
 
 The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 runtime. If Windows reports a missing runtime DLL, install the x64 package. [Download the Microsoft runtime](https://aka.ms/vc14/vc_redist.x64.exe)
 
@@ -131,7 +132,7 @@ Only `idle` is required. `working` runs when the active count is positive. `fini
 
 ## Optional CPU and GPU temperatures
 
-[Download the number-only temperature plugin](https://github.com/iceisnicehq/BetterMonitor/raw/refs/heads/main/portable/BetterMonitor-Temperatures-x64.zip) for **regular TrafficMonitor V1.86 x64**. It uses TrafficMonitor's own LibreHardwareMonitor sensors. HWiNFO can stay closed. The Lite edition lacks these sensors.
+[Download the number-only temperature plugin](https://github.com/iceisnicehq/BetterMonitor/releases/latest/download/BetterMonitor-Temperatures-x64.zip) for **regular TrafficMonitor V1.86 x64**. It uses TrafficMonitor's own LibreHardwareMonitor sensors. HWiNFO can stay closed. The Lite edition lacks these sensors.
 
 1. Exit TrafficMonitor and merge the ZIP's `plugins` folder next to `TrafficMonitor.exe`. Start TrafficMonitor again.
 2. In **Options → General Settings → Hardware Monitoring**, enable CPU and GPU. Select the CPU sensor you want TrafficMonitor to use.
@@ -208,7 +209,9 @@ The ring shows the **remaining** percentage in the primary Codex window. With **
 
 **Agents run today** counts distinct Codex chats and subagents with activity since local midnight. Multiple turns in one chat count once. **Used today** tracks changes in the primary allowance, including usage across resets. The daily figures come from local session records. A trailing `+` marks a minimum count and `≈` marks an estimated percentage when records are incomplete.
 
-A chat left open and silent can age out of the active count. Chat titles are screened before display. When a safe title is unavailable, the panel uses an agent nickname or short chat ID.
+A chat left open and silent can age out of the active count. The collector watches log growth even when Windows delays a file’s modification time. It checks older archives in batches, so a resumed chat in a large archive can take longer to appear after startup. If the collector goes missing or exits, the helper reconnects automatically, with up to 30 seconds between attempts.
+
+The collector screens chat titles against the first user message, including differences in case, spacing and Unicode representation. When it cannot distinguish a title from prompt text, the panel uses an agent nickname or short chat ID.
 
 The host can store its settings beside its executable in a writable portable installation. BetterMonitor's provider preferences live in `%LOCALAPPDATA%\BetterMonitor`. [TrafficMonitor's configuration guide](https://github.com/zhongyang219/TrafficMonitor/blob/V1.86/README_en-us.md)
 
@@ -218,8 +221,12 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 
 ```powershell
 .\build.ps1 -Test
+.\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.3/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.3/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.4/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.4/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.4/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.4/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.4/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

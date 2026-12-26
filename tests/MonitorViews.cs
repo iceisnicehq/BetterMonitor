@@ -39,6 +39,41 @@ internal static class MonitorViews
         return target.GetType().GetField(key,All).GetValue(target);
     }
 
+    private static void CheckTaskbarItems(Assembly app)
+    {
+        Type t=app.GetType("BetterMonitor.TaskbarTargets",true);
+        object targets=Activator.CreateInstance(t,true);
+        const int start=16932;
+        using (var map=MemoryMappedFile.CreateNew(null,17032))
+        using (var view=map.CreateViewAccessor(0,17032))
+        using (var old=map.CreateViewAccessor(0,start)) {
+            for (int kind=0;kind<3;kind++) {
+                int row=start+32*kind,x=kind*112;
+                view.Write(row,x); view.Write(row+4,3); view.Write(row+8,x+104); view.Write(row+12,43);
+                view.Write(row+16,unchecked((int)0xfffffff0));
+                view.Write(row+20,kind==1 ? 0 : x+20);
+                view.Write(row+24,kind==1 ? 0 : (20<<16) | 34 | (kind==0 ? 0x8000 : 0));
+                view.Write(row+28,2);
+            }
+            Func<object,int> left = target => ((System.Drawing.Rectangle)Read(target,"Bounds")).Left;
+            for (int item=0;item<3;item++) {
+                view.Write(start+96,item);
+                Assert((bool)Call(t,targets,"Refresh",view,32u),"Rows expired across tick rollover.");
+                object hit=Call(t,targets,"Hit",item*112+40,30);
+                Assert(left(hit)==item*112 && (int)Read(hit,"CenterX")== (item==1 ? 0 : item*112+20), "Wrong item ring or hit target.");
+                Assert(left(Call(t,targets,"Anchor",true))==item*112,"Click used another item.");
+                Assert(left(Call(t,targets,"Anchor",false))==224,"Shortcut missed the combined status item.");
+            }
+            view.Write(start+2*32+28,3); // Odd sequence is still being published.
+            Call(t,targets,"Refresh",view,32u);
+            Assert(((System.Drawing.Rectangle)Read(Call(t,targets,"Hit",240,30),"Bounds")).IsEmpty,"Torn ring snapshot accepted.");
+            Assert(!(bool)Call(t,targets,"Refresh",view,3000u),"Stale item intercepted a hardware hover.");
+            view.Write(32,32);view.Write(36,4);view.Write(40,132);view.Write(44,40);view.Write(48,200);view.Write(60,48);
+            Assert((bool)Call(t,targets,"Refresh",old,210u) && left(Call(t,targets,"Hit",60,20))==32,"The previous DLL layout stopped working.");
+        }
+        Console.WriteLine("Three distinct hover and click targets, stale rows, tick rollover and legacy mapping passed.");
+    }
+
     private static void CheckPetLayers(Assembly app,FrameworkElement strip)
     {
         var type=strip.GetType();
@@ -83,11 +118,46 @@ internal static class MonitorViews
         Assert(!(bool)type.GetProperty("HasPet",All).GetValue(strip,null),"Missing portrait must return to the native renderer.");
     }
 
+    // Exercise async boundaries without creating WebView2, sending text or
+    // requesting a microphone. The compact controls use the real DotPanel.
+    private static void CheckDotLifecycle(Assembly app, object face)
+    {
+        var type=app.GetType("BetterMonitor.DotPanel",true);
+        var errors=new System.Collections.Generic.List<string>();
+        using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
+            type.GetProperty("Open",All).SetValue(dot,true,null);
+            type.GetField("_expanded",All).SetValue(dot,true);
+            type.GetField("_inAction",All).SetValue(dot,true);
+            type.GetField("_intent",All).SetValue(dot,"dictate");
+            Call(type,dot,"Dismiss");
+            if (!(bool)type.GetProperty("Open",All).GetValue(dot,null))
+                errors.Add("Dictation can be hidden while the browser accepts the action.");
+        }
+        using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
+            type.GetProperty("Open",All).SetValue(dot,true,null);
+            type.GetField("_recording",All).SetValue(dot,true);
+            type.GetField("_lastRecordingSeen",All).SetValue(dot,100L);
+            Call(type,dot,"LostRecordingControls",300L);
+            Assert((bool)Read(dot,"_recording"),"A short composer remount ended dictation too early.");
+            Call(type,dot,"LostRecordingControls",10200L);
+            Assert(!(bool)Read(dot,"_recording") && !(bool)Read(dot,"_loaded"),"Missing controls left Dot locked in dictation.");
+            Call(type,dot,"WaitingForReply");
+            Call(type,dot,"ReleaseSurface");
+            if ((bool)Read(dot,"_waiting")) errors.Add("Releasing a connecting call stranded a pending reply.");
+            type.GetProperty("Open",All).SetValue(dot,false,null);
+            Call(type,dot,"PresentPage","auth.openai.com");
+            if (!(bool)Read(dot,"_expanded")) errors.Add("Hidden sign-in did not prepare the conversation on reopen.");
+            Assert(Read(dot,"_web")==null,"The lifecycle fixture must never create WebView2.");
+        }
+        Assert(errors.Count==0,String.Join(" ",errors));
+    }
+
     private static void CheckInteraction(Assembly app,object prefs)
     {
         var artType=app.GetType("BetterMonitor.DotAppearance",true);
         string frame=Convert.ToBase64String(new byte[96*104*4]);
         var face=Call(artType,null,"FromJson","{\"name\":\"Test\",\"frames\":[\""+frame+"\"]}");
+        CheckDotLifecycle(app,face);
         var type=app.GetType("BetterMonitor.DotPanel",true);
         using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
             var pet=(System.Windows.Controls.Image)Read(dot,"_pet");
@@ -102,14 +172,17 @@ internal static class MonitorViews
             type.GetProperty("Open",All).SetValue(dot,true,null);
             type.GetProperty("Bounds",All).SetValue(dot,new RectI(100,300,414,236),null);
             type.GetProperty("StatisticsArea",All).SetValue(dot,new RectI(120,50,365,243),null);
-            type.GetProperty("ActiveArea",All).SetValue(dot,new RectI(100,550,70,30),null);
+            var items=(RectI[])Read(dot,"TaskbarAreas");
+            for (int i=0;i<3;i++) items[i]=new RectI(100+i*100,550,70,30);
             Call(type,dot,"ToggleUsage");
             Call(type,dot,"PointerPressed",new System.Drawing.Point(150,90));
             Assert((bool)type.GetProperty("ShowUsage",All).GetValue(dot,null),"Statistics must remain interactive.");
             Call(type,dot,"PointerPressed",new System.Drawing.Point(140,365));
             Assert(!(bool)type.GetProperty("ShowUsage",All).GetValue(dot,null),"A press in Dot must close statistics.");
-            Call(type,dot,"PointerPressed",new System.Drawing.Point(120,560));
-            Assert((bool)type.GetProperty("Open",All).GetValue(dot,null),"Native trigger click was handled twice.");
+            for (int i=0;i<3;i++) {
+                Call(type,dot,"PointerPressed",new System.Drawing.Point(120+i*100,560));
+                Assert((bool)type.GetProperty("Open",All).GetValue(dot,null),"Native trigger click was handled twice.");
+            }
             Call(type,dot,"PointerPressed",new System.Drawing.Point(20,40));
             Assert(!(bool)type.GetProperty("Open",All).GetValue(dot,null),"Click-away must dismiss the panel.");
             Assert(Read(dot,"_web")==null,"Local interactions must not create a browser.");
@@ -147,6 +220,15 @@ internal static class MonitorViews
         System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.GetCultureInfo("en-US");
         var app=Assembly.LoadFrom(args[0]);
         string folder=args.Length>1 ? args[1] : null;
+        CheckTaskbarItems(app);
+        var limits=app.GetType("BetterMonitor.CodexLimits",true);
+        var window=new System.Collections.Generic.Dictionary<string,object> {
+            {"usedPercent",20},{"windowDurationMins",300},{"resetsAt",1900000000L}
+        };
+        var bucket=new System.Collections.Generic.Dictionary<string,object> {{"primary",window}};
+        Assert(Call(limits,null,"NormalizeWindow",bucket,"primary")!=null,"Valid account allowance unavailable.");
+        window["resetsAt"]=1900000000000L;
+        Assert(Call(limits,null,"NormalizeWindow",bucket,"primary")==null,"Account refresh accepted a millisecond reset.");
         var sampleType=app.GetType("BetterMonitor.HardwareSample",true);
         object sample;
         int offset=16536;

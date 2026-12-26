@@ -13,7 +13,7 @@ namespace BetterMonitor
 {
     internal sealed partial class DotPanel
     {
-        internal Rectangle ActiveArea { get; set; }
+        internal readonly Rectangle[] TaskbarAreas = new Rectangle[TaskbarTargets.Count];
         internal Rectangle StatisticsArea { get; set; }
         internal bool WarmOnHover { get; set; }
         internal int KeepReadySeconds { get; set; }
@@ -60,14 +60,21 @@ namespace BetterMonitor
             Deactivated += delegate {
                 if (!Open || _disposed || _permissionPending || _lifetime.ElapsedMilliseconds - _openedAt < 100) return;
                 var point = System.Windows.Forms.Cursor.Position;
-                if (_anchor.Contains(point) || ActiveArea.Contains(point) || (ShowUsage && StatisticsArea.Contains(point))) return;
+                if (IsTriggerOrStatistics(point)) return;
                 if (!Bounds.Contains(point) || !PointerDown()) Dismiss();
             };
         }
 
+        private bool IsTriggerOrStatistics(System.Drawing.Point point)
+        {
+            if (_anchor.Contains(point) || (ShowUsage && StatisticsArea.Contains(point))) return true;
+            foreach (var item in TaskbarAreas) if (item.Contains(point)) return true;
+            return false;
+        }
+
         private void PointerPressed(System.Drawing.Point point)
         {
-            if (_anchor.Contains(point) || ActiveArea.Contains(point) || (ShowUsage && StatisticsArea.Contains(point))) return;
+            if (IsTriggerOrStatistics(point)) return;
             if (!Bounds.Contains(point)) Dismiss();
             else if (ShowUsage && !_usage.IsMouseOver) ToggleUsage();
         }

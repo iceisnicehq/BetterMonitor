@@ -32,7 +32,7 @@ internal static class DotFixture
       send.onclick = () => {
         ++sends;
         ed.textContent=''; send.disabled = true;
-        conversation.insertAdjacentHTML('beforeend', '<div data-message-id=3 class=""message-row self"">New outgoing</div>');
+        conversation.insertAdjacentHTML('beforeend', '<div data-message-id=""send-' + sends + '"" class=""message-row self"">New outgoing</div>');
       };
       header.onclick = e => {
         const action = e.target.getAttribute('aria-label');
@@ -65,6 +65,9 @@ internal static class DotFixture
         if (!await arrived.Task) throw new Exception("Fixture navigation failed.");
         await Check(source.Replace("https://chatgpt.com","https://dot.fixture.test"));
         await Check("window.bm=window.__betterMonitorDot; bm('inspect').idle && !bm('inspect').answered");
+        await Check("window.nowMs=Date.now(); Date.now=()=>window.nowMs; typeof Date.now()==='number'");
+        await Check("window.mic=composer.querySelector('[aria-label=Dictate]'); mic.setAttribute('aria-label','Stop dictation'); ed.hidden=true; bm('inspect').recording");
+        await Check("mic.setAttribute('aria-label','Dictate'); ed.hidden=false; !bm('inspect').recording");
         await Check("ed.textContent='unsent'; !bm('stage','example') && ed.textContent==='unsent'");
         await Check("ed.textContent=''; composer.insertAdjacentHTML('beforeend','<i data-file-id=x></i>'); !bm('stage','example')");
         await Check("composer.lastChild.remove(); bm('stage','one')");
@@ -75,14 +78,30 @@ internal static class DotFixture
         await Check("bm('inspect').waiting && !bm('inspect').snippet");
         await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=4 class=""message-row"" data-dot-message><span class=""message-text"">Rea</span></div>'); bm('inspect').waiting");
         await Check("conversation.lastChild.firstChild.textContent='Ready'; bm('inspect',{preview:true}).waiting");
-        await Task.Delay(840);
-        await Check("bm('inspect').answered && !bm('inspect').snippet && bm('inspect',{preview:true}).snippet==='Ready'");
-        await Check("bm('ack') && !bm('inspect').answered && !bm('inspect').waiting");
+        await Check("(window.nowMs+=840)>0");
+        await Check("bm('inspect').answered && !bm('inspect').snippet && bm('inspect',{preview:true}).snippet==='Ready' && typeof bm('inspect').watchId==='string'");
+        await Check("window.watchA=bm('inspect').watchId; ed.textContent=''; bm('stage','Next') && bm('send','Next') && sends===2 && bm('inspect').waiting");
+        await Check("bm('ack',watchA)===false && bm('inspect').waiting");
+        await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=5 class=""message-row"" data-dot-message><span class=""message-text"">abc</span></div>'); bm('inspect').waiting");
+        await Check("window.nowMs+=700; conversation.lastChild.firstChild.textContent='xyz'; bm('inspect').waiting");
+        await Check("window.nowMs+=400; bm('inspect').waiting");
+        await Check("conversation.lastChild.insertAdjacentHTML('beforeend','<span data-activity-inline></span>'); bm('inspect').waiting");
+        await Check("(window.nowMs+=250)>0");
+        await Check("conversation.lastChild.querySelector('[data-activity-inline]').remove(); bm('inspect').waiting");
+        await Check("window.nowMs+=400; bm('inspect').waiting");
+        await Check("(window.nowMs+=300)>0");
+        await Check("window.watchB=bm('inspect',{preview:true}).watchId; bm('inspect').answered && watchB!==watchA && bm('inspect',{preview:true}).snippet==='xyz'");
+        await Check("bm('ack',watchA)===false && bm('inspect').answered && bm('ack',watchB) && !bm('inspect').answered && !bm('inspect').waiting");
+        await Check("ed.textContent=''; bm('stage','Third') && bm('send','Third') && sends===3 && bm('inspect').waiting");
+        await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=6 class=""message-row"" data-dot-message><span data-activity-inline></span></div><div data-message-id=7 class=""message-row"" data-dot-message><span class=""message-text"">Final</span></div>'); bm('inspect').waiting");
+        await Check("window.nowMs+=800; conversation.lastChild.firstChild.textContent=''; bm('inspect').waiting");
+        await Check("conversation.lastChild.firstChild.textContent='Final'; bm('inspect').waiting");
+        await Check("window.nowMs+=800; bm('inspect',{preview:true}).snippet==='Final' && bm('ack',bm('inspect').watchId)");
         await Check("bm('start') && !bm('start') && bm('inspect').end && calls===1");
         await Check("bm('mute') && bm('inspect').muted && bm('unmute') && !bm('inspect').muted");
         await Check("bm('end') && bm('inspect').start && !bm('inspect').end");
         await Check("history.pushState({},'', '/other'); !bm('start') && !bm('inspect') && calls===1");
-        Console.WriteLine("Offline Dot fixture passed: drafts, attachments, no duplicate send, route changes, reply and privacy, call, mute, unmute and end.");
+        Console.WriteLine("Offline Dot fixture passed: drafts, attachments, no duplicate send, route changes, reply watch identity, same-length revisions, busy and empty stability reset, separate activity rows, privacy, call, mute, unmute and end.");
     }
 
     [STAThread] public static int Main(string[] args)

@@ -16,14 +16,50 @@ namespace BetterMonitor
         internal static readonly string[] States = { "idle", "working", "waiting", "finished", "error" };
         private const int MaxBytes = 32 * 1024 * 1024;
 
-        public static void Validate(Preferences draft) { Load(draft); }
+        public static void Validate(Preferences draft) { Load(draft, false); }
 
-        public static IconSource Load(Preferences prefs)
+        public static bool SameConfiguration(Preferences a, Preferences b)
+        {
+            if (a == null || b == null || a.UseSpriteSheet != b.UseSpriteSheet) return false;
+            if (a.UseSpriteSheet) {
+                var x = a.Sheet ?? new SpriteLayout(); var y = b.Sheet ?? new SpriteLayout();
+                return SamePath(x.Path, y.Path) && x.Columns == y.Columns && x.Rows == y.Rows &&
+                    SameArray(x.StateRows, y.StateRows) && SameArray(x.FrameCounts, y.FrameCounts);
+            }
+            return SamePath(a.IconPath, b.IconPath) && SamePath(a.WorkingIconPath, b.WorkingIconPath) &&
+                SamePaths(a.IdleGifs, b.IdleGifs) && SamePaths(a.WorkingGifs, b.WorkingGifs) &&
+                a.ShuffleIdle == b.ShuffleIdle && a.ShuffleWorking == b.ShuffleWorking;
+        }
+
+        private static bool SameArray(int[] a, int[] b)
+        {
+            if (a == null) a = new int[0]; if (b == null) b = new int[0];
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+        private static bool SamePaths(string[] a, string[] b)
+        {
+            if (a == null) a = new string[0]; if (b == null) b = new string[0];
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (!SamePath(a[i], b[i])) return false;
+            return true;
+        }
+        private static bool SamePath(string a, string b)
+        {
+            if (String.IsNullOrWhiteSpace(a) || String.IsNullOrWhiteSpace(b))
+                return String.IsNullOrWhiteSpace(a) && String.IsNullOrWhiteSpace(b);
+            try { return String.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+            catch { return String.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+        }
+
+        public static IconSource Load(Preferences prefs) { return Load(prefs, false); }
+        internal static IconSource Load(Preferences prefs, bool skipInvalidExtras)
         {
             if (!prefs.UseSpriteSheet) {
                 var media = Load(prefs.IconPath, prefs.WorkingIconPath);
-                media.AddGifs("idle", prefs.IconPath, prefs.IdleGifs, prefs.ShuffleIdle);
-                media.AddGifs("working", prefs.WorkingIconPath, prefs.WorkingGifs, prefs.ShuffleWorking);
+                media.AddGifs("idle", prefs.IconPath, prefs.IdleGifs, prefs.ShuffleIdle, skipInvalidExtras);
+                media.AddGifs("working", prefs.WorkingIconPath, prefs.WorkingGifs, prefs.ShuffleWorking, skipInvalidExtras);
                 return media;
             }
             var sheet = prefs.Sheet;
@@ -63,12 +99,13 @@ namespace BetterMonitor
         private readonly Dictionary<string, GifPlaylist> _lists = new Dictionary<string, GifPlaylist>();
         private string _previousState;
 
-        private void AddGifs(string state, string primary, string[] paths, bool shuffle)
+        private void AddGifs(string state, string primary, string[] paths, bool shuffle, bool skipInvalid)
         {
             if (paths == null || paths.Length == 0) return;
             var clips = new List<byte[][]>();
             byte[][] first;
-            if (_clips.TryGetValue(state, out first)) clips.Add(first);
+            bool hasPrimary = _clips.TryGetValue(state, out first);
+            if (hasPrimary) clips.Add(first);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!String.IsNullOrWhiteSpace(primary)) seen.Add(Path.GetFullPath(primary));
             foreach (var path in paths) {
@@ -76,8 +113,13 @@ namespace BetterMonitor
                 if (clips.Count >= 12) throw new InvalidDataException("Choose up to 12 clips per state.");
                 if (!String.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Additional files must be GIFs.");
-                Watch(path);
-                clips.Add(IconMedia.Decode(path));
+                try {
+                    Watch(path);
+                    clips.Add(IconMedia.Decode(path));
+                } catch {
+                    if (!skipInvalid || !hasPrimary) throw;
+                    if (!_files.ContainsKey(path)) _files[path] = Stamp(path);
+                }
             }
             if (clips.Count == 0) return;
             _clips[state] = clips[0];
@@ -85,6 +127,7 @@ namespace BetterMonitor
         }
 
         public bool HasFinished { get { return _clips.ContainsKey("finished"); } }
+        public bool HasError { get { return _clips.ContainsKey("error"); } }
 
         public byte[] Frame(string state, long elapsed, int speed, WorkingPlayback mode, int pause)
         {
@@ -104,8 +147,10 @@ namespace BetterMonitor
 
         private static long Stamp(string path)
         {
-            var file = new FileInfo(IconMedia.LocalPath(path));
-            return file.Exists ? file.LastWriteTimeUtc.Ticks ^ file.Length : -1;
+            try {
+                var file = new FileInfo(IconMedia.LocalPath(path));
+                return file.Exists ? file.LastWriteTimeUtc.Ticks ^ file.Length : -1;
+            } catch { return -1; }
         }
         public bool Changed()
         {

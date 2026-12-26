@@ -1,7 +1,7 @@
 # Compile and validate the TrafficMonitor x64 plugin using the installed MSVC.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'dist/v0.15.3',
+    [string]$OutputDirectory = 'dist/v0.15.4',
     [switch]$Temperatures,
     [switch]$Test
 )
@@ -98,12 +98,16 @@ if ($Test) {
 }
 Write-Output $dll
 if ($Temperatures) {
-    $package = Join-Path $out 'temperature-package'
-    $plugins = Join-Path $package 'plugins'
-    [void][IO.Directory]::CreateDirectory($plugins)
-    Copy-Item -LiteralPath $dll -Destination $plugins -Force
-    Copy-Item -LiteralPath $license -Destination (Join-Path $package 'LICENSE') -Force
+    # Write only the two expected entries, even if a previous stage contains other files.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $out 'BetterMonitor-Temperatures-x64.zip'
-    Compress-Archive -LiteralPath $plugins,(Join-Path $package 'LICENSE') -DestinationPath $zip -Force
+    $file = [IO.File]::Create($zip)
+    try {
+        $package = [IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+        try {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($package,$dll,'plugins/BetterMonitorTemperatures.dll')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($package,$license,'LICENSE')
+        } finally { $package.Dispose() }
+    } finally { $file.Dispose() }
     Write-Output $zip
 }

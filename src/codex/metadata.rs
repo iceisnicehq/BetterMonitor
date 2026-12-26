@@ -1,8 +1,9 @@
 //! Read thread metadata from Codex's local state database.
 //!
 //! The database is opened read-only through the Windows inbox SQLite API. The
-//! first user message is used only inside a SQL `CASE` expression to reject
-//! prompt-derived titles; its contents are never returned to Rust.
+//! statement returns only screened metadata. A connection-local predicate
+//! compares SQLite's borrowed text in place, without storing or returning
+//! a copy of the first message.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,7 +44,8 @@ mod windows {
     const SQLITE_OPEN_PRIVATECACHE: c_int = 0x0004_0000;
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
     const SQLITE_TRANSIENT: isize = -1;
-    const WHITESPACE_SQL: &str = "char(9)||char(10)||char(11)||char(12)||char(13)||' '";
+    const SQLITE_UTF8: c_int = 1;
+    const SQLITE_DIRECTONLY: c_int = 0x80000;
 
     #[repr(C)]
     struct Sqlite3 {
@@ -54,6 +56,20 @@ mod windows {
         _private: [u8; 0],
     }
 
+    type Scalar = unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_void);
+    type CreateFunction = unsafe extern "C" fn(
+        *mut Sqlite3,
+        *const c_char,
+        c_int,
+        c_int,
+        *mut c_void,
+        Option<Scalar>,
+        Option<Scalar>,
+        Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> c_int;
+    type ValueText = unsafe extern "C" fn(*mut c_void) -> *const u8;
+    type ValueBytes = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type ResultInt = unsafe extern "C" fn(*mut c_void, c_int);
     type Destructor = Option<unsafe extern "C" fn(*mut c_void)>;
     type OpenV2 =
         unsafe extern "C" fn(*const c_char, *mut *mut Sqlite3, c_int, *const c_char) -> c_int;
@@ -83,6 +99,10 @@ mod windows {
 
     struct Api {
         module: *mut c_void,
+        create_function: CreateFunction,
+        value_text: ValueText,
+        value_bytes: ValueBytes,
+        result_int: ResultInt,
         open_v2: OpenV2,
         close_v2: CloseV2,
         prepare_v2: PrepareV2,
@@ -121,6 +141,10 @@ mod windows {
 
             Some(Self {
                 module,
+                create_function: function!("sqlite3_create_function", CreateFunction),
+                value_text: function!("sqlite3_value_text", ValueText),
+                value_bytes: function!("sqlite3_value_bytes", ValueBytes),
+                result_int: function!("sqlite3_result_int", ResultInt),
                 open_v2: function!("sqlite3_open_v2", OpenV2),
                 close_v2: function!("sqlite3_close_v2", CloseV2),
                 prepare_v2: function!("sqlite3_prepare_v2", PrepareV2),
@@ -133,6 +157,12 @@ mod windows {
                 finalize: function!("sqlite3_finalize", Finalize),
             })
         }
+    }
+
+    // SQLite calls a scalar on the same thread running sqlite3_step.
+    // Keep that thread's function pointers valid until all its queries end.
+    thread_local! {
+        static API: Option<Api> = unsafe { Api::load() };
     }
 
     impl Drop for Api {
@@ -179,11 +209,15 @@ mod windows {
             return HashMap::new();
         };
 
-        unsafe { lookup_opened(&path, ids) }.unwrap_or_default()
+        API.with(|api| unsafe { lookup_opened(api.as_ref()?, &path, ids) })
+            .unwrap_or_default()
     }
 
-    unsafe fn lookup_opened(path: &CString, ids: &[String]) -> Option<HashMap<String, ThreadMeta>> {
-        let api = Api::load()?;
+    unsafe fn lookup_opened(
+        api: &Api,
+        path: &CString,
+        ids: &[String],
+    ) -> Option<HashMap<String, ThreadMeta>> {
         let mut raw_db = ptr::null_mut();
         let result = (api.open_v2)(
             path.as_ptr(),
@@ -197,14 +231,11 @@ mod windows {
             }
             return None;
         }
-        let db = Db {
-            api: &api,
-            raw: raw_db,
-        };
+        let db = Db { api, raw: raw_db };
 
         // Old state databases may lack newer optional columns. Inspect only
         // table and column names, then select whichever metadata fields exist.
-        let columns = table_columns(&api, db.raw)?;
+        let columns = table_columns(api, db.raw)?;
         if !columns.iter().any(|column| column == "id") {
             return None;
         }
@@ -215,6 +246,21 @@ mod windows {
         let has_model = columns.iter().any(|column| column == "model");
         let has_effort = columns.iter().any(|column| column == "reasoning_effort");
 
+        if has_message
+            && (has_name || has_title)
+            && (api.create_function)(
+                db.raw,
+                c"bm_distinct_title".as_ptr(),
+                2,
+                SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                ptr::null_mut(),
+                Some(verify_title),
+                None,
+                None,
+            ) != SQLITE_OK
+        {
+            return None;
+        }
         let safe_name = safe_metadata_column("name", has_name, has_message);
         let safe_title = safe_metadata_column("title", has_title, has_message);
         let sql = format!(
@@ -230,10 +276,7 @@ mod windows {
         {
             return None;
         }
-        let statement = Statement {
-            api: &api,
-            raw: raw_stmt,
-        };
+        let statement = Statement { api, raw: raw_stmt };
 
         let mut found = HashMap::new();
         for id in ids {
@@ -254,12 +297,12 @@ mod windows {
             }
 
             if (api.step)(statement.raw) == SQLITE_ROW {
-                let row_id = column_string(&api, statement.raw, 0).unwrap_or_else(|| id.clone());
-                let name = column_string(&api, statement.raw, 1);
-                let title = column_string(&api, statement.raw, 2);
-                let nickname = column_string(&api, statement.raw, 3);
-                let model = column_string(&api, statement.raw, 4);
-                let effort = column_string(&api, statement.raw, 5);
+                let row_id = column_string(api, statement.raw, 0).unwrap_or_else(|| id.clone());
+                let name = column_string(api, statement.raw, 1);
+                let title = column_string(api, statement.raw, 2);
+                let nickname = column_string(api, statement.raw, 3);
+                let model = column_string(api, statement.raw, 4);
+                let effort = column_string(api, statement.raw, 5);
                 found.insert(
                     row_id,
                     ThreadMeta {
@@ -281,38 +324,63 @@ mod windows {
         if !exists || !has_message {
             return "NULL".to_owned();
         }
-        let normalized_title = compact_sql(column);
-        let normalized_prompt = compact_sql("first_user_message");
-        let title_without_ellipsis =
-            format!("replace(replace({normalized_title},'…',''),'...','')");
-        let title_before_ellipsis = format!(
-            "CASE WHEN instr({normalized_title},'…')>0 THEN \
-             substr({normalized_title},1,instr({normalized_title},'…')-1) \
-             WHEN instr({normalized_title},'...')>0 THEN \
-             substr({normalized_title},1,instr({normalized_title},'...')-1) ELSE '' END"
-        );
-        format!(
-            "CASE WHEN {column} IS NULL OR trim({column},{WHITESPACE_SQL})='' THEN NULL \
-             WHEN first_user_message IS NULL OR trim(first_user_message,{WHITESPACE_SQL})='' THEN NULL \
-             WHEN substr({normalized_prompt},1,length({normalized_title}))={normalized_title} THEN NULL \
-             WHEN length({title_without_ellipsis})>0 AND \
-                  substr({normalized_prompt},1,length({title_without_ellipsis}))={title_without_ellipsis} THEN NULL \
-             WHEN length({title_before_ellipsis})>0 AND \
-                  substr({normalized_prompt},1,length({title_before_ellipsis}))={title_before_ellipsis} THEN NULL \
-             WHEN length({normalized_prompt})>0 AND \
-                  substr({normalized_title},1,length({normalized_prompt}))={normalized_prompt} THEN NULL \
-             ELSE {column} END"
-        )
+        format!("CASE WHEN bm_distinct_title({column},first_user_message) THEN {column} END")
     }
 
-    fn compact_sql(expression: &str) -> String {
-        let mut compact = format!("lower(trim({expression},{WHITESPACE_SQL}))");
-        for whitespace in [
-            "' '", "char(9)", "char(10)", "char(11)", "char(12)", "char(13)",
-        ] {
-            compact = format!("replace({compact},{whitespace},'')");
+    // SQLite's built-in lower() only case-folds ASCII. Compare Unicode
+    // characters lazily. NUL, empty text, either prefix and truncated title
+    // prefixes all fail closed; an actual differing character allows a name.
+    fn distinct_title(title: &str, first: &str) -> bool {
+        fn folded(s: &str) -> impl Iterator<Item = char> + Clone + '_ {
+            use unicode_normalization::UnicodeNormalization;
+            s.nfkc()
+                .filter(|ch| {
+                    !ch.is_whitespace()
+                        && !matches!(
+                            ch,
+                            '\u{feff}' | '\u{00ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'
+                        )
+                })
+                .flat_map(char::to_uppercase)
         }
-        compact
+        if title.contains('\0') || first.contains('\0') {
+            return false;
+        }
+        let mut a = folded(title);
+        let mut b = folded(first);
+        while let (Some(t), Some(p)) = (a.next(), b.next()) {
+            if t == '…' || (t == '.' && a.clone().take(2).eq(['.', '.'])) {
+                return false;
+            }
+            if t != p {
+                return true;
+            }
+        }
+        false
+    }
+
+    unsafe extern "C" fn verify_title(ctx: *mut c_void, count: c_int, args: *mut *mut c_void) {
+        // A missing result is SQL NULL. Invalid UTF-8, unavailable text or
+        // a failed comparison therefore cannot expose an unchecked title.
+        let _ = std::panic::catch_unwind(|| {
+            if count != 2 || args.is_null() {
+                return;
+            }
+            API.with(|api| {
+                let Some(api) = api.as_ref() else { return };
+                let text = |value| {
+                    let bytes = (api.value_text)(value);
+                    if bytes.is_null() {
+                        return None;
+                    }
+                    let n = usize::try_from((api.value_bytes)(value)).ok()?;
+                    std::str::from_utf8(std::slice::from_raw_parts(bytes, n)).ok()
+                };
+                if let (Some(title), Some(first)) = (text(*args), text(*args.add(1))) {
+                    (api.result_int)(ctx, c_int::from(distinct_title(title, first)));
+                }
+            });
+        });
     }
 
     unsafe fn table_columns(api: &Api, db: *mut Sqlite3) -> Option<Vec<String>> {
@@ -358,7 +426,7 @@ mod windows {
 
     #[cfg(test)]
     mod tests {
-        use super::safe_metadata_column;
+        use super::{distinct_title, safe_metadata_column};
 
         #[test]
         fn unverified_names_are_never_selected_without_first_message() {
@@ -367,12 +435,20 @@ mod windows {
         }
 
         #[test]
-        fn verified_title_filter_covers_normalized_prompt_prefixes() {
-            let sql = safe_metadata_column("title", true, true);
-            assert!(sql.contains("first_user_message IS NULL"));
-            assert!(sql.contains("substr("));
-            assert!(sql.contains("replace("));
-            assert!(sql.contains("'…'"));
+        fn title_comparison_rejects_case_spacing_and_truncation_variants() {
+            assert!(!distinct_title(
+                "Приватная\u{a0}ЗАПИСЬ…",
+                "приватная запись с подробностями"
+            ));
+            assert!(!distinct_title("one . . . end", "One more line"));
+            assert!(!distinct_title("private\u{200b}text", "PRIVATE text"));
+            assert!(!distinct_title("private text with suffix", "Private text"));
+            assert!(!distinct_title("name\0suffix", "Different"));
+            assert!(!distinct_title("name", "\u{202f}"));
+            assert!(distinct_title("Обзор проекта", "другой текст"));
+            assert!(distinct_title("New title", "Something else"));
+            assert!(!distinct_title("Café", "Cafe\u{301} details"));
+            assert!(!distinct_title("PRIVATE", "ＰＲＩＶＡＴＥ text"));
         }
     }
 }

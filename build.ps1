@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.3'
+    [string]$OutputDirectory = 'dist/v0.15.4'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,6 +85,16 @@ try {
         if ($LASTEXITCODE) { throw 'Monitor surface test build failed.' }
         & $views $ui
         if ($LASTEXITCODE) { throw 'Monitor surface tests failed.' }
+        $recovery = Join-Path $out 'EngineRecovery.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$recovery" tests\EngineRecovery.cs
+        if ($LASTEXITCODE) { throw 'Collector recovery test build failed.' }
+        & $recovery $ui
+        if ($LASTEXITCODE) { throw 'Collector recovery tests failed.' }
+        $standalone = Join-Path $out 'StandaloneChecks.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$standalone" @wpfReferences tests\StandaloneChecks.cs
+        if ($LASTEXITCODE) { throw 'Standalone test build failed.' }
+        & $standalone $ui
+        if ($LASTEXITCODE) { throw 'Standalone checks failed.' }
     }
 
     Copy-Item -LiteralPath "target/$target/release/bettermonitor-engine.exe" -Destination (Join-Path $out 'bettermonitor-engine.exe') -Force
@@ -93,6 +103,13 @@ try {
 
     & (Join-Path $PSScriptRoot 'tools/build-plugin.ps1') -OutputDirectory $out -Test:$Test
     if ($LASTEXITCODE) { throw 'TrafficMonitor plugin build failed.' }
+    if ($Test) {
+        $preview = Join-Path $out 'PreviewMotion.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$preview" @wpfReferences tests\PreviewMotion.cs
+        if ($LASTEXITCODE) { throw 'Preview test build failed.' }
+        & $preview $ui
+        if ($LASTEXITCODE) { throw 'Preview checks failed.' }
+    }
 
     $zip = Join-Path $out 'BetterMonitor-TrafficMonitor-x64.zip'
     $outFull = [System.IO.Path]::GetFullPath($out).TrimEnd('\')
@@ -112,7 +129,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $out 'plugins/BetterMonitorAgents.dll') -Destination (Join-Path $package 'plugins')
         Copy-Item -LiteralPath (Join-Path $out 'README.md'), (Join-Path $out 'NOTICE.md') -Destination $package
         Copy-Item -LiteralPath 'plugin/vendor/LICENSE' -Destination (Join-Path $package 'LICENSE')
-        Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt' -Destination $package
+        Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt','assets/LICENSE-Normalization.txt' -Destination $package
         $imageDirectory = Join-Path $package 'docs/images'
         [void][IO.Directory]::CreateDirectory($imageDirectory)
         Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png' -Destination $imageDirectory

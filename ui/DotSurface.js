@@ -117,12 +117,13 @@
 
   // Arm on a deliberate send only. A reply is eligible only after a new self
   // row in the same conversation. Never return history or the outgoing text.
-  let watch = null, staged = null;
+  let watch = null, staged = null, watchSequence = 0;
+  const newWatchId = () => `${crypto.randomUUID()}-${++watchSequence}`;
   const rows = () => [...document.querySelectorAll('.messages-scroll .message-row[data-message-id]')];
   function arm() {
     const known = rows();
     watch = {
-      path:location.pathname, sentAt:Date.now(), known:new Set(known.map(e=>e.dataset.messageId)),
+      id:newWatchId(), path:location.pathname, sentAt:Date.now(), known:new Set(known.map(e=>e.dataset.messageId)),
       last:known.length ? known[known.length-1].dataset.messageId : null
     };
   }
@@ -150,20 +151,29 @@
       if (!user) return {waiting:true};
       watch.self = user.dataset.messageId;
     }
-    const response = items.slice(items.indexOf(user)+1).find(e=>e.hasAttribute('data-dot-message') &&
-      !e.classList.contains('self') && !watch.known.has(e.dataset.messageId) && !e.querySelector('[data-activity-inline]'));
-    if (!response) return {waiting:true};
-    const body = response.querySelector('.message-text');
-    const text = body ? body.innerText.trim().replace(/\s+/g,' ') : '';
-    if (!text && !response.querySelector('.message-bubble img,video,audio')) return {waiting:true};
-    const stamp = response.dataset.messageId + '-' + text.length;
+    // A thinking indicator may stay in a separate row after the answer appears.
+    // Skip activity and empty placeholders. A gap restarts the stability timer.
+    let response, text = '';
+    for (const row of items.slice(items.indexOf(user)+1)) {
+      if (!row.hasAttribute('data-dot-message') || row.classList.contains('self') ||
+          watch.known.has(row.dataset.messageId) || row.querySelector('[data-activity-inline]')) continue;
+      const body = row.querySelector('.message-text');
+      text = body ? body.innerText.trim().replace(/\s+/g,' ') : '';
+      if (text || row.querySelector('.message-bubble img,video,audio')) { response = row; break; }
+    }
+    if (!response) {
+      watch.candidate = null;
+      watch.lastChange = 0;
+      return {waiting:true};
+    }
+    const stamp = JSON.stringify([response.dataset.messageId, text]);
     if (watch.candidate !== stamp) {
       watch.candidate = stamp;
       watch.lastChange = now;
       return {waiting:true};
     }
     if (now - watch.lastChange < 650) return {waiting:true};
-    return {answered:true, snippet:preview ? Array.from(text).slice(0,160).join('') : ''};
+    return {answered:true, watchId:watch.id, snippet:preview ? Array.from(text).slice(0,160).join('') : ''};
   }
 
   // A native submit is a single explicit user gesture. Never replace a draft
@@ -199,12 +209,18 @@
       if (ready && text?.avatar) sample(face);
       return {
         ...replyState(!!text?.preview), ready, start:!!buttons.start, end:!!buttons.end, muted:!!buttons.unmute,
-        mute:!!(buttons.mute || buttons.unmute), recording:dictating(composer), modal:hasModal(), idle:ready && canRest(input, buttons),
+        mute:!!(buttons.mute || buttons.unmute),
+        // The text box can be replaced by recording controls while dictating.
+        recording:[...document.querySelectorAll('[data-dot-composer]')].some(dictating),
+        modal:hasModal(), idle:ready && canRest(input, buttons),
         avatar:!!appearance,
         login:!!document.querySelector('[data-testid=login-button],a[href*="/auth/login"]')
       };
     }
-    if (action === 'ack') { watch = null; return true; }
+    if (action === 'ack') {
+      if (typeof text === 'string' && watch?.id === text) { watch = null; return true; }
+      return false;
+    }
     if (action === 'appearance') {
       const result = appearance;
       appearance = null;

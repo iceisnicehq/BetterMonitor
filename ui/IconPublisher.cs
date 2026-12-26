@@ -13,6 +13,7 @@ namespace BetterMonitor
         private readonly MemoryMappedViewAccessor _view;
         private readonly Stopwatch _time = Stopwatch.StartNew();
         private Preferences _current;
+        private Preferences _loadedMedia;
         private IconSource _source;
         private Task<IconSource> _pending;
         private Preferences _loading;
@@ -21,6 +22,14 @@ namespace BetterMonitor
         private string _state;
         private byte[] _last;
         internal byte[] CurrentPixels { get { return _last; } }
+
+        private static bool HasMedia(Preferences prefs)
+        {
+            if (prefs.UseSpriteSheet) return !String.IsNullOrWhiteSpace(prefs.Sheet == null ? null : prefs.Sheet.Path);
+            return !String.IsNullOrWhiteSpace(prefs.IconPath) || !String.IsNullOrWhiteSpace(prefs.WorkingIconPath) ||
+                (prefs.IdleGifs != null && prefs.IdleGifs.Length > 0) ||
+                (prefs.WorkingGifs != null && prefs.WorkingGifs.Length > 0);
+        }
 
         public IconPublisher(MemoryMappedViewAccessor view) { _view = view; }
 
@@ -47,37 +56,47 @@ namespace BetterMonitor
         {
             long now = _time.ElapsedMilliseconds;
             if (prefs != _current) {
+                bool wasAutoReload = _current != null && _current.IconAutoReload;
+                bool mediaChanged = !IconSource.SameConfiguration(_current, prefs);
                 _current = prefs;
-                _nextCheck = 0;
-                _failed = false;
-                _source = null;
+                if (mediaChanged || (!wasAutoReload && prefs.IconAutoReload)) _nextCheck = 0;
                 _dirty = true;
+                if (mediaChanged) {
+                    _failed = false;
+                    _source = null;
+                    _loadedMedia = null;
+                    _finishedUntil = 0;
+                }
             }
             if (_pending != null && _pending.IsCompleted) {
                 var error = _pending.Exception;
-                if (_loading == prefs) {
-                    _failed = error != null;
-                    if (!_failed) {
-                        if (_source != _pending.Result) _started = now;
+                if (IconSource.SameConfiguration(_loading, prefs)) {
+                    if (error == null) {
+                        if (_source == null || !IconSource.SameConfiguration(_loadedMedia, _loading)) _started = now;
                         _source = _pending.Result;
+                        _loadedMedia = _loading;
+                        _failed = false;
+                    } else {
+                        _failed = true;
+                        Trace.WriteLine("Icon reload failed. " + error.GetBaseException().Message);
                     }
-                    else Trace.WriteLine("Icon reload failed. " + error.GetBaseException().Message);
                     _nextCheck = now + (_failed ? 10000 : 1500);
                 }
                 _pending = null;
             }
-            if (_pending == null && now >= _nextCheck && (_nextCheck == 0 || prefs.IconAutoReload)
-                && (prefs.UseSpriteSheet || !String.IsNullOrEmpty(prefs.IconPath) || !String.IsNullOrEmpty(prefs.WorkingIconPath)
-                    || prefs.IdleGifs.Length > 0 || prefs.WorkingGifs.Length > 0)) {
-                _loading = prefs;
+            if (_pending == null && now >= _nextCheck && (_nextCheck == 0 || prefs.IconAutoReload) && HasMedia(prefs)) {
+                _loading = prefs.Clone();
                 var previous = _source;
-                _pending = Task.Run(() => previous != null && !previous.Changed()
-                    ? previous : IconSource.Load(prefs));
+                var previousMedia = _loadedMedia;
+                bool sameMedia = previous != null && IconSource.SameConfiguration(previousMedia, _loading);
+                var request = _loading;
+                _pending = Task.Run(() => sameMedia && !previous.Changed()
+                    ? previous : IconSource.Load(request, true));
             }
 
             if (_active && count == 0) _finishedUntil = _source != null && _source.HasFinished ? now + 2000 : 0;
             _active = count > 0;
-            string state = _failed ? "error" : count < 0 ? "waiting" : _active ? "working" :
+            string state = _failed && _source != null && _source.HasError ? "error" : count < 0 ? "waiting" : _active ? "working" :
                 now < _finishedUntil ? "finished" : "idle";
             if (_state != state) { _state = state; _started = now; }
             var pixels = _source == null ? null : _source.Frame(state, animate ? now - _started : 0,

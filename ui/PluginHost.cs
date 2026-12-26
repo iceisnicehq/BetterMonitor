@@ -38,6 +38,8 @@ namespace BetterMonitor
         private bool _ignorePet, _quotaOnly;
         private readonly Stopwatch _transitionClock = new Stopwatch();
         private Process _engine;
+        private long _nextEngineStart;
+        private int _engineRetryMs = 1000;
         private Preferences _preferences;
         private PluginOptions _options;
         private readonly DotChannel _dot = new DotChannel();
@@ -59,6 +61,8 @@ namespace BetterMonitor
         private uint _settingsCounter, _clickCounter;
         private uint _anchorDpi = 96;
         private PopupRect _anchor;
+        private readonly TaskbarTargets _targets = new TaskbarTargets();
+        private TaskbarTarget _hoverTarget;
 
         private PluginHost(string name, int pid, string logoGeometry)
         {
@@ -69,7 +73,7 @@ namespace BetterMonitor
             _access = _mapping.CreateViewAccessor(0, MapSize, MemoryMappedFileAccess.ReadWrite);
             if (_access.ReadInt32(0) != Magic || _access.ReadInt32(4) != pid) throw new InvalidDataException("Invalid TrafficMonitor companion mapping.");
             int mapBytes = _access.ReadInt32(28);
-            if (mapBytes == IconPublisher.MapSize || mapBytes == HardwareSample.MapBytes || mapBytes == HardwareSample.TrayMapBytes) {
+            if (mapBytes == IconPublisher.MapSize || mapBytes == HardwareSample.MapBytes || mapBytes == HardwareSample.TrayMapBytes || mapBytes == TaskbarTargets.MapBytes) {
                 _access.Dispose();
                 _access = _mapping.CreateViewAccessor(0, mapBytes, MemoryMappedFileAccess.ReadWrite);
                 _icons = new IconPublisher(_access);
@@ -116,6 +120,7 @@ namespace BetterMonitor
             if (_disposed) return;
             try {
                 if (_parent.HasExited || _access.ReadInt32(8) != 0) { Dispose(); _app.Shutdown(); return; }
+                if (_engine == null && _transitionClock.ElapsedMilliseconds >= _nextEngineStart) StartEngine();
                 uint settings = ReadUInt32(12), clicks = ReadUInt32(16);
                 if (settings != _settingsCounter) { ShowOptionsDialog(); _settingsCounter = settings; _access.Write(20, settings); }
                 WriteConfig();
@@ -139,10 +144,9 @@ namespace BetterMonitor
                     if (_wasPinned) ShowPopup(false);
                     else HidePopup();
                 }
-                PopupRect first, second;
-                bool hasFirst = ReadRect(32, 48, out first), hasSecond = ReadRect(64, 80, out second);
+                bool hasTarget = _targets.Refresh(_access,GetTickCount());
                 bool shellTaskbarHit = false; IntPtr shellRoot = IntPtr.Zero;
-                bool probe = hasFirst || hasSecond || (_preferences.HardwareHover && _access.Capacity >= HardwareSample.MapBytes);
+                bool probe = hasTarget || (_preferences.HardwareHover && _access.Capacity >= HardwareSample.MapBytes);
                 IntPtr cursorHost = probe ? FindTaskbarHost(out shellTaskbarHit, out shellRoot) : IntPtr.Zero;
                 if (cursorHost == IntPtr.Zero && shellTaskbarHit) cursorHost = FindTaskbarHostChild(shellRoot);
                 IntPtr hostWindow = cursorHost;
@@ -151,17 +155,18 @@ namespace BetterMonitor
                 // or reads the popup. Hit-testing below still requires a host hit.
                 else if (_taskbarWindow != IntPtr.Zero && IsValidTaskbar(_taskbarWindow)) hostWindow = _taskbarWindow;
                 else if (_taskbarWindow != IntPtr.Zero) { _taskbarWindow = IntPtr.Zero; HideHover(); }
-                PopupRect screenFirst = ToScreen(first, hasFirst ? hostWindow : IntPtr.Zero), screenSecond = ToScreen(second, hasSecond ? hostWindow : IntPtr.Zero);
-                if (_dot.Open && hasSecond) _dot.SetActiveArea(System.Drawing.Rectangle.FromLTRB(
-                    screenSecond.Left,screenSecond.Top,screenSecond.Right,screenSecond.Bottom));
                 POINT cursor; GetCursorPos(out cursor); POINT clientCursor = cursor;
-                bool overHost = (cursorHost != IntPtr.Zero || shellTaskbarHit) && hostWindow != IntPtr.Zero && IsValidTaskbar(hostWindow) && ScreenToClient(hostWindow, ref clientCursor);
-                _pointerItem = overHost && ((hasFirst && first.Contains(clientCursor.X, clientCursor.Y) && screenFirst.Contains(cursor.X, cursor.Y)) ||
-                    (hasSecond && second.Contains(clientCursor.X, clientCursor.Y) && screenSecond.Contains(cursor.X, cursor.Y)));
+                bool overHost = (cursorHost != IntPtr.Zero || shellTaskbarHit) && hostWindow != IntPtr.Zero &&
+                    IsValidTaskbar(hostWindow) && ScreenToClient(hostWindow, ref clientCursor);
+                var target = overHost ? _targets.Hit(clientCursor.X,clientCursor.Y) : new TaskbarTarget();
+                var screen = ToScreen(target.Bounds,hostWindow);
+                _pointerItem = target.Valid && screen.Contains(cursor.X, cursor.Y);
                 if (_pointerItem) {
-                    _anchor = screenFirst.Contains(cursor.X, cursor.Y) ? screenFirst : screenSecond;
+                    _hoverTarget = target;
+                    _anchor = screen;
                     _anchorDpi = GetDpiForWindow(hostWindow); if (_anchorDpi == 0) _anchorDpi = 96;
                 }
+                if (_dot.Open) PublishTaskbarAreas(hostWindow);
                 RouteHover(hostWindow,overHost,clientCursor,_anchor);
                 PublishPanelState();
                 if (clicks != _clickCounter) {
@@ -169,12 +174,7 @@ namespace BetterMonitor
                     // left the taskbar by the time this polling tick runs.
                     _clickCounter = clicks;
                     _access.Write(24, clicks);
-                    if (!_pointerItem && hostWindow != IntPtr.Zero && (hasFirst || hasSecond)) {
-                        _anchor = hasFirst ? screenFirst : screenSecond;
-                        _anchorDpi = GetDpiForWindow(hostWindow);
-                    }
-                    if (_anchorDpi == 0) _anchorDpi = 96;
-                    ToggleDot();
+                    ToggleDot(true);
                 }
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion stopped: " + ex.Message); Dispose(); _app.Shutdown(); }
         }
@@ -196,14 +196,12 @@ namespace BetterMonitor
         private System.Drawing.Rectangle PaintedRing(IntPtr host, System.Drawing.Rectangle item)
         {
             if (!_preferences.ShowQuotaRing) return System.Drawing.Rectangle.Empty;
-            PopupRect quota;
-            int metrics = _access.ReadInt32(84);
+            int metrics = _hoverTarget.RingMetrics;
             int size = metrics & 0x7fff, centerY = metrics >> 16;
-            // A separate active-only item and older plugins lack ring geometry.
-            if (size < 6 || size > item.Height || centerY <= 0 || centerY >= item.Height ||
-                !ReadRect(32,48,out quota))
+            // An active-count-only item has no ring to hand over.
+            if (size < 6 || size > item.Height || centerY <= 0 || centerY >= item.Height)
                 return System.Drawing.Rectangle.Empty;
-            var center = new POINT { X = _access.ReadInt32(60), Y = quota.Top + centerY };
+            var center = new POINT { X = _hoverTarget.CenterX, Y = _hoverTarget.Bounds.Top + centerY };
             if (!ClientToScreen(host,ref center)) return System.Drawing.Rectangle.Empty;
             var ring = new System.Drawing.Rectangle(center.X - size/2,center.Y - size/2,size,size);
             if (!item.Contains(ring)) return System.Drawing.Rectangle.Empty;
@@ -260,11 +258,22 @@ namespace BetterMonitor
             _hoverKind = 0;
         }
 
-        private void ToggleDot()
+        // Dot checks click-away faster than our host poll. Send every trigger
+        // in advance so a quick click on another item toggles exactly once.
+        private void PublishTaskbarAreas(IntPtr host)
+        {
+            for (int kind = 0; kind < TaskbarTargets.Count; ++kind) {
+                var item = _targets[kind];
+                var area = item.Fresh ? ToScreen(item.Bounds,host) : new PopupRect();
+                _dot.SetTaskbarArea(kind,System.Drawing.Rectangle.FromLTRB(area.Left,area.Top,area.Right,area.Bottom));
+            }
+        }
+
+        private void ToggleDot(bool click)
         {
             if (_disposed) return;
             _ignorePet = _pointerItem; HideHover();
-            IntPtr reported = new IntPtr(_access.ReadInt64(88));
+            IntPtr reported = click ? new IntPtr(_access.ReadInt64(88)) : IntPtr.Zero;
             if (IsValidTaskbar(reported)) _taskbarWindow = reported;
             if (!IsValidTaskbar(_taskbarWindow)) {
                 // A shortcut can be the first interaction, before any hover.
@@ -281,11 +290,13 @@ namespace BetterMonitor
                 }, IntPtr.Zero);
             }
             int center = Int32.MinValue;
-            PopupRect item;
-            if (IsValidTaskbar(_taskbarWindow) && (ReadRect(32,48,out item,true) || ReadRect(64,80,out item,true))) {
+            _targets.Refresh(_access,GetTickCount());
+            var target = _targets.Anchor(click);
+            var item = target.Bounds;
+            if (IsValidTaskbar(_taskbarWindow) && target.Valid) {
                 _anchor = ToScreen(item,_taskbarWindow);
                 _anchorDpi = GetDpiForWindow(_taskbarWindow);
-                var pet = new POINT { X = _access.ReadInt32(60), Y = item.Top };
+                var pet = new POINT { X = target.CenterX, Y = item.Top };
                 if (pet.X > item.Left && pet.X < item.Right && ClientToScreen(_taskbarWindow,ref pet))
                     center = pet.X;
             } else if (_anchor.Right <= _anchor.Left || !IsValidTaskbar(_taskbarWindow)) {
@@ -296,6 +307,7 @@ namespace BetterMonitor
             if (_anchorDpi == 0) _anchorDpi = 96;
             var bounds = System.Drawing.Rectangle.FromLTRB(_anchor.Left, _anchor.Top, _anchor.Right, _anchor.Bottom);
             _dot.Toggle(bounds, center, (int)_anchorDpi, _preferences, _access);
+            PublishTaskbarAreas(_taskbarWindow);
         }
 
         private void SetShortcut()
@@ -313,26 +325,12 @@ namespace BetterMonitor
                 _shortcut.AddHook(delegate(IntPtr window, int msg, IntPtr wp, IntPtr lp, ref bool handled) {
                     if (msg == 0x0312 && wp == new IntPtr(1)) {
                         handled = true;
-                        _app.Dispatcher.BeginInvoke(new Action(ToggleDot));
+                        _app.Dispatcher.BeginInvoke(new Action(delegate { ToggleDot(false); }));
                     }
                     return IntPtr.Zero;
                 });
             }
             _shortcutSet = RegisterHotKey(_shortcut.Handle, 1, 0x4003, 0xBE); // Ctrl+Alt+period, no repeat
-        }
-
-        private bool ReadRect(int offset, int stampOffset, out PopupRect rect, bool allowLastDraw = false)
-        {
-            rect = new PopupRect();
-            uint before = ReadUInt32(stampOffset);
-            if (before == 0) return false;
-            int x = _access.ReadInt32(offset), y = _access.ReadInt32(offset + 4), w = _access.ReadInt32(offset + 8), h = _access.ReadInt32(offset + 12);
-            uint after = ReadUInt32(stampOffset);
-            uint age = unchecked(GetTickCount() - before);
-            int width = w - x, height = h - y;
-            if (before != after || (!allowLastDraw && age > 1200) || width <= 0 || height <= 0 || width > 2000 || height > 300) return false;
-            rect = new PopupRect { Left = x, Top = y, Right = w, Bottom = h };
-            return true;
         }
 
         private IntPtr FindTaskbarHost(out bool shellTaskbarHit, out IntPtr shellRoot)
@@ -371,7 +369,7 @@ namespace BetterMonitor
         }
         private static string WindowClass(IntPtr hwnd) { var value = new StringBuilder(128); return GetClassName(hwnd, value, value.Capacity) == 0 ? "" : value.ToString(); }
 
-        private PopupRect ToScreen(PopupRect rect, IntPtr host)
+        private PopupRect ToScreen(System.Drawing.Rectangle rect, IntPtr host)
         {
             if (host == IntPtr.Zero || rect.Right <= rect.Left) return new PopupRect();
             POINT a = new POINT { X = rect.Left, Y = rect.Top }, b = new POINT { X = rect.Right, Y = rect.Bottom };
@@ -591,7 +589,7 @@ namespace BetterMonitor
                 double target = _motionTo; StopTransition(); _motion = target; ApplyPopupMotion();
                 if (target == 0 && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
             }
-            ApplyConfig(); if (restart) { StopEngine(); StartEngine(); }
+            ApplyConfig(); if (restart) { StopEngine(); _engineRetryMs = 1000; StartEngine(); }
         }
 
         private static bool EngineSettingsChanged(Preferences a, Preferences b)
@@ -732,7 +730,8 @@ namespace BetterMonitor
 
         private void StartEngine()
         {
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bettermonitor-engine.exe"); if (!File.Exists(path)) return;
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bettermonitor-engine.exe");
+            if (!File.Exists(path)) { RetryEngine(); return; }
             try {
                 var start = new ProcessStartInfo(path, "--agents-stream") { WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory, UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false) };
@@ -742,9 +741,23 @@ namespace BetterMonitor
                 string codexRoot; if (_preferences.Roots.TryGetValue("codex", out codexRoot) && !String.IsNullOrWhiteSpace(codexRoot)) { start.EnvironmentVariables["BETTERMONITOR_CODEX_ROOT"] = codexRoot; start.EnvironmentVariables["CODEX_HOME"] = codexRoot; }
                 if (_preferences.RefreshCodexLimits && Array.IndexOf(_preferences.Providers, "codex") >= 0)
                     _limitsReader = new CodexLimits(codexRoot);
-                Process process = new Process { StartInfo = start, EnableRaisingEvents = true }; _engine = process; if (!process.Start()) return; process.BeginErrorReadLine();
+                var process = new Process { StartInfo = start };
+                _engine = process;
+                if (!process.Start()) { RetryEngine(); return; }
+                process.BeginErrorReadLine();
                 Task.Factory.StartNew(delegate { ReadFrames(process); }, TaskCreationOptions.LongRunning);
-            } catch (Exception ex) { Trace.WriteLine("Agent engine could not start: " + ex.Message); }
+            } catch (Exception ex) {
+                Trace.WriteLine("Agent engine could not start: " + ex.Message);
+                RetryEngine();
+            }
+        }
+
+        // Reconnect only the collector. Keep settings, hardware hover and Dot alive.
+        private void RetryEngine()
+        {
+            if (_engine != null || _limitsReader != null) StopEngine();
+            _nextEngineStart = _transitionClock.ElapsedMilliseconds + _engineRetryMs;
+            _engineRetryMs = Math.Min(30000, _engineRetryMs * 2);
         }
         private void SetRoot(ProcessStartInfo start, string key, string suffix) { string root; if (_preferences.Roots.TryGetValue(key, out root) && !String.IsNullOrWhiteSpace(root)) start.EnvironmentVariables["BETTERMONITOR_" + suffix + "_ROOT"] = root; }
         private void ReadFrames(Process process)
@@ -760,6 +773,7 @@ namespace BetterMonitor
                     if (frame == null || !frame.ContainsKey("codex")) continue;
                     _app.Dispatcher.BeginInvoke(new Action(delegate {
                         if (_disposed || process != _engine) return;
+                        _engineRetryMs = 1000;
                         _localFrame = frame;
                         PresentFrame(frame);
                         RefreshLimitsIfDue();
@@ -769,9 +783,7 @@ namespace BetterMonitor
             catch (Exception ex) { if (!_disposed) Trace.WriteLine("Agent stream ended: " + ex.Message); }
             if (!_disposed) _app.Dispatcher.BeginInvoke(new Action(delegate {
                 if (_disposed || process != _engine) return;
-                // Let the native host's bounded restart policy recover a lost collector.
-                Dispose();
-                _app.Shutdown();
+                RetryEngine();
             }));
         }
 

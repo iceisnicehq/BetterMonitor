@@ -133,4 +133,46 @@ mod tests {
         assert_eq!(row["tokens_today"], 120);
         let _ = fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn shutdown_totals_subtract_yesterdays_baseline_and_merge_missing_session_ids() {
+        use chrono::Duration;
+        let root = std::env::temp_dir().join(format!(
+            "bm-copilot-baseline-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let dir = root.join("session");
+        fs::create_dir_all(&dir).unwrap();
+        let yesterday = (Local::now() - Duration::days(1)).to_rfc3339();
+        let today = Local::now().to_rfc3339();
+        let records = format!(
+            "{{\"type\":\"session.shutdown\",\"timestamp\":\"{yesterday}\",\"data\":{{\"sessionId\":\"s1\",\"modelMetrics\":{{\"gpt-5.4\":{{\"usage\":{{\"inputTokens\":70,\"outputTokens\":30}}}}}}}}}}\n{{\"type\":\"session.shutdown\",\"timestamp\":\"{today}\",\"data\":{{\"sessionId\":\"s1\",\"modelMetrics\":{{\"gpt-5.4\":{{\"usage\":{{\"inputTokens\":80,\"outputTokens\":20}}}}}}}}}}\n{{\"type\":\"session.shutdown\",\"timestamp\":\"{today}\",\"data\":{{\"modelMetrics\":{{\"gpt-5.4\":{{\"usage\":{{\"inputTokens\":90,\"outputTokens\":30}}}}}}}}}}\n"
+        );
+        fs::write(dir.join("events.jsonl"), records).unwrap();
+        let mut provider = JsonlProvider::new("copilot", "GitHub Copilot CLI", root.clone());
+        let row = provider.sample(parse);
+        assert_eq!(row["tokens_today"], 20);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn same_day_shutdown_snapshots_without_consistent_session_ids_are_cumulative() {
+        let root = std::env::temp_dir().join(format!(
+            "bm-copilot-missing-id-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let dir = root.join("session");
+        fs::create_dir_all(&dir).unwrap();
+        let today = Local::now().to_rfc3339();
+        let records = format!(
+            "{{\"type\":\"session.shutdown\",\"timestamp\":\"{today}\",\"data\":{{\"sessionId\":\"s1\",\"modelMetrics\":{{\"gpt-5.4\":{{\"usage\":{{\"inputTokens\":70,\"outputTokens\":30}}}}}}}}}}\n{{\"type\":\"session.shutdown\",\"timestamp\":\"{today}\",\"data\":{{\"modelMetrics\":{{\"gpt-5.4\":{{\"usage\":{{\"inputTokens\":90,\"outputTokens\":30}}}}}}}}}}\n"
+        );
+        fs::write(dir.join("events.jsonl"), records).unwrap();
+        let mut provider = JsonlProvider::new("copilot", "GitHub Copilot CLI", root.clone());
+        let row = provider.sample(parse);
+        assert_eq!(row["tokens_today"], 120);
+        let _ = fs::remove_dir_all(root);
+    }
 }

@@ -189,7 +189,8 @@ public sealed class CodexLimits : IDisposable
 
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            process.StandardInput.WriteLine("{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"bettermonitor\",\"title\":\"BetterMonitor\",\"version\":\"0.5.1\"}}}");
+            string version = typeof(CodexLimits).Assembly.GetName().Version.ToString(3);
+            process.StandardInput.WriteLine("{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"bettermonitor\",\"title\":\"BetterMonitor\",\"version\":\"" + version + "\"}}}");
             process.StandardInput.Flush();
 
             if (!process.WaitForExit(TimeoutMilliseconds))
@@ -269,7 +270,7 @@ public sealed class CodexLimits : IDisposable
         bool valid = window.TryGetValue("usedPercent", out usedValue) && TryDouble(usedValue, out used) &&
             window.TryGetValue("windowDurationMins", out durationValue) && TryLong(durationValue, out duration) &&
             window.TryGetValue("resetsAt", out resetValue) && TryLong(resetValue, out reset);
-        if (!valid || used < 0 || used > 100 || duration <= 0 || reset <= 0)
+        if (!valid || used < 0 || used > 100 || duration <= 0 || duration > 253402300799L / 60 || reset <= 0 || reset > 253402300799L)
             return null;
 
         Dictionary<string, object> normalized = new Dictionary<string, object>();

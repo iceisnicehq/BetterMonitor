@@ -19,8 +19,8 @@ namespace BetterMonitor
         internal const int Header = 0x444F5401;
         internal const int CenterOffset = 64 + 64 * 64 * 4;
         internal const int StatsOffset = CenterOffset + 4;
-        internal const int ActiveOffset = StatsOffset + 24;
-        internal const int RequestBytes = ActiveOffset + 16;
+        internal const int ItemOffset = StatsOffset + 24;
+        internal const int RequestBytes = ItemOffset + TaskbarTargets.Count * 16;
         internal const int ReplyBytes = 64;
         internal static string Name(string token) { return @"Local\BetterMonitor.Dot." + token; }
         internal static bool Elevated()
@@ -115,7 +115,7 @@ namespace BetterMonitor
         }
 
         internal void SetStatisticsBounds(Rectangle bounds) { SendArea(DotProtocol.StatsOffset,bounds); }
-        internal void SetActiveArea(Rectangle bounds) { SendArea(DotProtocol.ActiveOffset,bounds); }
+        internal void SetTaskbarArea(int kind, Rectangle bounds) { SendArea(DotProtocol.ItemOffset + kind*16,bounds); }
         private void SendArea(int at, Rectangle bounds)
         {
             if (_out == null) return;
@@ -246,8 +246,10 @@ namespace BetterMonitor
             _panel.PreviewReplies = _in.ReadInt32(60) != 0;
             int stats = DotProtocol.StatsOffset;
             _panel.StatisticsArea = new Rectangle(_in.ReadInt32(stats),_in.ReadInt32(stats+4),_in.ReadInt32(stats+8),_in.ReadInt32(stats+12));
-            int active = DotProtocol.ActiveOffset;
-            _panel.ActiveArea = new Rectangle(_in.ReadInt32(active),_in.ReadInt32(active+4),_in.ReadInt32(active+8),_in.ReadInt32(active+12));
+            for (int kind = 0; kind < TaskbarTargets.Count; ++kind) {
+                int at = DotProtocol.ItemOffset + kind*16;
+                _panel.TaskbarAreas[kind] = new Rectangle(_in.ReadInt32(at),_in.ReadInt32(at+4),_in.ReadInt32(at+8),_in.ReadInt32(at+12));
+            }
             _panel.WarmOnHover = _in.ReadInt32(stats+16) != 0;
             _panel.KeepReadySeconds = Math.Max(5,Math.Min(300,_in.ReadInt32(stats+20)));
             int request = _in.ReadInt32(8);

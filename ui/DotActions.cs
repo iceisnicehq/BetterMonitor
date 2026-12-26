@@ -75,7 +75,9 @@ namespace BetterMonitor
                 if (Open) _web.Focus();
                 if (action == "expand") { await Query("focus"); return; }
                 bool clicked = await Query(action, action == "send" ? draft : null) == "true";
-                if (clicked && action == "send") WaitingForReply();
+                if (clicked && action == "dictate" && Current(ticket))
+                    _dictationUntil = _lifetime.ElapsedMilliseconds + 10000;
+                else if (clicked && action == "send") WaitingForReply();
                 else if (!clicked && Current(ticket))
                     Notice(action == "send" ? "Check the draft and send it in ChatGPT." : "Use the control in the conversation.");
             } finally {
@@ -102,6 +104,14 @@ namespace BetterMonitor
             }
             if (Open && surface.modal && (_starting || Calling)) ShowConversation(true);
             _recording = surface.recording && !Calling;
+            if (Calling || _recording) _dictationUntil = 0;
+            if (_recording && !_disposed) {
+                _lastRecordingSeen = _lifetime.ElapsedMilliseconds;
+                // In-page dictation can start between two observations.
+                // Restore an unexpectedly hidden recording with its controls.
+                if (!Open) Toggle(_anchor,(int)Math.Round(_dpi*96),true);
+                if (!_expanded) ShowConversation(true);
+            }
             _muted = surface.muted;
             _canMute = surface.mute && Calling;
             UpdateToolbar();

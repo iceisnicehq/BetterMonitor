@@ -42,12 +42,28 @@ static_assert(offsetof(HardwareSnapshot, values) == 8 && offsetof(HardwareSnapsh
 static_assert(offsetof(HardwareSnapshot, availableBytes) == 120);
 constexpr std::size_t kLegacyMappingSize = 128 + sizeof(IconFrame);
 constexpr std::size_t kTrayOffset = kLegacyMappingSize + sizeof(HardwareSnapshot);
-constexpr std::size_t kMappingSize = kTrayOffset + sizeof(bm_tray::State);
+// Preserve the legacy header, image, hardware and tray offsets. The combined
+// item used to overwrite both individual rectangles on every taskbar paint.
+struct PaintedRing { LONG centerX{}, metrics{}; };
+struct ItemGeometry {
+    RECT bounds;
+    DWORD tick;
+    PaintedRing ring;
+    volatile LONG sequence;
+};
+struct ItemLayout {
+    ItemGeometry rows[3];
+    volatile LONG clicked;
+};
+static_assert(sizeof(ItemGeometry) == 32 && offsetof(ItemGeometry, sequence) == 28);
+static_assert(sizeof(ItemLayout) == 100 && offsetof(ItemLayout, clicked) == 96);
+constexpr std::size_t kLayoutOffset = kTrayOffset + sizeof(bm_tray::State);
+constexpr std::size_t kMappingSize = kLayoutOffset + sizeof(ItemLayout);
 constexpr wchar_t kItemQuotaId[] = L"bm_agents_quota";
 constexpr wchar_t kItemActiveId[] = L"bm_agents_active";
 constexpr wchar_t kItemStatusId[] = L"bm_agents_status";
 
-enum class ItemKind { Quota, Active, Status };
+enum class ItemKind { Quota = 0, Active = 1, Status = 2 };
 
 void publish_hardware_snapshot(HardwareSnapshot* snapshot, ITrafficMonitor* host) {
     // V1.86 exposes ITrafficMonitor revision 0. The plug-in ABI revision
@@ -104,6 +120,22 @@ static_assert(offsetof(SharedState, lowQuotaPercent) == 52, "quota threshold ABI
 static_assert(offsetof(SharedState, petCenterX) == 60 && offsetof(SharedState, ringMetrics) == 84 && offsetof(SharedState, clickWindow) == 88, "anchor ABI changed");
 static_assert(offsetof(SharedState, panelState) == 56, "panel state ABI changed");
 static_assert(offsetof(SharedState, primaryRemaining) == 96 && offsetof(SharedState, animations) == 116, "companion settings ABI changed");
+
+ItemLayout* item_layout(SharedState* state) {
+    return state && state->mapBytes >= kMappingSize
+        ? reinterpret_cast<ItemLayout*>(reinterpret_cast<BYTE*>(state) + kLayoutOffset) : nullptr;
+}
+
+void publish_item(SharedState* state, ItemKind kind, RECT bounds, PaintedRing ring) {
+    if (auto* layout = item_layout(state)) {
+        auto& row = layout->rows[static_cast<int>(kind)];
+        InterlockedIncrement(&row.sequence);
+        row.bounds = bounds;
+        row.ring = ring;
+        row.tick = GetTickCount();
+        InterlockedIncrement(&row.sequence);
+    }
+}
 
 std::atomic<bool> g_stop{false};
 HMODULE g_module{};
@@ -289,7 +321,7 @@ public:
         case TMI_DESCRIPTION: return L"Hardware readings, agent usage and ChatGPT Dot";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.15.3";
+        case TMI_VERSION: return L"0.15.4";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -385,9 +417,10 @@ public:
     int remaining() const { return read_value(96); }
     int active_count() const { return read_value(100); }
     void draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode);
-    int click(void* hwnd) {
+    int click(void* hwnd, ItemKind kind) {
         ensure_mapping();
         if (state_) {
+            if (auto* layout = item_layout(state_)) InterlockedExchange(&layout->clicked, static_cast<LONG>(kind));
             InterlockedExchange64(&state_->clickWindow, reinterpret_cast<LONG64>(hwnd));
             InterlockedIncrement(&state_->clickRequests);
         }
@@ -490,7 +523,7 @@ int Item::GetItemWidthEx(void* hdc) const {
     return owner_.width(static_cast<HDC>(hdc), kind_);
 }
 int Item::OnMouseEvent(MouseEventType type, int, int, void* hwnd, int flags) {
-    return type == MT_LCLICKED && (flags & MF_TASKBAR_WND) ? owner_.click(hwnd) : 0;
+    return type == MT_LCLICKED && (flags & MF_TASKBAR_WND) ? owner_.click(hwnd, kind_) : 0;
 }
 void Item::DrawItem(void* hdc, int x, int y, int w, int h, bool darkMode) {
     owner_.draw(*this, static_cast<HDC>(hdc), x, y, w, h, darkMode);
@@ -796,7 +829,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
 // Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
 // idle states as DIBs: the host repaints this surface ten times per second.
 void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
-                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64(), int inkDiameter = 0, int rowTop = -1, bool quotaOnly = false) {
+                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64(), int inkDiameter = 0, int rowTop = -1, bool quotaOnly = false, PaintedRing* geometry = nullptr) {
     if (!dc || diameter < 8) return;
     static GlyphCache cache;
     std::lock_guard<std::mutex> cacheGuard(cache.mutex);
@@ -816,8 +849,10 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
     const bool taskbar = state && rowTop >= 0;
     if (taskbar) {
         const int painted = static_cast<int>(std::lround(ring_diameter(icon, diameter, inkDiameter)));
-        InterlockedExchange(&state->petCenterX, left + diameter / 2);
-        InterlockedExchange(&state->ringMetrics, MAKELONG(painted | (quotaOnly ? 0x8000 : 0), top - rowTop + diameter / 2));
+        const PaintedRing ring{left + diameter / 2, MAKELONG(painted | (quotaOnly ? 0x8000 : 0), top - rowTop + diameter / 2)};
+        if (geometry) *geometry = ring;
+        InterlockedExchange(&state->petCenterX, ring.centerX);
+        InterlockedExchange(&state->ringMetrics, ring.metrics);
     }
     const LONG flags = state ? InterlockedCompareExchange(&state->panelState, 0, 0) : 0;
     // The combined status and standalone quota items may both be enabled.
@@ -939,7 +974,9 @@ void draw_activity(HDC dc, RECT row, int count, bool animate, ULONGLONG ticks, c
 
 void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode) {
     if (!dc) return;
-    if (taskbarPaint_.load(std::memory_order_relaxed)) {
+    const bool taskbar = taskbarPaint_.load(std::memory_order_relaxed);
+    PaintedRing geometry{};
+    if (taskbar) {
         if (item.kind_ == ItemKind::Quota) publish_rect(state_, true, x, y, w, h);
         else if (item.kind_ == ItemKind::Active) publish_rect(state_, false, x, y, w, h);
         else {
@@ -991,7 +1028,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         if (iconDc) IntersectClipRect(dc, x, y, left + diameter + gap, y + h);
         draw_agent_glyph(dc, ringCx - diameter / 2, y + layout.top, diameter,
                          knownPercent, ringHue, color, running, state_, dpi_taskbar(dc), GetTickCount64(), layout.inkDiameter,
-                         taskbarPaint_.load(std::memory_order_relaxed) ? y : -1, item.kind_ == ItemKind::Quota);
+                         taskbar ? y : -1, item.kind_ == ItemKind::Quota, &geometry);
         if (iconDc) RestoreDC(dc, iconDc);
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {
@@ -1022,6 +1059,7 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
     SetTextColor(dc, savedColor);
     SetBkMode(dc, savedBk);
     RestoreDC(dc, savedDc);
+    if (taskbar) publish_item(state_, item.kind_, {x, y, x + w, y + h}, geometry);
 }
 
 Plugin g_plugin;

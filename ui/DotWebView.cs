@@ -17,6 +17,12 @@ namespace BetterMonitor
         private string _bridge;
         private bool _ready, _error, _busy, _installed, _navigating, _showSite, _sleeping, _retirable, _sampled;
         private bool _muted, _starting, _inAction, _canMute, _recording;
+        // A successful click can precede both the permission prompt and
+        // the first recording indicator. Keep the controls reachable.
+        private long _dictationUntil, _lastRecordingSeen;
+        private bool Dictating {
+            get { return _recording || (_inAction && _intent=="dictate") || _lifetime.ElapsedMilliseconds < _dictationUntil; }
+        }
         private long _navigationAt, _callSince, _startingAt, _hiddenAt, _lastUse;
         private int _navigation, _misses;
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 256000, RecursionLimit = 5 };
@@ -35,6 +41,7 @@ namespace BetterMonitor
             public bool waiting { get; set; }
             public bool interrupted { get; set; }
             public bool answered { get; set; }
+            public string watchId { get; set; }
             public string snippet { get; set; }
         }
 
@@ -42,7 +49,7 @@ namespace BetterMonitor
         // pending work or drafts exits completely, including its browser.
         internal bool CanRetire {
             get {
-                return !Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending &&
+                return !Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending && !Dictating &&
                     !_waiting && _reply == null && _intent == null &&
                     _entry.Text.Length == 0 && (!_loaded || _retirable || _error) &&
                     _lifetime.ElapsedMilliseconds - _hiddenAt >= (_loaded && !_error && !_showSite ? KeepReadySeconds*1000 : 12000);
@@ -83,6 +90,7 @@ namespace BetterMonitor
 
         private async void InitializeSurface()
         {
+            WebView2CompositionControl view = null;
             try {
                 using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("BetterMonitor.DotSurface.js"))
                 using (var reader = new StreamReader(stream)) _bridge = reader.ReadToEnd();
@@ -90,7 +98,7 @@ namespace BetterMonitor
                 _body.Children.Add(_web);
                 string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                             "BetterMonitor", "DotWebView");
-                var view = _web;
+                view = _web;
                 var environment = await CoreWebView2Environment.CreateAsync(null, folder, null);
                 if (_disposed || _web != view) return;
                 await view.EnsureCoreWebView2Async(environment);
@@ -138,7 +146,7 @@ namespace BetterMonitor
                 _navigationAt = _lifetime.ElapsedMilliseconds;
                 core.Navigate(DotUrl);
             } catch (Exception ex) {
-                if (!_disposed) FailSurface(ex is WebView2RuntimeNotFoundException ?
+                if (!_disposed && _web == view) FailSurface(ex is WebView2RuntimeNotFoundException ?
                     "Install Microsoft Edge WebView2 Runtime, then retry." : "Couldn’t open the embedded browser. Retry to reconnect.");
             }
         }
@@ -154,6 +162,7 @@ namespace BetterMonitor
         {
             if (_permissionPending) ResolveMicrophone(false);
             _starting = Calling = _canMute = _muted = _recording = _sessionMic = false;
+            _dictationUntil = _lastRecordingSeen = 0;
             _misses = 0;
         }
 
@@ -161,7 +170,7 @@ namespace BetterMonitor
         {
             if (_disposed) return;
             if (!AllowPage(e.Uri)) { e.Cancel = true; Notice("Only ChatGPT and sign-in pages open here."); return; }
-            if (Calling || _starting || _recording) {
+            if (Calling || _starting || Dictating) {
                 e.Cancel = true;
                 Notice("Finish voice before leaving this conversation.");
                 return;
@@ -220,7 +229,8 @@ namespace BetterMonitor
             CancelIntent();
             if (_waiting) Reply("Open Dot to check the conversation.");
             _showSite = true;
-            if (Open) ShowConversation(true);
+            // Prepare the expanded body even when sign-in arrives after dismissal.
+            ShowConversation(true);
             _status.Text = host;
             UpdateToolbar();
         }
@@ -261,6 +271,22 @@ namespace BetterMonitor
             }
         }
 
+        // A disappearing composer can hide the only stop button. Keep the
+        // controls visible during brief remounts. If they never return, close
+        // the browser surface so no capture can be left running out of sight.
+        private bool LostRecordingControls(long now)
+        {
+            if (!_recording || _permissionPending || Calling || _starting) return false;
+            if (now - _lastRecordingSeen >= 10000) {
+                CancelIntent();
+                ReleaseSurface();
+                ShowConversation(false);
+                UpdateToolbar();
+                if (Open) Notice("Dictation stopped because its controls disappeared. Reopen the conversation to retry.");
+            }
+            return true;
+        }
+
         private async void Inspect()
         {
             if (_busy || _disposed || _error || _sleeping || _web == null || _web.CoreWebView2 == null) return;
@@ -283,7 +309,8 @@ namespace BetterMonitor
                 string raw = await Query("inspect");
                 if (_disposed || nav != _navigation || _error || _navigating) return;
                 var surface = raw == null ? null : _json.Deserialize<Surface>(raw);
-                if (surface == null || (!surface.ready && !surface.end && !_starting && !Calling)) {
+                if (surface == null || (!surface.ready && !surface.recording && !surface.end && !_starting && !Calling)) {
+                    if (LostRecordingControls(now)) return;
                     if (age > 10000 || (surface != null && surface.login)) PresentPage("chatgpt.com");
                     if (_showSite) ParkSignIn();
                     return;
@@ -297,7 +324,7 @@ namespace BetterMonitor
                 if (surface.waiting) WaitingForReply();
                 else if (surface.answered) {
                     Reply(surface.snippet);
-                    await Query("ack");
+                    await Query("ack",surface.watchId);
                     if (_disposed || nav != _navigation) return;
                 } else if (surface.interrupted || (_waiting && now - _waitingSince > 180000))
                     Reply("Open Dot to check the conversation.");
@@ -324,19 +351,19 @@ namespace BetterMonitor
                     _inspectTimer.Interval = TimeSpan.FromMilliseconds(440);
                     return;
                 }
-                if (!Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending && !_recording && surface.idle) {
+                if (!Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending && !Dictating && surface.idle) {
                     await SuspendIdle();
-                } else if (Open && !_expanded && surface.idle && !_starting && !Calling && !_recording && !_inAction &&
+                } else if (Open && !_expanded && surface.idle && !_starting && !Calling && !Dictating && !_inAction &&
                            !_permissionPending && _intent == null && _entry.Text.Length == 0 && now - _lastUse > KeepReadySeconds*1000) {
                     ReleaseSurface();
                 } else {
-                    int interval = !_ready || _intent != null || _starting ? 275 :
+                    int interval = !_ready || _intent != null || _starting || Dictating ? 275 :
                         (Calling || (_dotAvatar && !_sampled && age < 6000)) ? 525 : 1050;
                     _inspectTimer.Interval = TimeSpan.FromMilliseconds(interval);
                 }
             } catch (Exception ex) {
                 System.Diagnostics.Trace.WriteLine("Dot control unavailable. " + ex.GetType().Name);
-                if (!_disposed && Open && !_error && !_navigating) PresentPage("chatgpt.com");
+                if (!_disposed && Open && !_error && !_navigating && !LostRecordingControls(_lifetime.ElapsedMilliseconds)) PresentPage("chatgpt.com");
             } finally { _busy = false; }
         }
 
@@ -373,6 +400,8 @@ namespace BetterMonitor
         {
             ++_navigation;
             _inspectTimer.Stop();
+            // No future inspection can complete a reply on this surface.
+            if (_waiting && !_disposed) Reply("Open Dot to check the conversation.");
             if (_permissionPending) ResolveMicrophone(false);
             ResetVoice();
             var old = _web; _web = null;

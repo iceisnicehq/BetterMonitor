@@ -127,6 +127,7 @@ mod windows {
         *mut *mut Stmt,
         *mut *const c_char,
     ) -> c_int;
+    #[cfg(test)]
     type Exec = unsafe extern "C" fn(
         *mut Db,
         *const c_char,
@@ -153,7 +154,10 @@ mod windows {
         open: Open,
         close: Close,
         prepare: Prepare,
+        #[cfg(test)]
         exec: Exec,
+        #[cfg(test)]
+        closed: std::cell::Cell<usize>,
         bind: Bind,
         step: Step,
         finalize: Finalize,
@@ -187,7 +191,10 @@ mod windows {
                 open: f!("sqlite3_open_v2", Open),
                 close: f!("sqlite3_close_v2", Close),
                 prepare: f!("sqlite3_prepare_v2", Prepare),
+                #[cfg(test)]
                 exec: f!("sqlite3_exec", Exec),
+                #[cfg(test)]
+                closed: std::cell::Cell::new(0),
                 bind: f!("sqlite3_bind_int64", Bind),
                 step: f!("sqlite3_step", Step),
                 finalize: f!("sqlite3_finalize", Finalize),
@@ -211,7 +218,11 @@ mod windows {
     impl Drop for Conn<'_> {
         fn drop(&mut self) {
             unsafe {
-                let _ = (self.api.close)(self.raw);
+                let _status = (self.api.close)(self.raw);
+                #[cfg(test)]
+                if _status == OK {
+                    self.api.closed.set(self.api.closed.get() + 1);
+                }
             }
         }
     }
@@ -232,18 +243,7 @@ mod windows {
             let api = Api::load()?;
             let wide = path.to_string_lossy();
             let path = CString::new(wide.as_bytes()).ok()?;
-            let mut raw = ptr::null_mut();
-            if (api.open)(
-                path.as_ptr(),
-                &mut raw,
-                OPEN_READONLY | PRIVATECACHE,
-                ptr::null(),
-            ) != OK
-                || raw.is_null()
-            {
-                return None;
-            }
-            let conn = Conn { api: &api, raw };
+            let conn = open_connection(&api, &path, OPEN_READONLY | PRIVATECACHE)?;
             let start = Local
                 .from_local_datetime(&day.and_hms_opt(0, 0, 0)?)
                 .single()?
@@ -264,6 +264,32 @@ mod windows {
             }
         }
     }
+
+    unsafe fn open_connection<'a>(api: &'a Api, path: &CString, flags: c_int) -> Option<Conn<'a>> {
+        let mut raw = ptr::null_mut();
+        let result = (api.open)(path.as_ptr(), &mut raw, flags, ptr::null());
+        if raw.is_null() {
+            return None;
+        }
+        // sqlite3_open_v2 may return an allocated handle even when it reports
+        // failure. Put it under RAII before checking the result so it closes.
+        let conn = Conn { api, raw };
+        (result == OK).then_some(conn)
+    }
+
+    #[cfg(test)]
+    pub(super) fn failed_open_fixture() -> Option<bool> {
+        unsafe {
+            let api = Api::load()?;
+            let missing_parent = std::env::temp_dir()
+                .join(format!("bm-opencode-missing-parent-{}", std::process::id()))
+                .join("db.sqlite");
+            let path = CString::new(missing_parent.to_string_lossy().as_bytes()).ok()?;
+            let rejected = open_connection(&api, &path, OPEN_READONLY | PRIVATECACHE).is_none();
+            Some(rejected && api.closed.get() == 1)
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn fixture_test(v2: bool) -> Option<(Option<u64>, Option<String>)> {
         unsafe {
@@ -282,11 +308,7 @@ mod windows {
             let api = Api::load()?;
             let wide = path.to_string_lossy();
             let path_c = CString::new(wide.as_bytes()).ok()?;
-            let mut raw = ptr::null_mut();
-            if (api.open)(path_c.as_ptr(), &mut raw, 2 | 4, ptr::null()) != OK || raw.is_null() {
-                return None;
-            }
-            let conn = Conn { api: &api, raw };
+            let conn = open_connection(&api, &path_c, 2 | 4)?;
             let now = Local::now().timestamp_millis();
             let older = now - 5_000;
             let sql = if v2 {
@@ -394,6 +416,11 @@ mod tests {
         assert!(v1.contains("FROM message"));
         assert!(v2.contains("$.model.id"));
         assert!(!v2.contains("SELECT data"));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn failed_sqlite_open_with_nonnull_handle_is_closed() {
+        assert_eq!(windows::failed_open_fixture(), Some(true));
     }
     #[cfg(windows)]
     #[test]

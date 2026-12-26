@@ -1,6 +1,6 @@
 # Run the bridge against a local, disposable WebView2 test page. No sign-in.
 [CmdletBinding()]
-param([string]$OutputDirectory = 'dist/v0.15.3')
+param([string]$OutputDirectory = 'dist/v0.15.4')
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'

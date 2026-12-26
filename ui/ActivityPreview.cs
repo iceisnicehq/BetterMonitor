@@ -18,7 +18,8 @@ namespace BetterMonitor
         private readonly byte[] _sheetPixels = new byte[64 * 64 * 4];
         private readonly byte[] _previewBuffer = new byte[128 * 96 * 4];
         private readonly Stopwatch _previewClock = new Stopwatch();
-        private readonly DispatcherTimer _activityTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        private readonly DispatcherTimer _activityTimer = new DispatcherTimer {
+            Interval = TimeSpan.FromMilliseconds(PreviewMotionPolicy.SampleIntervalMilliseconds(200)) };
         private Image _activityImage, _zoomImage;
         private TextBlock _activityHint;
         private IntPtr _module;
@@ -77,36 +78,55 @@ namespace BetterMonitor
             panel.Children.Add(new Border { Background = BrushOf("#101014"), CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 0, 10), Child = row });
             _activityTimer.Tick += delegate { DrawActivity(); };
-            _iconToggle.Checked += delegate {
-                if (_module == IntPtr.Zero) {
-                    var folder = new FileInfo(typeof(PluginOptions).Assembly.Location).Directory;
-                    // Packaged helper lives under plugins/BetterMonitor. Local builds put plugins beside the EXE.
-                    string plugins = folder.Name.Equals("BetterMonitor", StringComparison.OrdinalIgnoreCase) && folder.Parent != null
-                        ? folder.Parent.FullName : Path.Combine(folder.FullName, "plugins");
-                    _module = LoadLibraryEx(Path.Combine(plugins, "BetterMonitorAgents.dll"), IntPtr.Zero, 0x800);
-                    var address = _module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(_module, "BMPreviewV2");
-                    if (address != IntPtr.Zero)
-                        _render = (PreviewFrame)Marshal.GetDelegateForFunctionPointer(address, typeof(PreviewFrame));
-                }
-                if (_render == null) { _activityHint.Text = "Update the plugin DLL"; return; }
-                _previewClock.Restart(); DrawActivity(); _activityTimer.Start();
-            };
-            _iconToggle.Unchecked += delegate { _activityTimer.Stop(); _playlistPreview = null; };
+            _iconToggle.Checked += delegate { RefreshActivityPreview(); };
+            _iconToggle.Unchecked += delegate { RefreshActivityPreview(); _playlistPreview = null; };
             Closed += delegate {
                 _activityTimer.Stop();
                 _render = null;
                 if (_module != IntPtr.Zero) { FreeLibrary(_module); _module = IntPtr.Zero; }
             };
+            System.ComponentModel.PropertyChangedEventHandler windowsMotion = delegate(object sender, System.ComponentModel.PropertyChangedEventArgs args) {
+                if (args.PropertyName == "ClientAreaAnimation" && _followWindows.IsChecked == true) RefreshPreviewMotion();
+            };
+            Loaded += delegate { SystemParameters.StaticPropertyChanged += windowsMotion; };
+            Unloaded += delegate { SystemParameters.StaticPropertyChanged -= windowsMotion; };
+            IsVisibleChanged += delegate { RefreshActivityPreview(); SyncSheetPreview(); };
+            StateChanged += delegate { RefreshActivityPreview(); SyncSheetPreview(); };
+        }
+
+        private void RefreshActivityPreview()
+        {
+            bool active = PreviewMotionPolicy.ShouldRender(IsVisible && WindowState != WindowState.Minimized && _current == _motionSection, _iconToggle.IsChecked == true);
+            if (!active) { _activityTimer.Stop(); return; }
+            if (_module == IntPtr.Zero) {
+                var folder = new FileInfo(typeof(PluginOptions).Assembly.Location).Directory;
+                // Packaged helper lives under plugins/BetterMonitor. Local builds put plugins beside the EXE.
+                string plugins = folder.Name.Equals("BetterMonitor", StringComparison.OrdinalIgnoreCase) && folder.Parent != null
+                    ? folder.Parent.FullName : Path.Combine(folder.FullName, "plugins");
+                _module = LoadLibraryEx(Path.Combine(plugins, "BetterMonitorAgents.dll"), IntPtr.Zero, 0x800);
+                var address = _module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(_module, "BMPreviewV2");
+                if (address != IntPtr.Zero)
+                    _render = (PreviewFrame)Marshal.GetDelegateForFunctionPointer(address, typeof(PreviewFrame));
+            }
+            if (_render == null) { _activityHint.Text = "Update the plugin DLL"; return; }
+            if (!_activityTimer.IsEnabled) _previewClock.Restart();
+            DrawActivity();
+            if (PreviewMotionEnabled) _activityTimer.Start(); else _activityTimer.Stop();
+        }
+
+        private void RedrawStill(object sender, RoutedEventArgs args)
+        {
+            if (!_activityTimer.IsEnabled) DrawActivity();
         }
 
         private void DrawActivity()
         {
-            if (_render == null || WindowState == WindowState.Minimized) return;
+            if (_render == null || !IsVisible || WindowState == WindowState.Minimized || _iconToggle.IsChecked != true || _current != _motionSection) return;
             string color = _glowColor.Text.Trim();
             if (!Preferences.IsValidGlowColor(color)) { _activityHint.Text = "Enter #RRGGBB"; return; }
             int size;
             if (!Int32.TryParse(_iconSize.Text, out size) || size < 12 || size > 64) size = 32;
-            bool motion = _animations.IsChecked == true && (_followWindows.IsChecked != true || SystemParameters.ClientAreaAnimation);
+            bool motion = PreviewMotionEnabled;
             long ticks = motion ? _previewClock.ElapsedMilliseconds : 0;
             int speed = (int)_iconSpeed.Value;
             var mode = (WorkingPlayback)_workingMode.SelectedIndex;
@@ -140,5 +160,14 @@ namespace BetterMonitor
             int index = IconPublisher.WorkingIndex(mode, pause, speed, ticks, length == 0 ? columns : length);
             return index < 0 ? _cells[_rowChoices[0].SelectedIndex * columns] : _cells[row * columns + index];
         }
+    }
+
+    internal static class PreviewMotionPolicy
+    {
+        internal static bool ShouldRender(bool pageVisible, bool previewEnabled) { return pageVisible && previewEnabled; }
+        internal static bool ShouldAnimate(bool animations, bool followWindows, bool windowsAnimations)
+        { return animations && (!followWindows || windowsAnimations); }
+        internal static int SampleIntervalMilliseconds(int speedPercent)
+        { return Math.Max(1, 10000 / Math.Max(1, speedPercent)); }
     }
 }

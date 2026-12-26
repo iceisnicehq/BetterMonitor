@@ -9,6 +9,9 @@ on:
       - 'tests/native/**'
       - 'portable/BetterMonitor-win-x64.zip'
       - 'portable/BetterMonitor-TrafficMonitor-x64.zip'
+      - 'portable/BetterMonitor-Temperatures-x64.zip'
+      - 'tests/*-fixtures.py'
+      - 'tests/quota-refresh.py'
   workflow_dispatch:
 permissions:
   contents: write
@@ -42,6 +45,20 @@ jobs:
         run: |
           ./tests/test-official-host.ps1
           "hash=$((Get-FileHash portable/BetterMonitor-win-x64.zip).Hash)" >> $env:GITHUB_OUTPUT
+      - name: Test the packaged collector and the optional temperature DLL
+        shell: pwsh
+        run: |
+          $check = Join-Path $env:RUNNER_TEMP 'component-check'
+          Expand-Archive -LiteralPath 'portable/BetterMonitor-TrafficMonitor-x64.zip' -DestinationPath "$check/agents"
+          $engine = "$check/agents/plugins/BetterMonitor/bettermonitor-engine.exe"
+          foreach ($case in 'metadata-fixtures','provider-fixtures','quota-refresh') {
+            python "tests/$case.py" $engine
+            if ($LASTEXITCODE) { throw "$case failed" }
+          }
+          Expand-Archive -LiteralPath 'portable/BetterMonitor-Temperatures-x64.zip' -DestinationPath "$check/temperatures"
+          ./tools/build-plugin.ps1 -Temperatures -Test -OutputDirectory "$check/native"
+          & "$check/native/plugin-obj/TemperatureTest.exe" "$check/temperatures/plugins/BetterMonitorTemperatures.dll"
+          if ($LASTEXITCODE) { throw 'Packaged temperature renderer failed' }
       - name: Locate the immutable release input
         id: source
         shell: pwsh
@@ -76,6 +93,7 @@ jobs:
           if ($env:TAG -ne "v$version") { throw 'Tag and Cargo.toml version differ' }
           $archive = 'portable/BetterMonitor-win-x64.zip'
           $addon = 'portable/BetterMonitor-TrafficMonitor-x64.zip'
+          $temperatures = 'portable/BetterMonitor-Temperatures-x64.zip'
           if ((Get-FileHash $archive).Hash -ne $env:TESTED_HASH) { ./tests/test-official-host.ps1 -Archive $archive }
           $notes = "docs/releases/$env:TAG.md"
           $check = Join-Path $env:RUNNER_TEMP 'release-check'
@@ -94,9 +112,9 @@ jobs:
           foreach ($file in $components) {
             if ((Get-FileHash "$pluginDir/$file").Hash -ne (Get-FileHash "$check/addon/plugins/$file").Hash) { throw "Package mismatch: $file" }
           }
-          foreach ($asset in $archive,$addon) {
+          foreach ($asset in $archive,$addon,$temperatures) {
             $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $(Split-Path -Leaf $asset)" | Set-Content -Encoding ascii "$asset.sha256"
           }
-          gh release create $env:TAG $archive "$archive.sha256" $addon "$addon.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "BetterMonitor $env:TAG for TrafficMonitor" --notes-file $notes
+          gh release create $env:TAG $archive "$archive.sha256" $addon "$addon.sha256" $temperatures "$temperatures.sha256" --repo $env:GITHUB_REPOSITORY --verify-tag --title "BetterMonitor $env:TAG for TrafficMonitor" --notes-file $notes
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed' }

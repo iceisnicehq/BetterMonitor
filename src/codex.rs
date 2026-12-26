@@ -7,7 +7,9 @@
 use chrono::{DateTime, Local, TimeZone};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(test)]
+use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -22,11 +24,15 @@ const ACTIVE_WINDOW: Duration = Duration::from_secs(6 * 60);
 const COLD_HISTORY_FILES: usize = 8;
 const QUOTA_HISTORY_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const QUOTA_HISTORY_TAIL_BYTES: u64 = 64 * 1024;
+// Check a bounded number of long-archived tails on each discovery pass.
+// An observed size change always takes priority over these first-look probes.
+const ARCHIVE_PROBES_PER_PASS: usize = 32;
 const STARTUP_TAIL_BYTES: u64 = 512 * 1024;
 const TURN_RECOVERY_TAIL_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_BYTES_PER_FILE_SAMPLE: u64 = 1024 * 1024;
 const MAX_HISTORY: usize = 120;
 const MAX_DAILY_COLD_FILES: usize = 64;
+const MAX_RECORD_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default)]
 struct QuotaWindow {
@@ -36,10 +42,18 @@ struct QuotaWindow {
     estimated_reset: bool,
 }
 
+#[derive(Copy, Clone)]
+struct RolloutStamp {
+    modified: SystemTime,
+    size: u64,
+    checked: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 struct Cursor {
     offset: u64,
     pending: Vec<u8>,
+    discarding_oversized: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -56,7 +70,7 @@ struct Session {
     last_file_modified: i64,
     file_len: u64,
     needs_read: bool,
-    seen_start: bool,
+    file_stamp: Option<SystemTime>,
     turn_id: Option<String>,
     activity_at: Option<i64>,
 }
@@ -119,23 +133,23 @@ pub struct CodexMonitor {
     home: PathBuf,
     sessions_root: PathBuf,
     sessions: HashMap<String, Session>,
+    daily_ids: HashSet<String>,
     primary: Option<QuotaWindow>,
     secondary: Option<QuotaWindow>,
     plan: Option<String>,
-    quota_observed_at: Option<i64>,
-    history: VecDeque<(i64, f64)>,
-    quota_observations: VecDeque<QuotaObservation>,
+    // Keep RFC3339 subsecond order internally; the public protocol uses Unix seconds.
+    quota_observed_at: Option<(i64, u32)>,
+    quota_observations: BTreeMap<(i64, u32), QuotaObservation>,
     cost_today_usd: Option<f64>,
     cost_partial: bool,
     cost_response_ids: HashSet<String>,
     cost_date: Option<chrono::NaiveDate>,
     daily_scan_partial: bool,
     last_discovery: Option<SystemTime>,
-    history_file_stamps: HashMap<PathBuf, (SystemTime, u64)>,
+    history_file_stamps: HashMap<PathBuf, RolloutStamp>,
     tail_activity: HashMap<PathBuf, i64>,
     metadata_cache: HashMap<String, ThreadMeta>,
     last_metadata_lookup: Option<SystemTime>,
-    observed_at: Option<i64>,
 }
 
 impl Default for CodexMonitor {
@@ -162,12 +176,12 @@ impl CodexMonitor {
             home: home.clone(),
             sessions_root: home.join("sessions"),
             sessions: HashMap::new(),
+            daily_ids: HashSet::new(),
             primary: None,
             secondary: None,
             plan: None,
             quota_observed_at: None,
-            history: VecDeque::new(),
-            quota_observations: VecDeque::new(),
+            quota_observations: BTreeMap::new(),
             cost_today_usd: None,
             // No verified local per-token pricing source is used, so no cost
             // estimate is emitted and there is no partial estimate to label.
@@ -180,7 +194,6 @@ impl CodexMonitor {
             tail_activity: HashMap::new(),
             metadata_cache: HashMap::new(),
             last_metadata_lookup: None,
-            observed_at: None,
         }
     }
 
@@ -194,7 +207,6 @@ impl CodexMonitor {
         self.enrich_active_metadata(now);
         self.apply_titles();
         self.refresh_expired_quotas(now);
-        self.observed_at = self.quota_observed_at;
         if self.cost_today_usd.is_some() && self.daily_scan_partial {
             self.cost_partial = true;
         }
@@ -221,7 +233,8 @@ impl CodexMonitor {
             .from_local_datetime(&today.and_hms_opt(0, 0, 0).unwrap())
             .earliest()
             .map(|midnight| midnight.timestamp());
-        let mut daily_ids = HashSet::new();
+        // Keep only IDs after a rollout is archived. Discard these at local midnight.
+        let daily_ids = &mut self.daily_ids;
         let mut agents_today_partial = !self.sessions_root.is_dir() || today_start.is_none();
         for (path, &at) in &self.tail_activity {
             if today_start.is_some_and(|start| at >= start && at <= now) {
@@ -230,15 +243,12 @@ impl CodexMonitor {
                 }
             }
         }
-        agents_today_partial |= self
-            .history_file_stamps
-            .iter()
-            .any(|(path, (modified, _))| {
-                DateTime::<Local>::from(*modified).date_naive() == today
-                    && session_id_from_path(path).is_some_and(|id| {
-                        !self.sessions.contains_key(&id) && !daily_ids.contains(&id)
-                    })
-            });
+        agents_today_partial |= self.history_file_stamps.iter().any(|(path, stamp)| {
+            now.saturating_sub(system_seconds(stamp.modified)) < 2 * 86400
+                && DateTime::<Local>::from(stamp.modified).date_naive() == today
+                && session_id_from_path(path)
+                    .is_some_and(|id| !self.sessions.contains_key(&id) && !daily_ids.contains(&id))
+        });
         for (id, session) in &self.sessions {
             let activity_today = session
                 .activity_at
@@ -256,7 +266,7 @@ impl CodexMonitor {
             }
         }
         let (used_today_pct, usage_today_partial) = daily_quota_usage(
-            &self.quota_observations,
+            self.quota_observations.values(),
             today_start,
             self.daily_scan_partial,
         );
@@ -280,17 +290,34 @@ impl CodexMonitor {
             "plan": self.plan,
             "primary": self.primary.as_ref().map(window_json),
             "secondary": self.secondary.as_ref().map(window_json),
-            "history": self.history.iter().map(|(at, remaining)| json!({"at": at, "remaining": remaining})).collect::<Vec<_>>(),
+            "history": self.history().into_iter().map(|(at, remaining)| json!({"at": at, "remaining": remaining})).collect::<Vec<_>>(),
             "agents": agents,
             "cost_today_usd": self.cost_today_usd,
             "cost_partial": self.cost_partial,
-            "agents_today": self.sessions_root.is_dir().then_some(daily_ids.len()),
+            "agents_today": self.sessions_root.is_dir().then_some(self.daily_ids.len()),
             "agents_today_partial": agents_today_partial,
             "used_today_pct": used_today_pct,
             "usage_today_partial": usage_today_partial,
-            "observed_at": self.observed_at,
+            "observed_at": self.quota_observed_at.map(|stamp| stamp.0),
             "status": status,
         })
+    }
+
+    fn history(&self) -> Vec<(i64, f64)> {
+        // The graph uses second-sized buckets. Keep the final reading in
+        // each bucket, including when files are discovered out of order.
+        let mut points = Vec::new();
+        for observation in self.quota_observations.values().rev() {
+            if points.last().is_some_and(|&(at, _)| at == observation.at) {
+                continue;
+            }
+            points.push((observation.at, 100.0 - observation.used_pct));
+            if points.len() == MAX_HISTORY {
+                break;
+            }
+        }
+        points.reverse();
+        points
     }
 
     fn apply_titles(&mut self) {
@@ -340,174 +367,198 @@ impl CodexMonitor {
         let mut files = Vec::new();
         collect_session_files(&self.sessions_root, &mut files, 5);
         files.sort_by_key(|(_, modified, _)| std::cmp::Reverse(*modified));
-        self.collect_quota_history(&files, now);
+        let resumed = self.collect_quota_history(&files, now);
+        let now_seconds = system_seconds(now);
         let today = Local::now().date_naive();
-        let today_paths = files
-            .iter()
-            .filter(|(_, modified, _)| DateTime::<Local>::from(*modified).date_naive() == today)
-            .map(|(path, _, _)| path.clone())
-            .collect::<HashSet<_>>();
-
-        let cold_ids = files
-            .iter()
-            .filter(|(_, modified, _)| {
-                now.duration_since(*modified).unwrap_or_default() > STARTUP_WINDOW
-            })
-            .take(COLD_HISTORY_FILES)
-            .map(|(path, _, _)| path.clone())
-            .collect::<HashSet<_>>();
-        let daily_cold_ids = files
-            .iter()
-            .filter(|(_, modified, _)| {
-                DateTime::<Local>::from(*modified).date_naive() == today
-                    && now.duration_since(*modified).unwrap_or_default() > STARTUP_WINDOW
-            })
-            .take(MAX_DAILY_COLD_FILES)
-            .map(|(path, _, _)| path.clone())
-            .collect::<HashSet<_>>();
-        let eligible_today = files
-            .iter()
-            .filter(|(path, modified, _)| {
-                DateTime::<Local>::from(*modified).date_naive() == today
-                    && (now.duration_since(*modified).unwrap_or_default() <= STARTUP_WINDOW
-                        || daily_cold_ids.contains(path))
-            })
-            .count();
-        self.daily_scan_partial = eligible_today < today_paths.len()
-            || files
-                .iter()
-                .any(|(path, _, len)| today_paths.contains(path) && *len > STARTUP_TAIL_BYTES);
+        let mut cold_files = 0;
+        let mut daily_cold_files = 0;
+        let mut present_ids = HashSet::new();
+        self.daily_scan_partial = false;
         for (path, modified, len) in files {
+            let recent_write = now.duration_since(modified).unwrap_or_default() <= STARTUP_WINDOW;
+            let written_today = DateTime::<Local>::from(modified).date_naive() == today;
+            if !recent_write {
+                cold_files += 1;
+                if written_today {
+                    daily_cold_files += 1;
+                }
+            }
+            let cold_candidate = !recent_write && cold_files <= COLD_HISTORY_FILES;
+            let daily_candidate = written_today && daily_cold_files <= MAX_DAILY_COLD_FILES;
+            self.daily_scan_partial |=
+                written_today && (len > STARTUP_TAIL_BYTES || (!recent_write && !daily_candidate));
+            let recent_startup = recent_write
+                || resumed.contains(&path)
+                || self.tail_activity.get(&path).is_some_and(|at| {
+                    *at > 0
+                        && *at <= now_seconds
+                        && now_seconds.saturating_sub(*at) <= ACTIVE_WINDOW.as_secs() as i64
+                });
             let Some(id) = session_id_from_path(&path) else {
                 continue;
             };
-            let stamp = modified;
+            // Prefer the newest path when both sides of a move are visible.
+            if present_ids.contains(&id) {
+                continue;
+            }
             let modified_seconds = system_seconds(modified);
             if let Some(session) = self.sessions.get_mut(&id) {
-                session.last_file_modified = modified_seconds;
-                if session.file_len != len {
-                    session.needs_read = true;
+                if session.path == path {
+                    session.last_file_modified = modified_seconds;
+                    session.needs_read |=
+                        session.file_len != len || session.file_stamp != Some(modified);
+                    present_ids.insert(id);
+                    continue;
                 }
+            } else if !recent_startup && !cold_candidate && !daily_candidate {
                 continue;
             }
-            let age = now.duration_since(stamp).unwrap_or_default();
-            let recent_startup = age <= STARTUP_WINDOW;
-            if !recent_startup && !cold_ids.contains(&path) && !daily_cold_ids.contains(&path) {
-                continue;
-            }
-            let start_offset = len.saturating_sub(STARTUP_TAIL_BYTES);
+            present_ids.insert(id.clone());
             let mut session = Session {
-                path: path.clone(),
-                cursor: Cursor {
-                    offset: start_offset,
-                    pending: Vec::new(),
-                },
+                path,
                 last_file_modified: modified_seconds,
+                file_stamp: Some(modified),
                 file_len: len,
                 ..Session::default()
             };
-            read_session_header(self, &path, &mut session);
-            // On a bounded tail, drop bytes through the first newline so a
-            // partial JSON object at the seek boundary cannot be misparsed.
-            if start_offset > 0 {
-                if let Ok(mut file) = File::open(&path) {
-                    if file.seek(SeekFrom::Start(start_offset)).is_ok() {
-                        let mut tail = Vec::new();
-                        let mut bounded = file.take(len - start_offset);
-                        if bounded.read_to_end(&mut tail).is_ok() {
-                            if let Some(newline) = tail.iter().position(|b| *b == b'\n') {
-                                session.cursor.offset = start_offset + tail.len() as u64;
-                                process_bytes(
-                                    self,
-                                    &id,
-                                    &mut session,
-                                    &tail[newline + 1..],
-                                    modified_seconds,
-                                );
-                            } else {
-                                session.cursor.offset = start_offset + tail.len() as u64;
-                            }
-                        }
-                    }
-                }
-            } else if let Ok(file) = File::open(&path) {
-                let mut initial = Vec::new();
-                let mut bounded = file.take(len);
-                if bounded.read_to_end(&mut initial).is_ok() {
-                    session.cursor.offset = initial.len() as u64;
-                    process_bytes(self, &id, &mut session, &initial, modified_seconds);
-                }
+            if let Ok(mut file) = File::open(&session.path) {
+                read_initial_session(
+                    self,
+                    &id,
+                    &mut session,
+                    &mut file,
+                    written_today,
+                    recent_startup || cold_candidate,
+                );
             }
-            if DateTime::<Local>::from(stamp).date_naive() == today
-                && session.activity_at.is_none()
-                && len > STARTUP_TAIL_BYTES
-            {
-                recover_daily_activity(&path, len, &mut session);
-            }
-            if recent_startup || cold_ids.contains(&path) {
-                recover_turn_state(&path, len, &mut session);
-            }
+            session.needs_read = session.cursor.offset < len;
             self.sessions.insert(id, session);
         }
+        self.sessions.retain(|id, _| present_ids.contains(id));
+        self.metadata_cache.retain(|id, _| present_ids.contains(id));
     }
 
-    fn collect_quota_history(&mut self, files: &[(PathBuf, SystemTime, u64)], now: SystemTime) {
-        let mut current = HashSet::new();
-        for (path, modified, len) in files {
-            if now.duration_since(*modified).unwrap_or_default() > QUOTA_HISTORY_WINDOW {
-                continue;
+    fn collect_quota_history(
+        &mut self,
+        files: &[(PathBuf, SystemTime, u64)],
+        now: SystemTime,
+    ) -> HashSet<PathBuf> {
+        let now_seconds = system_seconds(now);
+        let mut budget = ARCHIVE_PROBES_PER_PASS;
+        let mut previous = std::mem::take(&mut self.history_file_stamps);
+        let mut resumed = HashSet::new();
+        for (path, modified, size) in files {
+            let old = previous.remove(path);
+            let changed = old.is_some_and(|s| s.size != *size || s.modified != *modified);
+            let mut checked = !changed && old.is_some_and(|s| s.checked);
+            let archived = now.duration_since(*modified).unwrap_or_default() > QUOTA_HISTORY_WINDOW;
+            if !checked && (changed || !archived || budget > 0) {
+                if archived && !changed {
+                    budget -= 1;
+                }
+                let progress = read_quota_history_tail(
+                    self,
+                    path,
+                    *size,
+                    system_seconds(*modified),
+                    now_seconds,
+                );
+                checked = progress.is_some();
+                if changed
+                    || progress.is_some_and(|at| {
+                        at > 0
+                            && at <= now_seconds
+                            && now_seconds.saturating_sub(at) <= ACTIVE_WINDOW.as_secs() as i64
+                    })
+                {
+                    resumed.insert(path.clone());
+                }
             }
-            current.insert(path.clone());
-            if self.history_file_stamps.get(path) == Some(&(*modified, *len)) {
-                continue;
-            }
-            read_quota_history_tail(self, path, *len, system_seconds(*modified));
-            self.history_file_stamps
-                .insert(path.clone(), (*modified, *len));
+            self.history_file_stamps.insert(
+                path.clone(),
+                RolloutStamp {
+                    modified: *modified,
+                    size: *size,
+                    checked,
+                },
+            );
         }
-        self.history_file_stamps
-            .retain(|path, _| current.contains(path));
-        self.tail_activity.retain(|path, _| current.contains(path));
+        self.tail_activity
+            .retain(|path, _| self.history_file_stamps.contains_key(path));
+        resumed
     }
 
     fn read_session_updates(&mut self, now: i64) {
         // Keep only active or recently changed files hot. The discovery pass
         // still notices an old session when it is resumed and marks it dirty.
-        let ids = self.sessions.keys().cloned().collect::<Vec<_>>();
+        let ids = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| {
+                s.needs_read
+                    || session_is_running(s, now)
+                    || now.abs_diff(s.last_file_modified) <= ACTIVE_WINDOW.as_secs()
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
         for id in ids {
             let Some(mut session) = self.sessions.remove(&id) else {
                 continue;
             };
-            let recently_modified =
-                now.saturating_sub(session.last_file_modified) <= ACTIVE_WINDOW.as_secs() as i64;
-            if !session.running && !session.needs_read && !recently_modified {
-                self.sessions.insert(id, session);
-                continue;
-            }
-            if let Ok(mut file) = File::open(&session.path) {
-                if let Ok(meta) = file.metadata() {
-                    let len = meta.len();
-                    if len < session.cursor.offset {
-                        // Rotation/truncation: restart the byte cursor while
-                        // keeping metadata already recovered for this session.
-                        session.cursor = Cursor::default();
-                    }
-                    let remaining = len.saturating_sub(session.cursor.offset);
-                    if remaining > 0 && file.seek(SeekFrom::Start(session.cursor.offset)).is_ok() {
-                        let take = remaining.min(MAX_BYTES_PER_FILE_SAMPLE) as usize;
-                        let mut bytes = vec![0; take];
-                        if let Ok(read) = file.read(&mut bytes) {
-                            bytes.truncate(read);
-                            session.cursor.offset += read as u64;
-                            process_bytes(self, &id, &mut session, &bytes, now);
+            match File::open(&session.path) {
+                Ok(mut file) => {
+                    if let Ok(meta) = file.metadata() {
+                        let len = meta.len();
+                        let stamp = meta.modified().ok();
+                        let replaced = len == session.cursor.offset
+                            && session.file_stamp.is_some()
+                            && stamp.is_some()
+                            && stamp != session.file_stamp;
+                        if len < session.cursor.offset || replaced {
+                            // A rewritten file can be exactly the same length as the previous one.
+                            // Reset the cursor and turn together, keeping today's evidence.
+                            session = Session {
+                                path: session.path,
+                                activity_at: session.activity_at,
+                                file_len: len,
+                                file_stamp: stamp,
+                                last_file_modified: stamp.map(system_seconds).unwrap_or(now),
+                                ..Session::default()
+                            };
+                            // Windows may publish a delayed write timestamp when a writer closes.
+                            // Keep that rescan bounded, even for gigabyte-sized rollouts.
+                            read_initial_session(self, &id, &mut session, &mut file, true, true);
                         }
+                        let remaining = len.saturating_sub(session.cursor.offset);
+                        if remaining > 0
+                            && file.seek(SeekFrom::Start(session.cursor.offset)).is_ok()
+                        {
+                            let take = remaining.min(MAX_BYTES_PER_FILE_SAMPLE) as usize;
+                            let mut bytes = vec![0; take];
+                            if let Ok(read) = file.read(&mut bytes) {
+                                bytes.truncate(read);
+                                session.cursor.offset += read as u64;
+                                process_bytes(self, &id, &mut session, &bytes, now);
+                            }
+                        }
+                        if let Some(modified) = stamp {
+                            session.last_file_modified = system_seconds(modified);
+                            session.file_stamp = stamp;
+                        }
+                        session.file_len = len;
+                        session.needs_read = session.cursor.offset < len;
                     }
-                    if let Ok(modified) = meta.modified() {
-                        session.last_file_modified = system_seconds(modified);
-                    }
-                    session.file_len = len;
-                    session.needs_read = session.cursor.offset < len;
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    session = Session {
+                        path: session.path,
+                        activity_at: session.activity_at,
+                        ..Session::default()
+                    };
+                    self.metadata_cache.remove(&id);
+                }
+                // A sharing violation is transient. Retry without dropping a live turn.
+                Err(_) => session.needs_read = true,
             }
             self.sessions.insert(id, session);
         }
@@ -543,6 +594,43 @@ fn collect_session_files(root: &Path, out: &mut Vec<(PathBuf, SystemTime, u64)>,
     }
 }
 
+fn read_initial_session(
+    monitor: &mut CodexMonitor,
+    id: &str,
+    session: &mut Session,
+    file: &mut File,
+    written_today: bool,
+    recover_turn: bool,
+) {
+    let path = session.path.clone();
+    let len = session.file_len;
+    let start = len.saturating_sub(STARTUP_TAIL_BYTES);
+    if start > 0 {
+        read_session_header(monitor, &path, session);
+    }
+    // Read one byte of overlap. An exact line boundary keeps the first record,
+    // a mid-record boundary discards data through the next newline.
+    let begin = start.saturating_sub(1);
+    let mut tail = Vec::new();
+    if file.seek(SeekFrom::Start(begin)).is_err()
+        || file.take(len - begin).read_to_end(&mut tail).is_err()
+    {
+        return;
+    }
+    session.cursor.offset = begin + tail.len() as u64;
+    session.cursor.discarding_oversized = start > 0;
+    process_bytes(monitor, id, session, &tail, session.last_file_modified);
+    if start == 0 {
+        return;
+    }
+    if written_today && session.activity_at.is_none() {
+        recover_daily_activity(&path, len, session);
+    }
+    if recover_turn {
+        recover_turn_state(&path, len, session);
+    }
+}
+
 fn read_session_header(monitor: &mut CodexMonitor, path: &Path, session: &mut Session) {
     let Ok(mut file) = File::open(path) else {
         return;
@@ -568,44 +656,61 @@ fn read_quota_history_tail(
     path: &Path,
     file_len: u64,
     fallback_at: i64,
-) {
-    let start = file_len.saturating_sub(QUOTA_HISTORY_TAIL_BYTES);
-    let Ok(mut file) = File::open(path) else {
-        return;
-    };
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        return;
-    }
+    now: i64,
+) -> Option<i64> {
+    let mut file = File::open(path).ok()?;
     let mut tail = Vec::new();
-    let mut bounded = file.take(file_len - start);
-    if bounded.read_to_end(&mut tail).is_err() {
-        return;
+    let mut start = file_len.saturating_sub(QUOTA_HISTORY_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    (&mut file)
+        .take(file_len - start)
+        .read_to_end(&mut tail)
+        .ok()?;
+    // A single tool response may fill the entire short tail. Widen it only
+    // when the first boundary would leave no complete record to inspect.
+    if start > 0 && !tail.strip_suffix(b"\n").unwrap_or(&tail).contains(&b'\n') {
+        start = file_len.saturating_sub(STARTUP_TAIL_BYTES);
+        tail.clear();
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.take(file_len - start).read_to_end(&mut tail).ok()?;
     }
     let bytes = if start == 0 {
         tail.as_slice()
     } else if let Some(newline) = tail.iter().position(|byte| *byte == b'\n') {
         &tail[newline + 1..]
     } else {
-        return;
+        return Some(0);
     };
+    let mut latest = 0;
     for line in bytes.split(|byte| *byte == b'\n') {
         let Ok(record) = serde_json::from_slice::<Record>(line) else {
             continue;
         };
+        let stamp = record.timestamp.as_deref().and_then(event_timestamp);
+        if let Some((at, _)) = stamp {
+            if at <= now {
+                latest = latest.max(at);
+            }
+        }
         if record.kind.as_deref() != Some("event_msg") {
             continue;
         }
         let Some(payload) = record.payload else {
             continue;
         };
-        // Windows can keep yesterday's last-write time on an open rollout.
-        // Use the event timestamp in the already-read tail for resumed chats.
+        // Only a task or usage record counts toward today's distinct sessions.
         if matches!(
             payload.kind.as_deref(),
             Some("task_started" | "token_count")
         ) {
-            if let Some(at) = record.timestamp.as_deref().and_then(parse_timestamp) {
-                monitor.tail_activity.insert(path.to_owned(), at);
+            if let Some((at, _)) = stamp {
+                if at <= now && now.saturating_sub(at) < 2 * 86400 {
+                    monitor
+                        .tail_activity
+                        .entry(path.to_owned())
+                        .and_modify(|previous| *previous = (*previous).max(at))
+                        .or_insert(at);
+                }
             }
         }
         if payload.kind.as_deref() != Some("token_count") {
@@ -619,14 +724,13 @@ fn read_quota_history_tail(
             .as_deref()
             .map_or(true, |id| id == "codex")
         {
-            let at = record
-                .timestamp
-                .as_deref()
-                .and_then(parse_timestamp)
-                .unwrap_or(fallback_at);
-            update_rate_limits(monitor, rate_limits, at);
+            let at = stamp.unwrap_or((fallback_at, 0));
+            if now.saturating_sub(at.0) <= QUOTA_HISTORY_WINDOW.as_secs() as i64 {
+                update_rate_limits(monitor, rate_limits, at);
+            }
         }
     }
+    Some(latest)
 }
 
 fn process_bytes(
@@ -636,36 +740,30 @@ fn process_bytes(
     bytes: &[u8],
     now: i64,
 ) {
-    session.cursor.pending.extend_from_slice(bytes);
-    let lines = session
-        .cursor
-        .pending
-        .split(|byte| *byte == b'\n')
-        .map(<[u8]>::to_vec)
-        .collect::<Vec<_>>();
-    let complete_count = session
-        .cursor
-        .pending
-        .iter()
-        .filter(|byte| **byte == b'\n')
-        .count();
-    let complete = session
-        .cursor
-        .pending
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    if complete > 0 {
-        session.cursor.pending.drain(..complete);
+    let mut pending = std::mem::take(&mut session.cursor.pending);
+    let data = if pending.is_empty() {
+        bytes
+    } else {
+        pending.extend_from_slice(bytes);
+        pending.as_slice()
+    };
+    let mut records = data.split_inclusive(|byte| *byte == b'\n');
+    if session.cursor.discarding_oversized {
+        if !records.next().is_some_and(|prefix| prefix.ends_with(b"\n")) {
+            return;
+        }
+        session.cursor.discarding_oversized = false;
     }
-    for line in lines.into_iter().take(complete_count) {
-        process_line(monitor, session, &line, now);
-    }
-    // Avoid unbounded retention from a corrupted or unexpectedly huge partial
-    // line. JSONL records are normally small; discard malformed oversized data.
-    if session.cursor.pending.len() > 2 * 1024 * 1024 {
-        session.cursor.pending.clear();
+    for line in records {
+        if let Some(record) = line.strip_suffix(b"\n") {
+            if record.len() <= MAX_RECORD_BYTES {
+                process_line(monitor, session, record, now);
+            }
+        } else if line.len() <= MAX_RECORD_BYTES {
+            session.cursor.pending = line.to_vec();
+        } else {
+            session.cursor.discarding_oversized = true;
+        }
     }
 }
 
@@ -679,11 +777,12 @@ fn process_line(monitor: &mut CodexMonitor, session: &mut Session, line: &[u8], 
     let Some(payload) = record.payload.as_ref() else {
         return;
     };
-    let event_at = record
+    let timestamp = record
         .timestamp
         .as_deref()
-        .and_then(parse_timestamp)
-        .unwrap_or(now);
+        .and_then(event_timestamp)
+        .unwrap_or((now, 0));
+    let event_at = timestamp.0;
     if session.running {
         // JSONL events, including tool and token events, provide structural
         // progress without inspecting their content or arguments.
@@ -697,11 +796,10 @@ fn process_line(monitor: &mut CodexMonitor, session: &mut Session, line: &[u8], 
         "turn_context" => {
             session.model = payload.model.clone();
             session.effort = payload.effort.clone();
-            session.seen_start = true;
         }
         "event_msg" => {
             if let Some(event_type) = payload.kind.as_deref() {
-                process_event(monitor, session, event_type, payload, event_at);
+                process_event(monitor, session, event_type, payload, timestamp);
             }
         }
         "token_usage_record" => {
@@ -727,12 +825,12 @@ fn process_event(
     session: &mut Session,
     event_type: &str,
     payload: &RecordPayload,
-    event_at: i64,
+    timestamp: (i64, u32),
 ) {
+    let event_at = timestamp.0;
     match event_type {
         "task_started" => {
             session.running = true;
-            session.seen_start = true;
             session.last_event_at = event_at;
             session.turn_id = payload.turn_id.clone();
             session.activity_at = Some(event_at);
@@ -757,7 +855,7 @@ fn process_event(
                     .as_deref()
                     .map_or(true, |id| id == "codex")
                 {
-                    update_rate_limits(monitor, rate_limits, event_at);
+                    update_rate_limits(monitor, rate_limits, timestamp);
                 }
             }
         }
@@ -785,27 +883,29 @@ fn recover_turn_state(path: &Path, file_len: u64, session: &mut Session) {
     } else {
         return;
     };
-    let mut state = None;
+    let mut state: Option<(bool, Option<String>, Option<i64>)> = None;
     for line in bytes.split(|byte| *byte == b'\n') {
         let Ok(record) = serde_json::from_slice::<Record>(line) else {
             continue;
         };
-        if record.kind.as_deref() != Some("event_msg") {
-            continue;
-        }
         let Some(payload) = record.payload else {
             continue;
         };
+        let timestamp = record.timestamp.as_deref().and_then(parse_timestamp);
+        // Long turns can start before the normal cursor tail. Apply structural
+        // progress just as the live reader would, including tool events.
+        if let Some((true, _, at)) = state.as_mut() {
+            *at = (*at).max(timestamp);
+        }
+        if record.kind.as_deref() != Some("event_msg") {
+            continue;
+        }
         let Some(kind) = payload.kind.as_deref() else {
             continue;
         };
         match kind {
             "task_started" => {
-                state = Some((
-                    true,
-                    payload.turn_id,
-                    record.timestamp.as_deref().and_then(parse_timestamp),
-                ));
+                state = Some((true, payload.turn_id, timestamp));
             }
             "task_complete" | "task_completed" | "turn_complete" | "turn_completed"
             | "turn_aborted" => {
@@ -823,16 +923,15 @@ fn recover_turn_state(path: &Path, file_len: u64, session: &mut Session) {
                 {
                     continue;
                 }
-                state = Some((
-                    false,
-                    None,
-                    record.timestamp.as_deref().and_then(parse_timestamp),
-                ));
+                state = Some((false, None, timestamp));
             }
             _ => {}
         }
     }
     if let Some((running, turn_id, timestamp)) = state {
+        if timestamp.map_or(session.last_event_at > 0, |at| session.last_event_at > at) {
+            return;
+        }
         session.running = running;
         session.turn_id = turn_id;
         if let Some(timestamp) = timestamp {
@@ -883,78 +982,73 @@ fn recover_daily_activity(path: &Path, file_len: u64, session: &mut Session) {
     }
 }
 
-fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, observed_at: i64) {
-    let is_stale_cycle = |window: &QuotaWindow, previous: Option<&QuotaWindow>| {
-        // A quota reset must still be in the future at the event timestamp.
-        // At equal timestamps, keep the first cycle boundary observed.
-        window.reset_at <= observed_at
-            || (monitor.quota_observed_at == Some(observed_at)
-                && previous.is_some_and(|old| window.reset_at < old.reset_at))
-    };
-    let primary = parse_window(rate_limits.primary.as_ref())
-        .filter(|window| !is_stale_cycle(window, monitor.primary.as_ref()));
-    let secondary = parse_window(rate_limits.secondary.as_ref())
-        .filter(|window| !is_stale_cycle(window, monitor.secondary.as_ref()));
+fn update_rate_limits(monitor: &mut CodexMonitor, rate_limits: &RateLimits, stamp: (i64, u32)) {
+    // A bad system clock must not let one future record outrank all subsequent
+    // real readings. Allow a small clock difference between local writers.
+    if stamp.0 > unix_now().saturating_add(ACTIVE_WINDOW.as_secs() as i64) {
+        return;
+    }
+    let primary = parse_window(rate_limits.primary.as_ref()).filter(|w| w.reset_at > stamp.0);
+    let secondary = parse_window(rate_limits.secondary.as_ref()).filter(|w| w.reset_at > stamp.0);
+    if primary.is_none() && secondary.is_none() {
+        return;
+    }
+
     if let Some(window) = primary.as_ref() {
-        if !monitor.quota_observations.iter().any(|observation| {
-            observation.at == observed_at && observation.reset_at == window.reset_at
-        }) {
-            let position = monitor
-                .quota_observations
-                .iter()
-                .position(|observation| observation.at > observed_at)
-                .unwrap_or(monitor.quota_observations.len());
+        // Replayed tails and the live cursor can cover the same event. Resolve
+        // exact ties consistently, preferring the new cycle then its high-water mark.
+        if let Some(old) = monitor.quota_observations.get(&stamp) {
+            if window.reset_at < old.reset_at
+                || (window.reset_at == old.reset_at && window.used_pct < old.used_pct)
+            {
+                return;
+            }
+        }
+        let newest = monitor
+            .quota_observations
+            .last_key_value()
+            .map_or(stamp.0, |(key, _)| key.0.max(stamp.0));
+        let cutoff = newest.saturating_sub(QUOTA_HISTORY_WINDOW.as_secs() as i64);
+        if stamp.0 >= cutoff {
             monitor.quota_observations.insert(
-                position,
+                stamp,
                 QuotaObservation {
-                    at: observed_at,
+                    at: stamp.0,
                     used_pct: window.used_pct,
                     reset_at: window.reset_at,
                     window_minutes: window.window_minutes,
                 },
             );
-            let cutoff = observed_at.saturating_sub(QUOTA_HISTORY_WINDOW.as_secs() as i64);
-            monitor
+            while monitor
                 .quota_observations
-                .retain(|observation| observation.at >= cutoff);
-        }
-    }
-    if let Some(window) = primary.as_ref() {
-        let remaining = (100.0 - window.used_pct).clamp(0.0, 100.0);
-        if !monitor.history.iter().any(|(at, _)| *at == observed_at) {
-            let position = monitor
-                .history
-                .iter()
-                .position(|(at, _)| *at > observed_at)
-                .unwrap_or(monitor.history.len());
-            monitor.history.insert(position, (observed_at, remaining));
-            while monitor.history.len() > MAX_HISTORY {
-                monitor.history.pop_front();
+                .first_key_value()
+                .is_some_and(|(key, _)| key.0 < cutoff)
+            {
+                monitor.quota_observations.pop_first();
             }
         }
     }
+
     if monitor
         .quota_observed_at
-        .is_some_and(|previous| observed_at < previous)
+        .is_some_and(|previous| stamp < previous)
     {
         return;
     }
-    if primary.is_none() && secondary.is_none() {
+    if monitor.quota_observed_at == Some(stamp) && primary.is_none() && monitor.primary.is_some() {
         return;
     }
     if let Some(plan) = rate_limits.plan_type.as_deref() {
         monitor.plan = Some(plan.to_owned());
     }
-    // A rate_limits record is a full account snapshot. Missing windows in a
-    // newer snapshot must clear old values rather than leave a stale account
-    // plan/window visible beside the new primary window.
+    // A newer full snapshot replaces both windows, including a removed one.
     monitor.primary = primary;
     monitor.secondary = secondary;
-    monitor.quota_observed_at = Some(observed_at);
+    monitor.quota_observed_at = Some(stamp);
 }
 
-fn daily_quota_usage(
-    observations: &VecDeque<QuotaObservation>,
+fn daily_quota_usage<'a>(
+    observations: impl IntoIterator<Item = &'a QuotaObservation>,
     today_start: Option<i64>,
     scan_partial: bool,
 ) -> (Option<f64>, bool) {
@@ -1034,7 +1128,12 @@ fn parse_window(value: Option<&RawQuotaWindow>) -> Option<QuotaWindow> {
     let used_pct = value.used_percent?;
     let window_minutes = value.window_minutes?;
     let reset_at = value.resets_at?;
-    if !(0.0..=100.0).contains(&used_pct) || window_minutes <= 0 || reset_at <= 0 {
+    // The Windows consumers use DateTimeOffset.FromUnixTimeSeconds.
+    const MAX_UNIX_SECONDS: i64 = 253_402_300_799;
+    if !(0.0..=100.0).contains(&used_pct)
+        || !(1..=MAX_UNIX_SECONDS / 60).contains(&window_minutes)
+        || !(1..=MAX_UNIX_SECONDS).contains(&reset_at)
+    {
         return None;
     }
     Some(QuotaWindow {
@@ -1063,12 +1162,11 @@ fn refresh_expired_window(window: &mut QuotaWindow, now: i64) {
 }
 
 fn session_is_running(session: &Session, now: i64) -> bool {
-    let active_window = ACTIVE_WINDOW.as_secs() as i64;
+    let active_window = ACTIVE_WINDOW.as_secs();
     session.running
-        && ((session.last_event_at > 0
-            && now.saturating_sub(session.last_event_at) <= active_window)
+        && ((session.last_event_at > 0 && now.abs_diff(session.last_event_at) <= active_window)
             || (session.last_file_modified > 0
-                && now.saturating_sub(session.last_file_modified) <= active_window))
+                && now.abs_diff(session.last_file_modified) <= active_window))
 }
 
 fn window_json(window: &QuotaWindow) -> Value {
@@ -1115,10 +1213,14 @@ fn system_seconds(value: SystemTime) -> i64 {
         .as_secs() as i64
 }
 
-fn parse_timestamp(raw: &str) -> Option<i64> {
+fn event_timestamp(raw: &str) -> Option<(i64, u32)> {
     DateTime::parse_from_rfc3339(raw)
         .ok()
-        .map(|value| value.timestamp())
+        .map(|value| (value.timestamp(), value.timestamp_subsec_nanos()))
+}
+
+fn parse_timestamp(raw: &str) -> Option<i64> {
+    event_timestamp(raw).map(|stamp| stamp.0)
 }
 
 fn update_daily_cost(monitor: &mut CodexMonitor, payload: &RecordPayload, timestamp: Option<&str>) {
@@ -1167,6 +1269,7 @@ impl CodexMonitor {
             self.cost_today_usd = None;
             self.cost_partial = false;
             self.cost_response_ids.clear();
+            self.daily_ids.clear();
         }
     }
 }
@@ -1218,7 +1321,9 @@ mod tests {
         }
         let mut monitor = CodexMonitor::with_home(home.clone());
         assert_eq!(monitor.sample()["agents_today"], json!(12));
-        assert_eq!(monitor.sample()["agents_today"], json!(12));
+        let value = monitor.sample();
+        assert_eq!(value["agents_today"], json!(12));
+        assert_eq!(value["agents"].as_array().unwrap().len(), 12);
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -1316,7 +1421,7 @@ mod tests {
         assert_eq!(monitor.plan.as_deref(), Some("plus"));
         assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 25.0);
         assert!(!monitor.primary.as_ref().unwrap().estimated_reset);
-        assert_eq!(monitor.history.back().unwrap().1, 75.0);
+        assert_eq!(monitor.history().last().unwrap().1, 75.0);
         let _ = fs::remove_dir_all(home);
     }
 
@@ -1362,6 +1467,266 @@ mod tests {
     }
 
     #[test]
+    fn oversized_partial_record_is_discarded_through_its_newline() {
+        let home = temp_home("oversized-record");
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        let mut session = Session::default();
+        let oversized = vec![b'x'; MAX_RECORD_BYTES + 1];
+        process_bytes(&mut monitor, "id", &mut session, &oversized, 100);
+        assert!(session.cursor.pending.is_empty());
+        assert_eq!(session.cursor.pending.capacity(), 0);
+        assert!(session.cursor.discarding_oversized);
+        process_bytes(
+            &mut monitor,
+            "id",
+            &mut session,
+            b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+            100,
+        );
+        assert!(!session.running);
+        process_bytes(
+            &mut monitor,
+            "id",
+            &mut session,
+            b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+            101,
+        );
+        assert!(session.running);
+        assert!(!session.cursor.discarding_oversized);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn recovery_does_not_replace_newer_progress_with_old_task_start() {
+        let home = temp_home("turn-recovery-progress");
+        let path = home.join("sessions/2026/12/10/session.jsonl");
+        fs::write(
+            &path,
+            b"{\"type\":\"event_msg\",\"timestamp\":\"2026-12-10T12:00:00Z\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"turn-old\"}}\n",
+        )
+        .unwrap();
+        let recent = unix_now();
+        let mut session = Session {
+            running: true,
+            turn_id: Some("turn-current".to_owned()),
+            last_event_at: recent,
+            ..Session::default()
+        };
+        recover_turn_state(&path, fs::metadata(&path).unwrap().len(), &mut session);
+        assert!(session.running);
+        assert_eq!(session.turn_id.as_deref(), Some("turn-current"));
+        assert_eq!(session.last_event_at, recent);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn removed_or_truncated_session_cannot_remain_running() {
+        let home = temp_home("removed-session");
+        let path = home.join("sessions/2026/12/10/session.jsonl");
+        fs::write(&path, b"long enough old content for truncation").unwrap();
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        monitor.sessions.insert(
+            "session".to_owned(),
+            Session {
+                path: path.clone(),
+                cursor: Cursor {
+                    offset: 100,
+                    pending: Vec::new(),
+                    discarding_oversized: false,
+                },
+                running: true,
+                turn_id: Some("old-turn".to_owned()),
+                last_event_at: unix_now(),
+                activity_at: Some(unix_now()),
+                ..Session::default()
+            },
+        );
+        monitor.read_session_updates(unix_now());
+        assert!(!monitor.sessions["session"].running);
+        assert!(monitor.sessions["session"].activity_at.is_some());
+
+        monitor.sessions.get_mut("session").unwrap().running = true;
+        monitor.sessions.get_mut("session").unwrap().turn_id = Some("old-turn".to_owned());
+        fs::remove_file(&path).unwrap();
+        monitor.read_session_updates(unix_now());
+        assert!(!monitor.sessions["session"].running);
+        assert!(monitor.sessions["session"].turn_id.is_none());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn old_untracked_files_resume_even_when_windows_keeps_the_writer_timestamp() {
+        let home = temp_home("stale-last-write");
+        let folder = home.join("sessions");
+        let now = Local::now().to_rfc3339();
+        let start = format!(
+            "{}\n",
+            json!({"type":"event_msg","timestamp":now,"payload":{"type":"task_started"}})
+        );
+        let progress = format!(
+            "{}\n",
+            json!({"type":"response_item","timestamp":now,"payload":{"type":"function_call_output","output":"x".repeat(75_000)}})
+        );
+        let old = SystemTime::now() - Duration::from_secs(10 * 86400);
+        for n in 0..COLD_HISTORY_FILES {
+            let path = folder.join(format!("old-{n}.jsonl"));
+            fs::write(&path, "{}\n").unwrap();
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(60 * 60 * 48))
+                .unwrap();
+        }
+        let live = folder.join("huge.jsonl");
+        fs::write(&live, start.clone() + &progress).unwrap();
+        File::options()
+            .write(true)
+            .open(&live)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(86400 * 3))
+            .unwrap();
+        let archived = folder.join("archived.jsonl");
+        fs::write(&archived, &start).unwrap();
+        File::options()
+            .write(true)
+            .open(&archived)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let grow = folder.join("growing.jsonl");
+        fs::write(&grow, "{}\n").unwrap();
+        File::options()
+            .write(true)
+            .open(&grow)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        assert_eq!(monitor.sample()["agents"].as_array().unwrap().len(), 2);
+        fs::write(&grow, start + &progress).unwrap();
+        File::options()
+            .write(true)
+            .open(&grow)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        monitor.last_discovery = None;
+        let sample = monitor.sample();
+        assert_eq!(sample["agents"].as_array().unwrap().len(), 3);
+        assert_eq!(sample["agents_today"], 3);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn bounded_recovery_uses_recent_progress_after_an_old_start() {
+        let home = temp_home("bounded-progress");
+        let path = home.join("sessions/2026/12/10/session.jsonl");
+        let old = Local::now() - chrono::Duration::days(1);
+        let mut bytes = format!("{}\n",json!({"type":"event_msg","timestamp":old.to_rfc3339(),"payload":{"type":"task_started","turn_id":"A"}})).into_bytes();
+        bytes.resize(bytes.len() + STARTUP_TAIL_BYTES as usize + 1, b' ');
+        bytes.extend_from_slice(format!("\n{}\n",json!({"type":"event_msg","timestamp":Local::now().to_rfc3339(),"payload":{"type":"token_count"}})).as_bytes());
+        fs::write(&path, bytes).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(86400))
+            .unwrap();
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        assert_eq!(monitor.sample()["agents"].as_array().unwrap().len(), 1);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn moved_replaced_and_removed_rollouts_release_state_but_keep_todays_count() {
+        let home = temp_home("replace");
+        let path = home.join("sessions/2026/12/10/same.jsonl");
+        let to = home.join("sessions/same.jsonl");
+        let event = |name| {
+            format!(
+                "{}\n",
+                json!({"type":"event_msg","timestamp":Local::now().to_rfc3339(),"payload":{"type":name}})
+            )
+        };
+        let started = event("task_started");
+        let ended = started.replace("task_started", "turn_aborted");
+        assert_eq!(started.len(), ended.len());
+        fs::write(&path, &started).unwrap();
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        assert_eq!(monitor.sample()["agents_today"], 1);
+        fs::rename(&path, &to).unwrap();
+        monitor.last_discovery = None;
+        assert_eq!(monitor.sample()["agents"].as_array().unwrap().len(), 1);
+        assert_eq!(monitor.sessions["same"].path, to);
+        fs::write(&to, &ended).unwrap();
+        File::options()
+            .write(true)
+            .open(&to)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(monitor.sample()["agents"], json!([]));
+        fs::remove_file(to).unwrap();
+        monitor.last_discovery = None;
+        assert_eq!(monitor.sample()["agents_today"], 1);
+        assert!(monitor.sessions.is_empty());
+        monitor.roll_cost_date(Local::now().date_naive().succ_opt().unwrap());
+        assert!(monitor.daily_ids.is_empty());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn temporary_sharing_violation_does_not_forget_a_running_turn() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let home = temp_home("sharing");
+        let path = home.join("sessions/2026/12/10/session.jsonl");
+        fs::write(&path, format!("{}\n",json!({"type":"event_msg","timestamp":Local::now().to_rfc3339(),"payload":{"type":"task_started"}}))).unwrap();
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        assert_eq!(monitor.sample()["agents"].as_array().unwrap().len(), 1);
+        let file = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert_eq!(monitor.sample()["agents"].as_array().unwrap().len(), 1);
+        drop(file);
+        assert_eq!(monitor.sample()["agents"].as_array().unwrap().len(), 1);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn future_dated_quota_cannot_pin_the_meter_ahead_of_valid_log_events() {
+        let home = temp_home("future-clock");
+        let file = home.join("sessions/2026/12/10/session.jsonl");
+        let now = Local::now();
+        let quota = |time: DateTime<Local>, used: i32| json!({"type":"event_msg","timestamp":time.to_rfc3339(),"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":used,"window_minutes":300,"resets_at":time.timestamp()+3600}}}});
+        fs::write(
+            &file,
+            format!(
+                "{}\n{}\n",
+                quota(now + chrono::Duration::days(1), 99),
+                quota(now, 6)
+            ),
+        )
+        .unwrap();
+        let mut monitor = CodexMonitor::with_home(home.clone());
+        let value = monitor.sample();
+        assert_eq!(value["primary"]["used_pct"], 6.0);
+        assert_eq!(value["history"].as_array().unwrap().len(), 1);
+        assert!(!session_is_running(
+            &Session {
+                running: true,
+                last_event_at: now.timestamp() + 86400,
+                ..Session::default()
+            },
+            now.timestamp()
+        ));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn quota_replay_ignores_older_snapshots_and_sorts_history() {
         let home = temp_home("quota-order");
         let mut monitor = CodexMonitor::with_home(home.clone());
@@ -1375,11 +1740,11 @@ mod tests {
         assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 40.0);
         assert_eq!(
             monitor.quota_observed_at,
-            parse_timestamp("2026-12-10T12:00:00Z")
+            event_timestamp("2026-12-10T12:00:00Z")
         );
         assert_eq!(
             monitor
-                .history
+                .history()
                 .iter()
                 .map(|(at, _)| *at)
                 .collect::<Vec<_>>(),
@@ -1389,6 +1754,18 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn rejects_millisecond_resets_and_out_of_range_periods() {
+        for (resets_at, window_minutes) in [(1_810_000_000_000, 300), (1_810_000_000, i64::MAX)] {
+            let raw = RawQuotaWindow {
+                used_percent: Some(20.0),
+                window_minutes: Some(window_minutes),
+                resets_at: Some(resets_at),
+            };
+            assert!(parse_window(Some(&raw)).is_none());
+        }
     }
 
     #[test]
@@ -1432,17 +1809,17 @@ mod tests {
         update_rate_limits(
             &mut monitor,
             &make_limits(17.0, 1_797_552_000),
-            1_797_002_415,
+            (1_797_002_415, 0),
         );
         // The account reports an early reset today, advancing the reset date to Dec 19.
         update_rate_limits(
             &mut monitor,
             &make_limits(0.0, 1_797_638_400),
-            1_797_068_058,
+            (1_797_068_058, 0),
         );
         assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 0.0);
         assert_eq!(monitor.primary.as_ref().unwrap().reset_at, 1_797_638_400);
-        assert_eq!(monitor.history.back().unwrap().1, 100.0);
+        assert_eq!(monitor.history().last().unwrap().1, 100.0);
         assert!(monitor.secondary.is_none());
 
         // A replayed observation from the previous cycle cannot roll back
@@ -1450,7 +1827,7 @@ mod tests {
         update_rate_limits(
             &mut monitor,
             &make_limits(17.0, 1_797_552_000),
-            1_797_552_001,
+            (1_797_552_001, 0),
         );
         assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 0.0);
         assert_eq!(monitor.primary.as_ref().unwrap().reset_at, 1_797_638_400);
@@ -1462,7 +1839,7 @@ mod tests {
         update_rate_limits(
             &mut monitor,
             &make_limits(4.0, 1_797_500_000),
-            1_797_100_000,
+            (1_797_100_000, 0),
         );
         assert_eq!(monitor.primary.as_ref().unwrap().used_pct, 4.0);
         assert_eq!(monitor.primary.as_ref().unwrap().reset_at, 1_797_500_000);

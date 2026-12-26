@@ -223,7 +223,7 @@ namespace BetterMonitor
         private void ToggleSize()
         {
             if (_expanded) {
-                if (_recording && !Calling) { Notice("Finish or cancel dictation first."); return; }
+                if (Dictating && !Calling) { Notice("Finish or cancel dictation first."); return; }
                 CancelIntent();
                 ShowConversation(false);
                 _entry.Focus();
@@ -373,7 +373,7 @@ namespace BetterMonitor
             if (PetX > anchor.Left && PetX < anchor.Right) _origin = new Rectangle(PetX,anchor.Y,1,anchor.Height);
             _dpi = Math.Max(0.75, Math.Min(6, dpi / 96.0));
             _preloading = false;
-            bool showThread = expanded || _showSite || _permissionPending || _reply != null || _waiting;
+            bool showThread = expanded || _showSite || _permissionPending || Dictating || _reply != null || _waiting;
             _reply = null;
             bool reversing = IsVisible;
             if (_loaded && (showThread || !_sleeping)) ResumeSurface();
@@ -392,7 +392,7 @@ namespace BetterMonitor
             Tween(_scale, ScaleTransform.ScaleYProperty, reversing ? _scale.ScaleY : .29, 1, 265);
             Tween(_slide, TranslateTransform.YProperty, reversing ? _slide.Y : (_facingDown ? -9 : 9), 0, 250);
             Tween(_card, OpacityProperty, reversing ? _card.Opacity : 0, 1, 155);
-            if (showThread && !_showSite && !_permissionPending) Request("expand");
+            if (showThread && !_showSite && !_permissionPending && !Dictating) Request("expand");
             else if (_expanded) { if (_web != null) _web.Focus(); }
             else _entry.Focus();
             if (_loaded && !_error) Inspect();
@@ -402,7 +402,7 @@ namespace BetterMonitor
         {
             if (!Open || _disposed) return;
             if (_permissionPending) { ResolveMicrophone(false); return; }
-            if (_recording && !Calling && !_starting) {
+            if (Dictating && !Calling && !_starting) {
                 ShowConversation(true);
                 Notice("Finish or cancel dictation before hiding Dot.");
                 return;

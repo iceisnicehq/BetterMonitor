@@ -104,6 +104,76 @@ void expect_temperature_pixels(IPluginItem* item, COLORREF expected, const wchar
     DeleteObject(bitmap);
 }
 
+void expect_temperature_cell_clipping(IPluginItem* item, COLORREF expected, int fontPointSize,
+                                      const wchar_t* message) {
+    constexpr int width = 64;
+    constexpr int height = 40;
+    constexpr int cellX = 24;
+    constexpr int cellWidth = 6;
+    constexpr int cellY = 4;
+    constexpr int cellHeight = 32;
+    constexpr std::uint32_t sentinel = RGB(0, 0, 0);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    HDC screen = GetDC(nullptr);
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HDC dc = bitmap ? CreateCompatibleDC(screen) : nullptr;
+    ReleaseDC(nullptr, screen);
+    if (!bitmap || !bits || !dc) fail(message);
+
+    HFONT font = CreateFontW(-MulDiv(fontPointSize, 96, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+        VARIABLE_PITCH, L"Segoe UI");
+    if (!font) fail(message);
+    const HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const HGDIOBJ oldFont = SelectObject(dc, font);
+    auto* pixels = static_cast<std::uint32_t*>(bits);
+    for (int i = 0; i < width * height; ++i) pixels[i] = sentinel;
+    SetBkMode(dc, OPAQUE);
+    SetBkColor(dc, RGB(255, 255, 255));
+    SetTextColor(dc, RGB(255, 255, 255));
+    RECT originalClip{};
+    expect(GetClipBox(dc, &originalClip) == SIMPLEREGION,
+           L"Temperature clipping test could not read initial clip box.");
+    item->DrawItem(dc, cellX, cellY, cellWidth, cellHeight, false);
+    RECT restoredClip{};
+    expect(GetClipBox(dc, &restoredClip) == SIMPLEREGION &&
+           EqualRect(&originalClip, &restoredClip),
+           L"Temperature drawing did not restore HDC clipping state.");
+
+    int paintedInside = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const std::uint32_t pixel = pixels[y * width + x];
+            const bool insideCell = x >= cellX && x < cellX + cellWidth &&
+                                    y >= cellY && y < cellY + cellHeight;
+            if (!insideCell) {
+                if (pixel != sentinel) fail(message);
+            } else if (pixel != sentinel) {
+                const int r = static_cast<int>((pixel >> 16) & 0xFF);
+                const int g = static_cast<int>((pixel >> 8) & 0xFF);
+                const int b = static_cast<int>(pixel & 0xFF);
+                const int er = GetRValue(expected), eg = GetGValue(expected), eb = GetBValue(expected);
+                const bool rightHue = er > eg ? r > g * 2 && r > b * 2 : g > r * 1.3 && g > b * 2;
+                if (!rightHue || r > er || g > eg || b > eb) fail(message);
+                ++paintedInside;
+            }
+        }
+    }
+    expect(paintedInside > 0, message);
+    SelectObject(dc, oldFont);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(font);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
+}
+
 int run(const wchar_t* dllPath) {
     HMODULE library = LoadLibraryW(dllPath);
     if (!library) fail(L"Could not load plugin DLL.");
@@ -116,7 +186,7 @@ int run(const wchar_t* dllPath) {
     expect(plugin->GetAPIVersion() == 7, L"Plugin API version is not 7.");
     expect(std::wcscmp(plugin->GetInfo(ITMPlugin::TMI_NAME), L"BetterMonitor Temperatures") == 0,
            L"Plugin name is incorrect.");
-    expect(std::wcscmp(plugin->GetInfo(ITMPlugin::TMI_VERSION), L"1.1.0") == 0,
+    expect(std::wcscmp(plugin->GetInfo(ITMPlugin::TMI_VERSION), L"1.1.1") == 0,
            L"Plugin version is incorrect.");
 
     IPluginItem* cpuItem = plugin->GetItem(0);
@@ -149,6 +219,14 @@ int run(const wchar_t* dllPath) {
     expect_temperature_pixels(cpuItem, RGB(237, 28, 36), L"CPU custom draw must paint red transparent text.");
     expect_temperature_pixels(gpuItem, RGB(118, 185, 0), L"GPU custom draw must paint green transparent text.");
 
+    host.cpu = 100.0;
+    host.gpu = 100.0;
+    plugin->DataRequired();
+    expect_temperature_cell_clipping(cpuItem, RGB(237, 28, 36), 11,
+        L"CPU custom draw escaped its six-pixel cell or did not paint red text.");
+    expect_temperature_cell_clipping(gpuItem, RGB(118, 185, 0), 22,
+        L"GPU custom draw escaped its six-pixel cell or did not paint green text.");
+
     host.cpu = 0.0;
     host.gpu = -1.0;
     plugin->DataRequired();
@@ -168,7 +246,7 @@ int run(const wchar_t* dllPath) {
     expect_text(gpuItem, L"--", L"Out-of-range GPU reading should display --.");
 
     FreeLibrary(library);
-    std::wprintf(L"Temperature plugin passed: two ordered items, formatting, missing values, updates, invalid values, stable text pointers.\n");
+    std::wprintf(L"Temperature plugin passed: two ordered items, formatting, red and green ink, cell clipping, updates, invalid values and stable text pointers.\n");
     return 0;
 }
 }

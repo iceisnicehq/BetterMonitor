@@ -88,7 +88,7 @@ try {
     if ($view.ReadInt32(0) -ne 0x424D3033 -or $view.ReadInt32(4) -ne $process.Id) { throw 'Plugin bridge header mismatch.' }
     Write-Output "Official TrafficMonitor loaded $($dll.ModuleName) and received 77% / 1 active agent."
     $phase='checking the V1.86 tray tooltip refresh'
-    if ($view.ReadInt32(28) -ne 16932) { throw 'Unexpected tray mapping size.' }
+    if ($view.ReadInt32(28) -ne 17032) { throw 'Unexpected tray mapping size.' }
     $trayDeadline=[DateTime]::UtcNow.AddSeconds(10)
     $tip=$null
     do {

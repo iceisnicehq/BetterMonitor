@@ -57,6 +57,7 @@ namespace BetterMonitor
         private SettingsWindow _settingsWindow;
         private Point _dragOrigin;
         private int _dragOffset;
+        private bool _taskbarDragArmed;
         private bool _suppressNextClick;
         private bool _stripDragMoved;
         private bool _floatingDragActive;
@@ -97,6 +98,7 @@ namespace BetterMonitor
             _stripWindow.MouseMove += OnStripDrag;
             _stripWindow.PreviewMouseLeftButtonDown += OnStripPreviewClick;
             _stripWindow.MouseLeftButtonUp += OnStripClick;
+            _stripWindow.LostMouseCapture += OnStripLostMouseCapture;
             _stripWindow.MouseRightButtonUp += ShowContextMenu;
             _stripWindow.MouseWheel += OnStripWheel;
             _panelWindow.MouseRightButtonUp += ShowContextMenu;
@@ -207,7 +209,7 @@ namespace BetterMonitor
 
         private void HideForTaskbar()
         {
-            _leaveTimer.Stop(); _panelTargetVisible = false;
+            _leaveTimer.Stop(); _panelTargetVisible = false; _dashboardOpen = false;
             _view.SetPanelVisible(false);
             _panelWindow.Hide(); _stripWindow.Hide();
         }
@@ -272,16 +274,16 @@ namespace BetterMonitor
 
         private void OnStripDrag(object sender, MouseEventArgs e)
         {
-            if (_preferences.Placement == "taskbar" && !_preferences.LockPosition && e.LeftButton == MouseButtonState.Pressed)
+            if (_preferences.Placement == "taskbar" && CanDragTaskbar(_taskbarDragArmed, !_preferences.LockPosition, e.LeftButton == MouseButtonState.Pressed))
             {
                 Point dragPoint = _stripWindow.PointToScreen(e.GetPosition(_stripWindow));
-                int dx = (int)Math.Round(dragPoint.X - _dragOrigin.X);
+                uint dpi = _taskbar == IntPtr.Zero ? 96 : GetDpiForWindow(_taskbar);
+                if (dpi == 0) dpi = 96;
+                int dx = PhysicalPixelsToDip((int)Math.Round(dragPoint.X - _dragOrigin.X), dpi);
                 if (Math.Abs(dx) >= 3) _stripDragMoved = true;
-                if (Math.Abs(dx) >= 1) { _horizontalOffset = Math.Max(-500, Math.Min(500, _dragOffset + dx)); SaveOffset(); PlaceOrHide(); }
+                if (Math.Abs(dx) >= 1) { _horizontalOffset = ClampHorizontalOffset(_dragOffset + dx); SaveOffset(); PlaceOrHide(); }
                 return;
             }
-            if (_preferences.Placement == "floating" && !_preferences.LockPosition && e.LeftButton == MouseButtonState.Pressed)
-            { try { _stripWindow.DragMove(); } catch { } return; }
             if (!_preferences.HoverDetails) return;
             Point p = e.GetPosition(_view.Strip);
             _view.SetPanelSection(_view.IsCodexHit(p.X));
@@ -299,7 +301,30 @@ namespace BetterMonitor
                 finally { _floatingDragActive = false; }
                 e.Handled = true;
             }
-            else if (_preferences.Placement == "taskbar") { _dragOrigin = _stripWindow.PointToScreen(e.GetPosition(_stripWindow)); _dragOffset = _horizontalOffset; }
+            else if (_preferences.Placement == "taskbar") {
+                _dragOrigin = _stripWindow.PointToScreen(e.GetPosition(_stripWindow)); _dragOffset = _horizontalOffset;
+                _taskbarDragArmed = Mouse.Capture(_stripWindow, CaptureMode.Element);
+            }
+        }
+
+        private void OnStripLostMouseCapture(object sender, MouseEventArgs e)
+        {
+            _taskbarDragArmed = false;
+        }
+
+        internal static int PhysicalPixelsToDip(int pixels, uint dpi)
+        {
+            return (int)Math.Round(pixels * 96.0 / (dpi == 0 ? 96 : dpi));
+        }
+
+        internal static bool CanDragTaskbar(bool armed, bool unlocked, bool leftPressed)
+        {
+            return armed && unlocked && leftPressed;
+        }
+
+        internal static int ClampHorizontalOffset(int offset)
+        {
+            return Math.Max(-500, Math.Min(500, offset));
         }
 
         private void OnStripPreviewClick(object sender, MouseButtonEventArgs e)
@@ -312,6 +337,8 @@ namespace BetterMonitor
 
         private void OnStripClick(object sender, MouseButtonEventArgs e)
         {
+            _taskbarDragArmed = false;
+            if (Mouse.Captured == _stripWindow) Mouse.Capture(null);
             if (_suppressNextClick || _stripDragMoved) {
                 _suppressNextClick = false; _stripDragMoved = false;
                 return;
@@ -323,21 +350,21 @@ namespace BetterMonitor
 
         private void OnStripWheel(object sender, MouseWheelEventArgs e)
         {
-            if (_preferences.LockPosition || (Keyboard.Modifiers & ModifierKeys.Shift) == 0) return;
-            AdjustOffset(e.Delta > 0 ? 8 : -8); e.Handled = true;
+            if (_preferences.LockPosition || (Keyboard.Modifiers & ModifierKeys.Shift) == 0 || _preferences.Placement == "tray") return;
+            MoveHorizontal(e.Delta > 0 ? 8 : -8); e.Handled = true;
         }
 
         private void ShowContextMenu(object sender, MouseButtonEventArgs e)
         {
             var menu = new ContextMenu();
             var settings = new MenuItem { Header = "Settings" };
-            var left = new MenuItem { Header = "Move left", IsEnabled = !_preferences.LockPosition };
-            var right = new MenuItem { Header = "Move right", IsEnabled = !_preferences.LockPosition };
+            var left = new MenuItem { Header = "Move left", IsEnabled = !_preferences.LockPosition && _preferences.Placement != "tray" };
+            var right = new MenuItem { Header = "Move right", IsEnabled = !_preferences.LockPosition && _preferences.Placement != "tray" };
             var reset = new MenuItem { Header = "Reset position", IsEnabled = !_preferences.LockPosition };
             var exit = new MenuItem { Header = "Exit" };
             settings.Click += delegate { ShowSettings(); };
-            left.Click += delegate { AdjustOffset(-16); };
-            right.Click += delegate { AdjustOffset(16); };
+            left.Click += delegate { MoveHorizontal(-16); };
+            right.Click += delegate { MoveHorizontal(16); };
             reset.Click += delegate { ResetPosition(); };
             exit.Click += delegate { Shutdown(); };
             menu.Items.Add(settings); menu.Items.Add(new Separator()); menu.Items.Add(left); menu.Items.Add(right); menu.Items.Add(new Separator()); menu.Items.Add(reset); menu.Items.Add(new Separator()); menu.Items.Add(exit);
@@ -346,9 +373,21 @@ namespace BetterMonitor
 
         private void AdjustOffset(int delta)
         {
-            if (_preferences.LockPosition) return;
-            _horizontalOffset = Math.Max(-500, Math.Min(500, _horizontalOffset + delta));
+            if (_preferences.LockPosition || _preferences.Placement != "taskbar") return;
+            _horizontalOffset = ClampHorizontalOffset(_horizontalOffset + delta);
             SaveOffset(); PlaceOrHide();
+        }
+
+        private void MoveHorizontal(int delta)
+        {
+            if (_preferences.LockPosition) return;
+            if (_preferences.Placement == "floating")
+            {
+                Rect workArea = SystemParameters.WorkArea;
+                _stripWindow.Left = Math.Max(workArea.Left, Math.Min(_stripWindow.Left + delta, workArea.Right - StripWidth));
+                SaveFloatingPosition();
+            }
+            else if (_preferences.Placement == "taskbar") AdjustOffset(delta);
         }
 
         private void ResetPosition()
@@ -438,6 +477,7 @@ namespace BetterMonitor
             _view.SetPanelVisible(false);
             _panelWindow.Hide();
             if (_preferences.Placement == "taskbar") {
+                _stripWindow.ShowInTaskbar = false; _stripWindow.ShowActivated = false;
                 _panelWindow.ShowInTaskbar = false; _panelWindow.SizeToContent = SizeToContent.Height;
                 PlaceOrHide(); return;
             }
@@ -451,6 +491,7 @@ namespace BetterMonitor
             }
             _panelWindow.ShowInTaskbar = false;
             _stripWindow.ShowInTaskbar = false;
+            _stripWindow.ShowActivated = false;
             _stripWindow.Hide();
         }
 

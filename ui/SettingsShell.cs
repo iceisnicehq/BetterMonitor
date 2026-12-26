@@ -288,6 +288,7 @@ namespace BetterMonitor
             _pageTitle.Text=section.Title;
             _body.Content=section.Body;
             _iconToggle.IsChecked=section.Preview;
+            RefreshPreviewMotion();
             foreach (var part in _sections) {
                 bool selected = part == section;
                 part.Marker.Opacity=selected ? 1 : 0;

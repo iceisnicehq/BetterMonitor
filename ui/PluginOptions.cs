@@ -15,6 +15,7 @@ namespace BetterMonitor
     internal sealed partial class PluginOptions : Window
     {
         private readonly Preferences _draft;
+        private readonly Preferences _original;
         private readonly Action<Preferences> _save;
         private readonly Dictionary<string, CheckBox> _providers = new Dictionary<string, CheckBox>();
         private readonly Dictionary<string, TextBox> _roots = new Dictionary<string, TextBox>();
@@ -39,13 +40,19 @@ namespace BetterMonitor
         private GifListEditor _idleGifs, _workingGifs;
         private int _previewVersion;
         private bool _validating;
+        private Section _iconSection, _motionSection;
+        private readonly object _previewGate = new object();
+        private PreviewRequest _pendingPreview;
+        private bool _previewLoading;
+        private sealed class PreviewRequest { internal Preferences Snapshot; internal int Version; }
+        private bool PreviewMotionEnabled { get { return PreviewMotionPolicy.ShouldAnimate(_animations.IsChecked == true, _followWindows.IsChecked == true, SystemParameters.ClientAreaAnimation); } }
 
         private static readonly int[] KeepTimes = { 5,15,30,60,300 };
         private CheckBox _dotWarm, _compactTrayTip, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
         private ComboBox _keepReady;
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
-            _draft = current.Clone(); _save = save;
+            _draft = current.Clone(); _original = current.Clone(); _save = save;
             CreateShell();
             _iconToggle = new ToggleButton();
             _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
@@ -117,10 +124,12 @@ namespace BetterMonitor
             var note = Label("Use the chart button in Dot for full statistics. Click elsewhere to close them.",13,false);
             note.Margin = new Thickness(2,13,0,9); page.Children.Add(note);
 
-            page = NewSection("Agent icon","\uE91B","#93D8C1",true).Body;
+            _iconSection = NewSection("Agent icon","\uE91B","#93D8C1",true);
+            page = _iconSection.Body;
             AddIconOptions(Inset(page,"Pet and GIFs","idle working gif shuffle playlist browse image video clip pack sprite sheet rows frames"));
 
-            page = NewSection("Ring and motion","\uE790","#E9AD94",true).Body;
+            _motionSection = NewSection("Ring and motion","\uE790","#E9AD94",true);
+            page = _motionSection.Body;
             AddMotionPage(page);
 
             page = NewSection("Usage and alerts","\uE7E7","#FFCE80").Body;
@@ -141,6 +150,10 @@ namespace BetterMonitor
             AddProvider(page,"copilot","GitHub Copilot");
             AddProvider(page,"cursor","Cursor");
             AddProvider(page,"opencode","OpenCode");
+            _animations.Checked += delegate { RefreshPreviewMotion(); };
+            _animations.Unchecked += delegate { RefreshPreviewMotion(); };
+            _followWindows.Checked += delegate { RefreshPreviewMotion(); };
+            _followWindows.Unchecked += delegate { RefreshPreviewMotion(); };
             Navigate(taskbar,false);
         }
 
@@ -199,6 +212,17 @@ namespace BetterMonitor
             _glowRadius = SliderRow(page,"\uE740","Glow radius",_draft.GlowRadius,12," DIP",1);
             _iconSpeed = SliderRow(page,"\uE768","Animation speed",_draft.IconSpeed,200,"%",25);
             _autoReload = Switch(page,"\uE72C","Reload changed files","Refresh the pet when the image or animation changes.",_draft.IconAutoReload);
+            // Reduced motion still needs a fresh static frame after a control changes.
+            _iconSize.TextChanged += RedrawStill;
+            _glowColor.TextChanged += RedrawStill;
+            _petLayout.SelectionChanged += RedrawStill;
+            _workingMode.SelectionChanged += RedrawStill;
+            foreach (var slider in new[] { _petOpacity, _glowIntensity, _glowRadius })
+                slider.ValueChanged += RedrawStill;
+            foreach (var toggle in new[] { _quotaRing, _sweep }) {
+                toggle.Checked += RedrawStill;
+                toggle.Unchecked += RedrawStill;
+            }
         }
 
         private TextBox AddIconPath(Panel parent, string name, string path, string clearText, bool sheet = false, Action afterClear = null)
@@ -239,9 +263,9 @@ namespace BetterMonitor
 
         private void QueuePreview()
         {
+            if (_iconToggle.IsChecked != true) return;
             _previewVersion++;
             _playlistPreview = null;
-            if (_iconToggle.IsChecked != true) return;
             if (_sheetMode.IsChecked == true) { QueueSheet(); return; }
             _previewTimer.Stop();
             _previewImage.Source = null;
@@ -265,22 +289,46 @@ namespace BetterMonitor
             Preferences snapshot = _draft.Clone();
             snapshot.UseSpriteSheet = false;
             ReadGifOptions(snapshot);
-            int version = _previewVersion;
-            ThreadPool.QueueUserWorkItem(delegate {
+            lock (_previewGate) {
+                _pendingPreview = new PreviewRequest { Snapshot = snapshot, Version = _previewVersion };
+                if (_previewLoading) return;
+                _previewLoading = true;
+            }
+            ThreadPool.QueueUserWorkItem(DecodePreviewLoop);
+        }
+
+        private void DecodePreviewLoop(object ignored)
+        {
+            while (true) {
+                PreviewRequest request;
+                lock (_previewGate) {
+                    request = _pendingPreview; _pendingPreview = null;
+                    if (request == null) { _previewLoading = false; return; }
+                }
                 IconSource source = null;
-                try { source = IconSource.Load(snapshot); } catch { }
-                Dispatcher.BeginInvoke(new Action(delegate {
-                    if (!IsLoaded || version != _previewVersion) return;
-                    if (source == null) { _previewText.Text = "Preview unavailable"; return; }
-                    _playlistPreview = source;
-                    var idle = source.Clip("idle");
-                    _previewClock.Restart();
-                    if (idle != null) {
-                        _previewImage.Source = IconSource.Bitmap(idle[0]);
-                        _previewText.Text = "Idle icon preview";
-                    }
-                }));
-            });
+                try { source = IconSource.Load(request.Snapshot); } catch { }
+                IconSource decoded = source;
+                try {
+                    Dispatcher.BeginInvoke(new Action(delegate {
+                        if (!IsLoaded || request.Version != _previewVersion || _iconToggle.IsChecked != true) return;
+                        if (decoded == null) { _previewText.Text = "Preview unavailable"; return; }
+                        _playlistPreview = decoded;
+                        var idle = decoded.Clip("idle");
+                        _previewClock.Restart();
+                        if (idle != null) {
+                            _previewImage.Source = IconSource.Bitmap(idle[0]);
+                            _previewText.Text = "Idle icon preview";
+                        }
+                        RefreshActivityPreview();
+                    }));
+                } catch (InvalidOperationException) { }
+            }
+        }
+
+        private void RefreshPreviewMotion()
+        {
+            RefreshActivityPreview();
+            SyncSheetPreview();
         }
 
         private string Root(string id) { string value; return _draft.Roots.TryGetValue(id, out value) ? value : ""; }
@@ -346,7 +394,8 @@ namespace BetterMonitor
                 Dispatcher dispatcher = Dispatcher;
                 ThreadPool.QueueUserWorkItem(delegate {
                     string error = null;
-                    try { IconSource.Validate(snapshot); } catch (Exception ex) { error = ex.Message; }
+                    try { if (!IconSource.SameConfiguration(_original, snapshot)) IconSource.Validate(snapshot); }
+                    catch (Exception ex) { error = ex.Message; }
                     dispatcher.BeginInvoke(new Action(delegate {
                         if (!IsLoaded) return;
                         _validating = false; _content.IsEnabled = true; _saveButton.IsEnabled = true; _saveButton.Content = "Save";

@@ -41,6 +41,16 @@ class IconMediaTest
         Check(ordered.Frame(0, 100, WorkingPlayback.Off, 1, true) == null, "disabled");
     }
 
+    static void WaitForPixels(IconPublisher pub, Preferences prefs, int count, Func<byte[], bool> predicate, string label)
+    {
+        for (int i = 0; i < 180; i++) {
+            pub.Update(prefs, count, true);
+            if (pub.CurrentPixels != null && predicate(pub.CurrentPixels)) return;
+            Thread.Sleep(20);
+        }
+        throw new Exception(label);
+    }
+
     static void Main(string[] args)
     {
         CheckPlaylist();
@@ -134,6 +144,84 @@ class IconMediaTest
                 }
                 Check(view.ReadInt32(124) != working, "hot reload");
             }
+            using (var map = MemoryMappedFile.CreateNew(null, IconPublisher.MapSize))
+            using (var view = map.CreateViewAccessor()) {
+                var pub = new IconPublisher(view);
+                var loading = new Preferences { IconPath = png, IconAutoReload = false };
+                pub.Update(loading, 0, false);
+                var equivalent = loading.Clone(); equivalent.GlowColor = "#123456";
+                WaitForPixels(pub, equivalent, 0, p => p.Length == 16384, "equivalent cloned preferences accept in-flight load");
+            }
+            using (var map = MemoryMappedFile.CreateNew(null, IconPublisher.MapSize))
+            using (var view = map.CreateViewAccessor()) {
+                var pub = new IconPublisher(view);
+                var loading = new Preferences { IconPath = png, IconAutoReload = false };
+                pub.Update(loading, 0, false);
+                WaitForPixels(pub, loading, 0, p => p.Length == 16384, "media loaded before clear");
+                var cleared = new Preferences { IconAutoReload = false };
+                pub.Update(cleared, 0, false);
+                Check(pub.CurrentPixels == null && view.ReadInt32(148) == 0, "clearing media immediately drops cached pixels");
+            }
+            using (var map = MemoryMappedFile.CreateNew(null, IconPublisher.MapSize))
+            using (var view = map.CreateViewAccessor()) {
+                var pub = new IconPublisher(view);
+                var loading = new Preferences { IconPath = png, IconAutoReload = false };
+                pub.Update(loading, 0, false);
+                var cleared = new Preferences { IconAutoReload = false };
+                pub.Update(cleared, 0, false);
+                for (int i = 0; i < 30; i++) {
+                    Thread.Sleep(20);
+                    pub.Update(cleared, 0, false);
+                }
+                Check(pub.CurrentPixels == null && view.ReadInt32(148) == 0, "cleared preferences reject stale in-flight load");
+            }
+            var cosmeticA = new Preferences { IconPath = png, IconAutoReload = true };
+            var cosmeticB = cosmeticA.Clone(); cosmeticB.GlowColor = "#123456";
+            Check(IconSource.SameConfiguration(cosmeticA, cosmeticB), "cosmetic preferences keep media config");
+            cosmeticB.IdleGifs = new[] { Path.Combine(dir, "missing.gif") };
+            Check(!IconSource.SameConfiguration(cosmeticA, cosmeticB), "new playlist is a media change");
+            var runtimePrefs = new Preferences { IconPath = png, IdleGifs = new[] { Path.Combine(dir, "broken.gif") } };
+            bool rejected = false;
+            try { IconSource.Validate(runtimePrefs); } catch (Exception) { rejected = true; }
+            Check(rejected, "strict media validation rejects missing extra");
+            var tolerant = IconSource.Load(runtimePrefs, true);
+            Check(tolerant.Clip("idle") != null && !tolerant.Changed(), "runtime skips broken extra with valid primary");
+            File.WriteAllText(runtimePrefs.IdleGifs[0], "restored");
+            Check(tolerant.Changed(), "skipped extra is watched and recovers when restored");
+
+            string playbackAtlas = Path.Combine(dir, "playback.png");
+            using (var grid = new Bitmap(128, 128))
+            using (var g = Graphics.FromImage(grid)) {
+                g.Clear(Color.Black); g.FillRectangle(Brushes.Red, 0, 0, 64, 64);
+                g.FillRectangle(Brushes.Blue, 0, 64, 64, 64); g.FillRectangle(Brushes.Green, 64, 64, 64, 64);
+                grid.Save(playbackAtlas, ImageFormat.Png);
+            }
+            using (var map = MemoryMappedFile.CreateNew(null, IconPublisher.MapSize))
+            using (var view = map.CreateViewAccessor()) {
+                var pub = new IconPublisher(view);
+                var prefs = new Preferences { UseSpriteSheet = true, WorkingMode = WorkingPlayback.Once, IconSpeed = 100, IconAutoReload = true };
+                prefs.Sheet.Path = playbackAtlas; prefs.Sheet.Columns = 2; prefs.Sheet.Rows = 2;
+                prefs.Sheet.StateRows = new[] { 1, 2, 0, 0, 0 }; prefs.Sheet.FrameCounts = new[] { 1, 2, 0, 0, 0 };
+                WaitForPixels(pub, prefs, 1, p => p[center] == 255, "working sprite loaded");
+                Thread.Sleep(300);
+                pub.Update(prefs, 1, true);
+                Check(pub.CurrentPixels[center+2] == 255, "Once playlist finishes to idle clip");
+                var changed = prefs.Clone(); changed.GlowColor = "#123456";
+                pub.Update(changed, 1, true);
+                Thread.Sleep(100);
+                pub.Update(changed, 1, true);
+                Check(pub.CurrentPixels[center+2] == 255, "cosmetic save preserves completed Once playback");
+            }
+            using (var map = MemoryMappedFile.CreateNew(null, IconPublisher.MapSize))
+            using (var view = map.CreateViewAccessor()) {
+                var pub = new IconPublisher(view);
+                var prefs = new Preferences { UseSpriteSheet = true, IconAutoReload = true };
+                prefs.Sheet.Path = playbackAtlas; prefs.Sheet.Columns = 2; prefs.Sheet.Rows = 2;
+                prefs.Sheet.StateRows = new[] { 1, 0, 0, 0, 2 }; prefs.Sheet.FrameCounts = new[] { 1, 0, 0, 0, 1 };
+                WaitForPixels(pub, prefs, 0, p => p[center+2] == 255, "idle pose before failed reload");
+                File.Delete(playbackAtlas);
+                WaitForPixels(pub, prefs, 0, p => p[center] == 255, "a configured error pose must remain usable after reload failure");
+            }
             File.Delete(pack);
             using (var zip = new ZipArchive(File.Create(pack), ZipArchiveMode.Create))
                 zip.CreateEntry("../escape.png");
@@ -151,6 +239,8 @@ class IconMediaTest
             File.Delete(Path.Combine(dir, "icon.bmdot"));
             File.Delete(png);
             File.Delete(svg);
+            File.Delete(Path.Combine(dir, "broken.gif"));
+            File.Delete(Path.Combine(dir, "playback.png"));
             Directory.Delete(dir);
         }
     }

@@ -46,6 +46,10 @@ public:
         if (textWidth <= 0) return;
         const int saved = SaveDC(dc);
         if (saved == 0) return;
+        if (IntersectClipRect(dc, x, y, x + w, y + h) == ERROR) {
+            RestoreDC(dc, saved);
+            return;
+        }
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, color_);
         RECT rect{ x + (w - textWidth) / 2, y, x + (w + textWidth) / 2, y + h };
@@ -96,7 +100,7 @@ public:
         case TMI_DESCRIPTION: return L"CPU and GPU temperatures from TrafficMonitor";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"";
-        case TMI_VERSION: return L"1.1.0";
+        case TMI_VERSION: return L"1.1.1";
         case TMI_URL: return L"";
         default: return L"";
         }

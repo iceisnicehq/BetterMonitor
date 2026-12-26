@@ -89,7 +89,9 @@ namespace BetterMonitor
                 try { callback(allow); }
                 catch (InvalidOperationException) { /* The requesting page has gone away. */ }
             }
-            if (!allow) _starting = false;
+            if (!allow) { _starting = false; _dictationUntil = 0; }
+            else if (_dictationUntil != 0 && !Calling && !_starting)
+                _dictationUntil = _lifetime.ElapsedMilliseconds + 10000;
             if (Open && !_disposed) { if (_expanded) _web.Focus(); else _entry.Focus(); }
         }
     }

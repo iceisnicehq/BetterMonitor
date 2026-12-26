@@ -169,7 +169,7 @@ namespace BetterMonitor
                 if (_sheetRevision != revision) return;
                 _cells = cells; _sheetClock.Restart(); _previewClock.Restart();
                 _sheetStatus.Text = "Previewing " + columns + " columns × " + rows + " rows";
-                _sheetPlayer.Start(); ShowCells();
+                SyncSheetPreview(); RefreshActivityPreview();
             } catch (Exception ex) {
                 if (_sheetRevision != revision) return;
                 _sheetStatus.Foreground = BrushOf("#FFAA91"); _sheetStatus.Text = ex.Message;
@@ -182,13 +182,24 @@ namespace BetterMonitor
         {
             if (_cells == null) return;
             int columns = _columns.SelectedIndex + 1;
-            long tick = _sheetClock.ElapsedMilliseconds * (int)_iconSpeed.Value / 10000;
+            long tick = PreviewMotionEnabled ? _sheetClock.ElapsedMilliseconds * (int)_iconSpeed.Value / 10000 : 0;
             for (int i = 0; i < _samples.Length; i++) {
                 int row = _rowChoices[i].SelectedIndex - (i == 0 ? 0 : 1);
                 int length = _counts[i].SelectedIndex;
                 if (length == 0) length = columns;
                 _samples[i].Source = row < 0 ? _samples[0].Source : _cells[row * columns + (int)(tick % length)];
             }
+        }
+
+        private void SyncSheetPreview()
+        {
+            bool visible = PreviewMotionPolicy.ShouldRender(IsVisible && WindowState != WindowState.Minimized && _current == _iconSection, _iconToggle.IsChecked == true && _sheetMode.IsChecked == true);
+            if (!visible || !PreviewMotionEnabled || _cells == null) {
+                _sheetPlayer.Stop();
+                if (visible && _cells != null) ShowCells();
+                return;
+            }
+            if (!_sheetPlayer.IsEnabled) { _sheetClock.Restart(); _sheetPlayer.Start(); ShowCells(); }
         }
     }
 }

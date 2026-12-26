@@ -5,7 +5,7 @@
 
 static_assert(sizeof(SharedState) == 128);
 static_assert(offsetof(SharedState, panelState) == 56);
-static_assert(kLegacyMappingSize == 16536 && kTrayOffset == 16664 && kMappingSize == 16932);
+static_assert(kLegacyMappingSize == 16536 && kTrayOffset == 16664 && kLayoutOffset == 16932 && kMappingSize == 17032);
 static_assert(offsetof(HardwareSnapshot, values) == 8 && offsetof(HardwareSnapshot, physicalBytes) == 112);
 
 class StubTrafficMonitor final : public ITrafficMonitor {
@@ -53,6 +53,38 @@ int wmain(int argc, wchar_t** argv) {
     auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
     auto previous = SelectObject(dc, bitmap);
     auto pixels = static_cast<DWORD*>(bits);
+    // Three items may be enabled together. Each item must keep its own hit target
+    // and painted ring independently of draw order.
+    {
+        Plugin plugin;
+        plugin.OnInitialize(&host);
+        plugin.OnExtenedInfo(ITMPlugin::EI_DRAW_TASKBAR_WND, L"1");
+        auto state = plugin.state();
+        assert(state);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < 3; ++i) {
+                const int item = pass ? 2 - i : i;
+                plugin.GetItem(item)->DrawItem(dc, item * 112 + pass, 3, 104, 40, true);
+            }
+            assert(state->mapBytes == kMappingSize);
+            for (int item = 0; item < 3; ++item) {
+                const auto* row = reinterpret_cast<const LONG*>(reinterpret_cast<const BYTE*>(state) + 16932 + item * 32);
+                const int x = item * 112 + pass;
+                assert(row[0] == x && row[1] == 3 && row[2] == x + 104 && row[3] == 43);
+                assert(row[4] && row[7] && (row[7] & 1) == 0);
+                if (item == 1) assert(row[5] == 0 && row[6] == 0);
+                else {
+                    assert(row[5] > x && row[5] < x + 104 && (row[6] & 0x7fff) > 0);
+                    assert(((row[6] & 0x8000) != 0) == (item == 0));
+                }
+            }
+        }
+        plugin.OnExtenedInfo(ITMPlugin::EI_DRAW_TASKBAR_WND, L"0");
+        plugin.GetItem(0)->DrawItem(dc, 280, 0, 80, 40, true);
+        assert(*reinterpret_cast<const LONG*>(reinterpret_cast<const BYTE*>(state) + kLayoutOffset) == 1);
+        std::puts("Three independent item bounds, painted rings and reversed draw order passed.");
+    }
+
     std::fill_n(pixels, width * height, 0xff101014u);
     struct Page { SharedState state; IconFrame icon; } page{};
     auto& icon = page.icon;

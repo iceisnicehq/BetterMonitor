@@ -43,16 +43,21 @@ pub fn timestamp(v: Option<&TimeValue>) -> Option<i64> {
 struct Cursor {
     offset: u64,
     pending: Vec<u8>,
+    discarding: bool,
 }
 #[derive(Default)]
 struct FileState {
     cursor: Cursor,
     modified: i64,
+    modified_ns: u128,
     size: u64,
     last_event: i64,
     model: Option<String>,
     active: bool,
     activity_known: bool,
+    stream_id: Option<String>,
+    anonymous_today: u64,
+    skipped_record: bool,
 }
 
 pub struct JsonlProvider {
@@ -97,8 +102,19 @@ impl JsonlProvider {
             self.usage_seen = false;
             self.incomplete = false;
             self.seen.clear();
-            self.cumulative.clear();
-            self.files.clear();
+            // Only keep the last cumulative identity for each stream across
+            // midnight. Historical message IDs would otherwise grow without bound.
+            let mut retained = HashSet::new();
+            for (path, state) in &mut self.files {
+                state.anonymous_today = 0;
+                state.skipped_record = false;
+                if let Some(id) = &state.stream_id {
+                    retained.insert(id.clone());
+                } else if self.id == "copilot" {
+                    retained.insert(format!("stream:{}", path.display()));
+                }
+            }
+            self.cumulative.retain(|id, _| retained.contains(id));
             self.last_discovery = None;
         }
         let mut discovered = false;
@@ -116,8 +132,8 @@ impl JsonlProvider {
                 &self.root,
                 0,
                 &mut found,
-                self.id,
-                today,
+                self,
+                now,
                 &mut visits,
                 &mut scan_partial,
             );
@@ -133,13 +149,14 @@ impl JsonlProvider {
                 .collect::<std::collections::HashSet<_>>();
             self.files.retain(|path, _| present.contains(path));
             let mut budget = SAMPLE_BUDGET;
-            for (path, modified, size, _) in found {
+            for (path, modified, size, modified_ns) in found {
                 if !self.files.contains_key(&path) {
                     // Begin at byte zero, then catch up in bounded chunks while marking
                     // the measured total partial until the current file end is reached.
                     let mut state = FileState {
                         cursor: Cursor::default(),
                         modified,
+                        modified_ns,
                         size,
                         last_event: modified,
                         ..FileState::default()
@@ -161,17 +178,17 @@ impl JsonlProvider {
                         &mut self.incomplete,
                         &mut self.seen,
                         &mut self.cumulative,
+                        self.id,
                     );
                     self.files.insert(path, state);
                 } else if let Some(state) = self.files.get_mut(&path) {
-                    let old_modified = state.modified;
-                    state.modified = modified;
                     if size < state.cursor.offset
-                        || (size == state.size && modified != old_modified)
+                        || (size == state.size && modified_ns != state.modified_ns)
                     {
-                        state.cursor = Cursor::default();
-                        state.size = 0;
+                        *state = FileState::default();
                     }
+                    state.modified = modified;
+                    state.modified_ns = modified_ns;
                     if size > state.cursor.offset && budget > 0 {
                         let amount = (size - state.cursor.offset)
                             .min(MAX_BYTES_PER_SAMPLE)
@@ -192,6 +209,7 @@ impl JsonlProvider {
                             &mut self.incomplete,
                             &mut self.seen,
                             &mut self.cumulative,
+                            self.id,
                         );
                     }
                     state.size = size;
@@ -211,14 +229,18 @@ impl JsonlProvider {
             }
             if let Ok(meta) = fs::metadata(path) {
                 let size = meta.len();
+                let modified = meta
+                    .modified()
+                    .unwrap_or(UNIX_EPOCH)
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default();
                 if size < state.cursor.offset
-                    || (size == state.size
-                        && meta.modified().ok().map(|m| {
-                            m.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
-                        }) != Some(state.modified))
+                    || (size == state.size && modified.as_nanos() != state.modified_ns)
                 {
-                    state.cursor = Cursor::default();
+                    *state = FileState::default();
                 }
+                state.modified_ns = modified.as_nanos();
+                state.modified = modified.as_secs() as i64;
                 if size > state.cursor.offset {
                     let amount = (size - state.cursor.offset)
                         .min(MAX_BYTES_PER_SAMPLE)
@@ -239,21 +261,18 @@ impl JsonlProvider {
                         &mut self.incomplete,
                         &mut self.seen,
                         &mut self.cumulative,
+                        self.id,
                     );
                 }
                 state.size = size;
-                state.modified = meta
-                    .modified()
-                    .unwrap_or(UNIX_EPOCH)
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs() as i64;
             }
         }
-        self.incomplete |= self
-            .files
-            .values()
-            .any(|s| s.cursor.offset < s.size || !s.cursor.pending.is_empty());
+        self.incomplete |= self.files.values().any(|s| {
+            s.cursor.offset < s.size
+                || !s.cursor.pending.is_empty()
+                || s.skipped_record
+                || s.cursor.discarding
+        });
         let mut active = 0usize;
         let mut known = 0usize;
         let mut latest = 0i64;
@@ -304,6 +323,7 @@ fn read_file(
     incomplete: &mut bool,
     seen: &mut HashSet<String>,
     cumulative: &mut HashMap<String, u64>,
+    provider: &str,
 ) {
     if amount == 0 {
         return;
@@ -323,17 +343,39 @@ fn read_file(
     };
     bytes.truncate(count);
     state.cursor.offset += count as u64;
-    state.cursor.pending.extend_from_slice(&bytes);
-    let mut consumed = 0;
-    for (i, byte) in state.cursor.pending.iter().enumerate() {
-        if *byte != b'\n' {
+    // Never treat the suffix of an oversized record as a separate event.
+    // Keep only a partial line between samples, not the entire read buffer.
+    let mut pending = std::mem::take(&mut state.cursor.pending);
+    let data = if pending.is_empty() {
+        bytes.as_slice()
+    } else {
+        pending.extend_from_slice(&bytes);
+        pending.as_slice()
+    };
+    for part in data.split_inclusive(|byte| *byte == b'\n') {
+        if state.cursor.discarding {
+            state.cursor.discarding = !part.ends_with(b"\n");
             continue;
         }
-        let line = &state.cursor.pending[consumed..i];
-        consumed = i + 1;
+        let Some(line) = part.strip_suffix(b"\n") else {
+            if part.len() <= MAX_BYTES_PER_SAMPLE as usize {
+                state.cursor.pending = part.to_vec();
+            } else {
+                state.cursor.discarding = true;
+                state.skipped_record = true;
+            }
+            continue;
+        };
+        if line.len() > MAX_BYTES_PER_SAMPLE as usize {
+            state.skipped_record = true;
+            continue;
+        }
         let event = parser(line);
         if let Some(at) = event.at {
-            if (now - at).abs() <= 60 * 60 * 24 * 366 {
+            if at > now.saturating_add(ACTIVE_SECONDS) {
+                continue;
+            }
+            if now.abs_diff(at) <= 60 * 60 * 24 * 366 {
                 state.last_event = at;
                 if let Some(active) = event.active {
                     state.active = active;
@@ -343,30 +385,60 @@ fn read_file(
                     state.model = event.model.clone();
                 }
             }
-            if DateTime::<Utc>::from_timestamp(at, 0)
+            let is_today = DateTime::<Utc>::from_timestamp(at, 0)
                 .map(|d| d.with_timezone(&Local).date_naive() == today)
-                .unwrap_or(false)
-            {
-                if let Some(amount) = event.tokens {
-                    *usage_seen = true;
-                    let delta = if event.cumulative {
-                        let id = event.id.unwrap_or_else(|| {
-                            format!("{}:{:016x}", path.display(), line_hash(line))
-                        });
-                        let previous = seen_cumulative(cumulative, id, amount);
-                        amount.saturating_sub(previous)
-                    } else {
-                        let identity = event.id.unwrap_or_else(|| {
-                            format!("{}:{:016x}", path.display(), line_hash(line))
-                        });
-                        if seen.insert(identity) {
-                            amount
-                        } else {
-                            0
+                .unwrap_or(false);
+            if let Some(amount) = event.tokens {
+                if event.cumulative {
+                    // Older Copilot shutdown records may omit their session ID.
+                    // Keep explicit session IDs distinct across replayed or moved logs.
+                    let id = if provider == "copilot" {
+                        if let Some(id) = event.id.filter(|id| !id.is_empty()) {
+                            if state.stream_id.is_none() {
+                                if let Some(baseline) =
+                                    cumulative.remove(&format!("stream:{}", path.display()))
+                                {
+                                    // Remove just the overlap. An anonymous snapshot
+                                    // may already exceed the last explicit high-water mark.
+                                    let existing = cumulative.get(&id).copied().unwrap_or_default();
+                                    let fresh = baseline.saturating_sub(existing);
+                                    *tokens = tokens.saturating_sub(
+                                        state.anonymous_today.saturating_sub(fresh),
+                                    );
+                                    state.anonymous_today = 0;
+                                    seen_cumulative(cumulative, id.clone(), baseline);
+                                }
+                            }
+                            state.stream_id = Some(id);
                         }
+                        state
+                            .stream_id
+                            .clone()
+                            .unwrap_or_else(|| format!("stream:{}", path.display()))
+                    } else {
+                        event.id.unwrap_or_else(|| {
+                            format!("{}:{:016x}", path.display(), line_hash(line))
+                        })
                     };
-                    if delta > 0 {
-                        *tokens = tokens.saturating_add(delta);
+                    if provider != "copilot" {
+                        state.stream_id = Some(id.clone());
+                    }
+                    let previous = seen_cumulative(cumulative, id, amount);
+                    if is_today {
+                        *usage_seen = true;
+                        let added = amount.saturating_sub(previous);
+                        *tokens = tokens.saturating_add(added);
+                        if state.stream_id.is_none() {
+                            state.anonymous_today = state.anonymous_today.saturating_add(added);
+                        }
+                    }
+                } else if is_today {
+                    *usage_seen = true;
+                    let identity = event
+                        .id
+                        .unwrap_or_else(|| format!("{}:{:016x}", path.display(), line_hash(line)));
+                    if seen.insert(identity) {
+                        *tokens = tokens.saturating_add(amount);
                     }
                 }
             }
@@ -377,13 +449,6 @@ fn read_file(
                 state.last_event = state.last_event.max(state.modified);
             }
         }
-    }
-    if consumed > 0 {
-        state.cursor.pending.drain(..consumed);
-    }
-    if state.cursor.pending.len() > 1024 * 1024 {
-        state.cursor.pending.clear();
-        *incomplete = true;
     }
 }
 
@@ -401,8 +466,8 @@ fn collect(
     root: &Path,
     depth: usize,
     out: &mut Vec<(PathBuf, i64, u64, u128)>,
-    provider: &str,
-    today: NaiveDate,
+    provider: &JsonlProvider,
+    now: i64,
     visits: &mut usize,
     partial: &mut bool,
 ) {
@@ -432,7 +497,7 @@ fn collect(
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        let relevant = match provider {
+        let relevant = match provider.id {
             // Copilot CLI has one authoritative event stream per session.
             "copilot" => path.file_name().and_then(|s| s.to_str()) == Some("events.jsonl"),
             // Cursor transcript usage exists only in agent-transcripts trees.
@@ -449,7 +514,7 @@ fn collect(
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")),
         };
         if meta.is_dir() {
-            collect(&path, depth + 1, out, provider, today, visits, partial);
+            collect(&path, depth + 1, out, provider, now, visits, partial);
         } else if relevant {
             let modified = meta
                 .modified()
@@ -457,9 +522,15 @@ fn collect(
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs() as i64;
-            if DateTime::<Utc>::from_timestamp(modified, 0)
-                .map(|d| d.with_timezone(&Local).date_naive() == today)
-                .unwrap_or(false)
+            // Windows can retain yesterday's last-write time until the writer
+            // closes. Follow our existing streams inside the same filtered scan.
+            let resumed = provider.files.get(&path).is_some_and(|s| {
+                meta.len() != s.cursor.offset || now.saturating_sub(s.last_event) <= IDLE_SECONDS
+            });
+            if resumed
+                || DateTime::<Utc>::from_timestamp(modified, 0)
+                    .map(|d| d.with_timezone(&Local).date_naive() == provider.day)
+                    .unwrap_or(false)
             {
                 let precise = meta
                     .modified()
@@ -558,6 +629,155 @@ mod tests {
         let row = p.sample(fixture);
         assert_eq!(row["tokens_today"], 5);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn large_record_suffix_is_not_a_new_event_and_allocations_are_released() {
+        let root = temp("oversized-suffix");
+        let file = root.join("session.jsonl");
+        let date = Local::now().to_rfc3339();
+        let mut bytes = vec![b'x'; MAX_BYTES_PER_SAMPLE as usize];
+        bytes.extend_from_slice(format!("{{\"id\":\"fake\",\"date\":\"{date}\",\"usage\":100}}\n{{\"id\":\"real\",\"date\":\"{date}\",\"usage\":7}}\n").as_bytes());
+        fs::write(&file, bytes).unwrap();
+        let mut p = JsonlProvider::new("claude", "Claude Code", root.clone());
+        p.sample(fixture);
+        let row = p.sample(fixture);
+        assert_eq!(row["tokens_today"], 7);
+        assert_eq!(p.files[&file].cursor.pending.capacity(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn truncation_and_replacement_end_activity_without_losing_daily_usage() {
+        let root = temp("replace-active");
+        let file = root.join("session.jsonl");
+        let date = Local::now().to_rfc3339();
+        fs::write(
+            &file,
+            format!("{{\"id\":\"a\",\"date\":\"{date}\",\"usage\":11}}\n"),
+        )
+        .unwrap();
+        let mut p = JsonlProvider::new("claude", "Claude Code", root.clone());
+        assert_eq!(p.sample(fixture)["active_count"], 1);
+        fs::write(&file, "").unwrap();
+        let row = p.sample(fixture);
+        assert_ne!(row["active_count"], 1);
+        assert_eq!(row["tokens_today"], 11);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn extreme_timestamp_cannot_overflow_age_or_keep_a_future_agent_running() {
+        let root = temp("extreme-timestamp");
+        let file = root.join("session.jsonl");
+        fs::write(
+            &file,
+            format!(
+                "{{\"date\":{}}}\n{{\"date\":{}}}\n",
+                i64::MIN,
+                Local::now().timestamp() + 86400
+            ),
+        )
+        .unwrap();
+        let mut p = JsonlProvider::new("claude", "Claude Code", root.clone());
+        assert_ne!(p.sample(fixture)["active_count"], 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn different_explicit_session_ids_and_replayed_streams_are_counted_once() {
+        let root = temp("explicit-source-ids");
+        let file = root.join("events.jsonl");
+        let when = Local::now().to_rfc3339();
+        let row = |id: &str, usage: u64| {
+            format!("{{\"id\":\"{id}\",\"date\":\"{when}\",\"usage\":{usage}}}\n")
+        };
+        fs::write(&file, row("session-a", 100) + &row("session-b", 50)).unwrap();
+        let mut p = JsonlProvider::new("copilot", "Copilot", root.clone());
+        assert_eq!(p.sample(fixture)["tokens_today"], 150);
+        fs::create_dir(root.join("copy")).unwrap();
+        fs::copy(&file, root.join("copy/events.jsonl")).unwrap();
+        p.last_discovery = None;
+        assert_eq!(p.sample(fixture)["tokens_today"], 150);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn anonymous_copilot_snapshot_replay_deduplicates_after_explicit_id() {
+        let root = temp("anonymous-copilot-replay");
+        let when = Local::now().to_rfc3339();
+        let anonymous = format!("{{\"date\":\"{when}\",\"usage\":100}}\n");
+        let explicit = format!("{{\"id\":\"s1\",\"date\":\"{when}\",\"usage\":120}}\n");
+        let original = root.join("events.jsonl");
+        fs::write(&original, format!("{anonymous}{explicit}")).unwrap();
+        let mut p = JsonlProvider::new("copilot", "Copilot", root.clone());
+        assert_eq!(p.sample(fixture)["tokens_today"], 120);
+
+        let copy = root.join("copy/events.jsonl");
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(&original, &copy).unwrap();
+        p.last_discovery = None;
+        assert_eq!(p.sample(fixture)["tokens_today"], 120);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tracked_stream_with_yesterdays_mtime_is_read_after_day_rollover() {
+        let root = temp("midnight-stream");
+        let file = root.join("session.jsonl");
+        let yesterday = (Local::now() - chrono::Duration::days(1)).to_rfc3339();
+        let today = Local::now().to_rfc3339();
+        fs::write(
+            &file,
+            format!("{{\"id\":\"before\",\"date\":\"{yesterday}\",\"usage\":5}}\n"),
+        )
+        .unwrap();
+        let mut p = JsonlProvider::new("claude", "Claude Code", root.clone());
+        p.sample(fixture);
+        let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+        writeln!(f, "{{\"id\":\"after\",\"date\":\"{today}\",\"usage\":7}}").unwrap();
+        drop(f);
+        let old_time = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+        p.day = Local::now().date_naive() - chrono::Duration::days(1);
+        p.last_discovery = None;
+        assert_eq!(p.sample(fixture)["tokens_today"], 7);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_length_rewrite_in_the_same_second_updates_the_active_model() {
+        let root = temp("same-second");
+        let path = root.join("session.jsonl");
+        let now = Local::now();
+        let base = UNIX_EPOCH + Duration::from_secs(now.timestamp() as u64);
+        let write = |model: &str, millis| {
+            fs::write(
+                &path,
+                format!(
+                    "{{\"date\":\"{}\",\"model\":\"{model}\"}}\n",
+                    now.to_rfc3339()
+                ),
+            )
+            .unwrap();
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(base + Duration::from_millis(millis))
+                .unwrap();
+        };
+        write("old", 100);
+        let mut p = JsonlProvider::new("cursor-test", "Fixture", root.clone());
+        assert_eq!(p.sample(fixture)["model"], "old");
+        write("new", 700);
+        assert_eq!(p.sample(fixture)["model"], "new");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
