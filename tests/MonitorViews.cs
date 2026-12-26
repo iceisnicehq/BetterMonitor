@@ -121,6 +121,13 @@ internal static class MonitorViews
             var sections=(System.Collections.IList)Read(win,"_sections");
             Assert(sections.Count>=7,"Missing settings page.");
             var query=(System.Windows.Controls.TextBox)Read(win,"_search");
+            query.Text="compact tray";
+            Assert(Read(win,"_firstResult")!=null,"Settings search missed the tray toggle.");
+            var tray=(System.Windows.Controls.CheckBox)Read(win,"_compactTrayTip");
+            Assert(tray.IsChecked==true && tray.IsEnabled,"Compact tray default must be on.");
+            var hoverToggle=(System.Windows.Controls.CheckBox)Read(win,"_hardwareHover");
+            hoverToggle.IsChecked=false;
+            Assert(tray.IsEnabled,"Native tray preference must be independent of hardware hover.");
             query.Text="dot blur";
             Assert(Read(win,"_firstResult")!=null,"Search missed the Dot blur control.");
             query.Text="";
@@ -143,6 +150,16 @@ internal static class MonitorViews
         var sampleType=app.GetType("BetterMonitor.HardwareSample",true);
         object sample;
         int offset=16536;
+        using(var extended=MemoryMappedFile.CreateNew(null,16932))
+        using(var view=extended.CreateViewAccessor())
+        using(var legacy=extended.CreateViewAccessor(0,16664)) {
+            Call(sampleType,null,"SetCompactTray",view,true);
+            Assert(view.ReadInt32(16664)==1,"New native tray opt-in missing.");
+            Call(sampleType,null,"SetCompactTray",legacy,false);
+            Assert(view.ReadInt32(16664)==1,"Legacy mapping was used for tray control.");
+            Call(sampleType,null,"SetCompactTray",view,false);
+            Assert(view.ReadInt32(16664)==0 && view.ReadInt32(16668)==0,"Tray option should only change its own field.");
+        }
         using(var map=MemoryMappedFile.CreateNew(null,16664))
         using(var view=map.CreateViewAccessor())
         using(var old=map.CreateViewAccessor(0,16536)) {

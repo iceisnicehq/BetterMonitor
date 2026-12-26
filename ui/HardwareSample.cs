@@ -11,6 +11,12 @@ namespace BetterMonitor
     {
         internal const int Offset = IconPublisher.MapSize;
         internal const int MapBytes = Offset + 128;
+        // The native tray extension follows the original sensor block.
+        internal const int TrayMapBytes = MapBytes + 12 + 128*2;
+        internal static void SetCompactTray(MemoryMappedViewAccessor view, bool enabled)
+        {
+            if (view.Capacity >= TrayMapBytes) view.Write(MapBytes, enabled ? 1 : 0);
+        }
         internal const int Up = 0, Down = 1, Cpu = 2, Ram = 3, Gpu = 4, CpuTemp = 5, GpuTemp = 6,
             DiskTemp = 7, BoardTemp = 8, Disk = 9, Frequency = 10, Sent = 11, Received = 12;
         private readonly double[] _values = new double[13];

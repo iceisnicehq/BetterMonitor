@@ -5,7 +5,7 @@
 
 static_assert(sizeof(SharedState) == 128);
 static_assert(offsetof(SharedState, panelState) == 56);
-static_assert(kLegacyMappingSize == 16536 && kMappingSize == 16664);
+static_assert(kLegacyMappingSize == 16536 && kTrayOffset == 16664 && kMappingSize == 16932);
 static_assert(offsetof(HardwareSnapshot, values) == 8 && offsetof(HardwareSnapshot, physicalBytes) == 112);
 
 class StubTrafficMonitor final : public ITrafficMonitor {

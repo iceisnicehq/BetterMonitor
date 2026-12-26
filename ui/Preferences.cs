@@ -84,6 +84,7 @@ namespace BetterMonitor
         public bool FollowWindowsAnimations { get; set; }
         public bool IconAutoReload { get; set; }
         public bool HardwareHover { get; set; }
+        public bool CompactTrayTip { get; set; }
         public bool HardwareTraffic { get; set; }
         public bool HardwareTemperatures { get; set; }
         public bool HardwareBars { get; set; }
@@ -115,7 +116,7 @@ namespace BetterMonitor
 
         public Preferences()
         {
-            HardwareHover = HardwareTraffic = HardwareTemperatures = HardwareBars = true;
+            CompactTrayTip = HardwareHover = HardwareTraffic = HardwareTemperatures = HardwareBars = true;
             DotWarmOnHover = true; DotKeepReadySeconds = 15;
             DotUseAvatar = true; DotShortcut = true; DotReplyPreview = true;
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
@@ -160,7 +161,7 @@ namespace BetterMonitor
                 LowQuotaPercent = LowQuotaPercent, NotifyLowQuota = NotifyLowQuota,
                 PetLayout = PetLayout, PetRingOpacity = PetRingOpacity,
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
-                HardwareHover = HardwareHover, HardwareTraffic = HardwareTraffic,
+                CompactTrayTip = CompactTrayTip, HardwareHover = HardwareHover, HardwareTraffic = HardwareTraffic,
                 HardwareTemperatures = HardwareTemperatures, HardwareBars = HardwareBars,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 DotTransparencyPercent = DotTransparencyPercent, DotBlurRadius = DotBlurRadius,

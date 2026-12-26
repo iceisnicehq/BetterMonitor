@@ -73,7 +73,7 @@ try {
                 $phase='opening the companion mapping'
                 $companion=Get-Process -Id $child.ProcessId
                 $bridge=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($invocation.Groups[1].Value,[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
-                $view=$bridge.CreateViewAccessor(0,128,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+                $view=$bridge.CreateViewAccessor(0,0,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
                 $bridgeOpen=$true
             }
         }
@@ -87,6 +87,29 @@ try {
     if (!$dll) { throw 'Plugin is missing from native host modules.' }
     if ($view.ReadInt32(0) -ne 0x424D3033 -or $view.ReadInt32(4) -ne $process.Id) { throw 'Plugin bridge header mismatch.' }
     Write-Output "Official TrafficMonitor loaded $($dll.ModuleName) and received 77% / 1 active agent."
+    $phase='checking the V1.86 tray tooltip refresh'
+    if ($view.ReadInt32(28) -ne 16932) { throw 'Unexpected tray mapping size.' }
+    $trayDeadline=[DateTime]::UtcNow.AddSeconds(10)
+    $tip=$null
+    do {
+        $revision=$view.ReadInt32(16668)
+        if ($revision -and !($revision -band 1)) {
+            $bytes=[byte[]]::new(256)
+            $accepted=$view.ReadInt32(16672)
+            [void]$view.ReadArray(16676,$bytes,0,256)
+            if ($revision -eq $view.ReadInt32(16668)) {
+                $tip=[Text.Encoding]::Unicode.GetString($bytes).TrimEnd([char]0)
+                break
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $trayDeadline)
+    if (!$tip -or $tip.Length -gt 127 -or !$tip.StartsWith("TrafficMonitor`r`n") -or
+        !$tip.Contains([char]0x2191) -or !$tip.Contains([char]0x2193) -or !$tip.Contains("RAM ")) {
+        throw "The official host did not publish a complete compact tray tooltip (enabled=$($view.ReadInt32(16664)), revision=$revision)."
+    }
+    # The runner can have a native dialog and no Explorer notification area.
+    Write-Output "Official TrafficMonitor refreshed the compact tray text ($($tip.Length)/127 UTF-16 units, shell accepted=$accepted)."
     # Hosted runners can lack Explorer's taskbar. Report painting separately from loading.
     $phase='checking native taskbar paint callbacks'
     $drawDeadline=[DateTime]::UtcNow.AddSeconds(5)

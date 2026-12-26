@@ -69,7 +69,7 @@ namespace BetterMonitor
             _access = _mapping.CreateViewAccessor(0, MapSize, MemoryMappedFileAccess.ReadWrite);
             if (_access.ReadInt32(0) != Magic || _access.ReadInt32(4) != pid) throw new InvalidDataException("Invalid TrafficMonitor companion mapping.");
             int mapBytes = _access.ReadInt32(28);
-            if (mapBytes == IconPublisher.MapSize || mapBytes == HardwareSample.MapBytes) {
+            if (mapBytes == IconPublisher.MapSize || mapBytes == HardwareSample.MapBytes || mapBytes == HardwareSample.TrayMapBytes) {
                 _access.Dispose();
                 _access = _mapping.CreateViewAccessor(0, mapBytes, MemoryMappedFileAccess.ReadWrite);
                 _icons = new IconPublisher(_access);
@@ -605,6 +605,7 @@ namespace BetterMonitor
 
         private void ApplyConfig()
         {
+            HardwareSample.SetCompactTray(_access,_preferences.CompactTrayTip);
             WriteConfig();
             if (_shown) ShowPopup(true);
         }

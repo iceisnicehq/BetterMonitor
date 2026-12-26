@@ -1,7 +1,7 @@
 # Compile and validate the TrafficMonitor x64 plugin using the installed MSVC.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'dist/v0.15.2',
+    [string]$OutputDirectory = 'dist/v0.15.3',
     [switch]$Temperatures,
     [switch]$Test
 )
@@ -57,7 +57,7 @@ $compilerArgs = @(
 $compilerArgs += $sources | ForEach-Object { $_.FullName }
 $compilerArgs += @(
     '/link', '/MACHINE:X64', "/IMPLIB:$objDir\$pluginName.lib",
-    'user32.lib', 'gdi32.lib', 'msimg32.lib', 'ole32.lib', 'oleaut32.lib', 'shell32.lib', 'uuid.lib'
+    'user32.lib', 'gdi32.lib', 'msimg32.lib', 'ole32.lib', 'oleaut32.lib', 'shell32.lib', 'comctl32.lib', 'uuid.lib'
 )
 & cl.exe @compilerArgs
 if ($LASTEXITCODE) { throw 'MSVC plugin compilation failed.' }
@@ -81,8 +81,15 @@ if ($Test) {
         if ($LASTEXITCODE) { throw 'Temperature plugin test failed.' }
     }
     if (!$Temperatures) {
+        foreach ($testName in @('TrayTipText','TrayTipHost')) {
+            $trayProbe = Join-Path $objDir "$testName.exe"
+            & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/Fo$objDir\" "/Fe$trayProbe" (Join-Path $repo "tests/native/$testName.cpp") user32.lib shell32.lib comctl32.lib
+            if ($LASTEXITCODE) { throw "$testName compilation failed." }
+            & $trayProbe
+            if ($LASTEXITCODE) { throw "$testName failed." }
+        }
         $probe = Join-Path $objDir 'IconRender.exe'
-        & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/Fo$objDir\" "/Fe$probe" (Join-Path $repo 'tests/native/IconRender.cpp') user32.lib gdi32.lib msimg32.lib ole32.lib
+        & cl.exe /nologo /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE "/Fo$objDir\" "/Fe$probe" (Join-Path $repo 'tests/native/IconRender.cpp') user32.lib gdi32.lib msimg32.lib ole32.lib shell32.lib comctl32.lib
         if ($LASTEXITCODE) { throw 'Icon renderer test compilation failed.' }
         & $probe (Join-Path $objDir 'IconRender.bmp')
         if ($LASTEXITCODE) { throw 'Icon renderer test failed.' }

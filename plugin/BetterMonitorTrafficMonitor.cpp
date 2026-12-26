@@ -19,6 +19,7 @@
 
 #include "vendor/PluginInterface.h"
 #include "mark.h"
+#include "TrayTip.h"
 namespace {
 constexpr std::uint32_t kMagic = 0x424D3033;
 // Preserve the original 128-byte control block for older companions.
@@ -40,7 +41,8 @@ static_assert(offsetof(HardwareSnapshot, sequence) == 0 && offsetof(HardwareSnap
 static_assert(offsetof(HardwareSnapshot, values) == 8 && offsetof(HardwareSnapshot, physicalBytes) == 112);
 static_assert(offsetof(HardwareSnapshot, availableBytes) == 120);
 constexpr std::size_t kLegacyMappingSize = 128 + sizeof(IconFrame);
-constexpr std::size_t kMappingSize = kLegacyMappingSize + sizeof(HardwareSnapshot);
+constexpr std::size_t kTrayOffset = kLegacyMappingSize + sizeof(HardwareSnapshot);
+constexpr std::size_t kMappingSize = kTrayOffset + sizeof(bm_tray::State);
 constexpr wchar_t kItemQuotaId[] = L"bm_agents_quota";
 constexpr wchar_t kItemActiveId[] = L"bm_agents_active";
 constexpr wchar_t kItemStatusId[] = L"bm_agents_status";
@@ -277,6 +279,7 @@ public:
         if (state_) {
             auto* snapshot = reinterpret_cast<HardwareSnapshot*>(reinterpret_cast<std::uint8_t*>(state_) + kLegacyMappingSize);
             publish_hardware_snapshot(snapshot, host);
+            if (snapshot->sequence) tray_.sample(snapshot->values);
         }
         poll_and_start_helper();
     }
@@ -286,17 +289,19 @@ public:
         case TMI_DESCRIPTION: return L"Hardware readings, agent usage and ChatGPT Dot";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.15.2";
+        case TMI_VERSION: return L"0.15.3";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
     }
     void OnInitialize(ITrafficMonitor* app) override {
-        app_.store(app, std::memory_order_release);
         ensure_mapping();
+        if (state_) tray_.initialize(app, reinterpret_cast<bm_tray::State*>(reinterpret_cast<BYTE*>(state_) + kTrayOffset));
+        app_.store(app, std::memory_order_release);
     }
     void OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* value) override {
         if (index == EI_DRAW_TASKBAR_WND) {
+            tray_.attach();
             taskbarPaint_.store(value && wcscmp(value, L"1") == 0, std::memory_order_relaxed);
         } else if (index == EI_LABEL_TEXT_COLOR || index == EI_VALUE_TEXT_COLOR) {
             if (value) {
@@ -306,8 +311,15 @@ public:
             }
         }
     }
+    const wchar_t* GetTooltipInfo() override {
+        // TrafficMonitor also asks for text on its UI thread when the agent
+        // item is hidden. Keep its non-tray tooltips unchanged.
+        tray_.attach();
+        return L"";
+    }
     OptionReturn ShowOptionsDialog(void*) override {
         ensure_mapping();
+        tray_.attach();
         if (state_) InterlockedIncrement(&state_->optionsRequests);
         poll_and_start_helper();
         return OR_OPTION_UNCHANGED;
@@ -445,6 +457,7 @@ private:
     Item quota_;
     Item active_;
     Item status_;
+    bm_tray::TrayTip tray_;
     std::atomic<ITrafficMonitor*> app_{nullptr};
     HANDLE mapping_{};
     SharedState* state_{};
@@ -472,7 +485,10 @@ const wchar_t* Item::GetItemName() const {
     }
     return L"Agent status";
 }
-int Item::GetItemWidthEx(void* hdc) const { return owner_.width(static_cast<HDC>(hdc), kind_); }
+int Item::GetItemWidthEx(void* hdc) const {
+    owner_.tray_.attach();
+    return owner_.width(static_cast<HDC>(hdc), kind_);
+}
 int Item::OnMouseEvent(MouseEventType type, int, int, void* hwnd, int flags) {
     return type == MT_LCLICKED && (flags & MF_TASKBAR_WND) ? owner_.click(hwnd) : 0;
 }

@@ -41,7 +41,7 @@ namespace BetterMonitor
         private bool _validating;
 
         private static readonly int[] KeepTimes = { 5,15,30,60,300 };
-        private CheckBox _dotWarm, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
+        private CheckBox _dotWarm, _compactTrayTip, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
         private ComboBox _keepReady;
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
@@ -82,6 +82,7 @@ namespace BetterMonitor
             _font = NumberRow(page,"\uE8D2","Font size","Set to 0 to use TrafficMonitor’s font.",_draft.PluginFontSizePt,24,"pt");
 
             page = NewSection("Hardware","\uE770","#A9D7FD").Body;
+            _compactTrayTip = Switch(page,"\uE9F9","Compact tray tooltip","Pair usage and temperatures on TrafficMonitor’s tray icon. Turn off to restore its original text.",_draft.CompactTrayTip);
             _hardwareHover = Switch(page,"\uE9D9","Hardware popup","Show live readings over the taskbar. The original tooltip has its own switch in TrafficMonitor.",_draft.HardwareHover);
             var hardware = new StackPanel { IsEnabled=_draft.HardwareHover };
             page.Children.Add(hardware);
@@ -295,6 +296,7 @@ namespace BetterMonitor
             if (_validating) return;
             try {
                 _draft.PluginAgentPadding = Number(_padding); _draft.PluginAgentGap = Number(_gap); _draft.PluginFontSizePt = Number(_font); _draft.HoverDelayMs = Number(_delay);
+                _draft.CompactTrayTip = _compactTrayTip.IsChecked == true;
                 _draft.HardwareHover = _hardwareHover.IsChecked == true;
                 _draft.HardwareTraffic = _hardwareTraffic.IsChecked == true;
                 _draft.HardwareTemperatures = _hardwareTemperatures.IsChecked == true;
