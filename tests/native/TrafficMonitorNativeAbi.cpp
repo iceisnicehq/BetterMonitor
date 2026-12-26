@@ -474,6 +474,9 @@ bool make_host_window(HINSTANCE instance, HWND* hwnd) {
     tool.hwnd = *hwnd;
     tool.uId = 1;
     GetClientRect(*hwnd, &tool.rect);
+    // The first label starts at x=8. Keep its blank left inset outside the
+    // tool so TTF_SUBCLASS can relay a real mouse move out of the tool.
+    tool.rect.left = 8;
     tool.lpszText = const_cast<LPWSTR>(L"Native network and system readings");
     if (!SendMessageW(g_nativeTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool))) {
         std::fwprintf(stderr, L"TTM_ADDTOOLW failed: %lu cbSize=%u sizeof=%zu flags=%u hwnd=%p id=%p\n",
@@ -603,23 +606,20 @@ void move_to_neighbor(HWND hwnd) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-// A click can dismiss the whole tooltip tool, which covers both readings.
-// Leave and re-enter so Windows and the companion see a fresh hover.
+// TTF_SUBCLASS relays moves from its owner only. Jumping straight to
+// another window never delivers WM_MOUSEMOVE outside the tool rectangle.
+// Cross the blank inset while the host still receives pointer messages.
 void return_after_click(HWND hwnd) {
-    RECT host{};
-    if (!GetWindowRect(hwnd, &host)) fail(L"Could not measure the native tooltip tool bounds.");
-    POINT outside{host.left - 16, (host.top + host.bottom) / 2};
-    set_cursor(outside);
-    if (g_cursorMotionBlocked) {
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        if (!SetWindowPos(hwnd, HWND_TOPMOST, cursor.x+16, host.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE))
-            fail(L"Could not move the test host off the stationary cursor.");
-    }
+    POINT padding{3,26};
+    if (!ClientToScreen(hwnd, &padding)) fail(L"Could not locate the taskbar inset.");
+    set_cursor(padding);
+    if (g_cursorMotionBlocked) position_host_under_stationary_cursor(hwnd,3,26);
     POINT actual{};
     GetCursorPos(&actual);
-    if (WindowFromPoint(actual)==hwnd || wait_until(native_tooltip_visible, 600) || !usage_hidden())
-        fail(L"Native tooltip or capsule remained active outside the test taskbar.");
+    if (WindowFromPoint(actual)!=hwnd || !ScreenToClient(hwnd,&actual) || actual.x<0 || actual.x>=8)
+        fail(L"Did not reach the test host's inset outside its tooltip tool.");
+    if (wait_until(native_tooltip_visible, 350) || !usage_hidden())
+        fail(L"Native tooltip or capsule remained active outside the tool.");
     move_to_neighbor(hwnd);
 }
 
