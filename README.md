@@ -177,7 +177,15 @@ Open **Plug-in Manage → BetterMonitor → Options → ChatGPT Dot** to choose 
 
 The compact view uses WPF. Opening it alone does not load a browser with the default settings. A nonempty draft can start warming the embedded conversation. Calls, attachments, dictation and expanded chat use the signed-in ChatGPT site in a separate, normal-user WebView2 process. There is no API key to configure. The site controls availability, call limits and network access. Changes to its layout or language can affect compact controls and reply detection. If a button is unavailable, expand the conversation and use ChatGPT’s own controls.
 
-With **Prepare chat on hover**, pausing over the expand arrow or the avatar inside the compact panel starts loading chat in the background. The taskbar hover strip needs no browser. The first uncached request still depends on the network. A dismissed, idle conversation can resume from memory for **15 seconds** by default. Change **Keep conversation ready** from 5 seconds to 5 minutes. Longer retention trades RAM for faster reopening. A call, an unfinished reply or an unsent draft can keep resources in use. The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A separate `DotAppearance.json` holds the display name and small idle animation frames for the native view. The plugin does not put chat contents, audio, account links or credentials into the taskbar’s shared memory. Reply previews are transient. To remove the local session and avatar, exit TrafficMonitor and delete those two items only. Leave `settings.json` in place to keep your preferences.
+Choose how to load chat under **Plug-in Manage → BetterMonitor → Options → ChatGPT Dot → Conversation loading**.
+
+- **Prepare chat on hover** starts loading when you pause over the avatar or expand arrow inside the compact panel. The taskbar hover strip stays native.
+- **Keep conversation ready** lets you resume a dismissed, idle conversation for **15 seconds** by default. Choose between 5 seconds and 5 minutes. An empty compact panel without a browser can exit sooner.
+- **Always ready** is off by default. Enabling it loads the signed-in conversation at startup and keeps the idle page suspended between opens. It uses additional memory. Switching it off restores your previous timeout.
+
+Idle chat can sleep while the compact composer remains open. After [WebView2 confirms suspension](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.trysuspendasync), BetterMonitor asks Windows once to reclaim unused resident pages from Dot's dedicated WebView2 processes. This reduces the [working set](https://learn.microsoft.com/en-us/windows/win32/memory/working-set). Committed memory can remain higher, and the active conversation can use substantially more RAM. A suspended page resumes on demand. BetterMonitor does not poll the service or save a separate copy of the transcript. The first load still depends on the network. A call, dictation, an unfinished reply or an unsent draft can keep resources in use.
+
+The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A separate `DotAppearance.json` holds the display name and small idle animation frames for the native view. The plugin does not put chat contents, audio, account links or credentials into the taskbar’s shared memory. Reply previews are transient. To remove the local session and avatar, exit TrafficMonitor and delete those two items only. Leave `settings.json` in place to keep your preferences.
 
 ## Reset time and full statistics
 
@@ -223,10 +231,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.4/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.4/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.4/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.4/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.4/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.5/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.5/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.5/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.5/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.5/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

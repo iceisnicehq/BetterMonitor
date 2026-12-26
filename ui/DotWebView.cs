@@ -25,6 +25,16 @@ namespace BetterMonitor
         }
         private long _navigationAt, _callSince, _startingAt, _hiddenAt, _lastUse;
         private int _navigation, _misses;
+        private ulong _documentId;
+        private bool _domReady;
+        // Early DOM readiness is read-only. The navigation completion gate
+        // remains closed for drafts, sends, attachments and voice.
+        private bool EarlyExpansion {
+            get {
+                return _domReady && Open && !_expanded && !_showSite && _intent == "expand" &&
+                    !_permissionPending && !_inAction && _entry.Text.Length == 0;
+            }
+        }
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 256000, RecursionLimit = 5 };
         private sealed class Surface
         {
@@ -45,14 +55,15 @@ namespace BetterMonitor
             public string snippet { get; set; }
         }
 
-        // A cold click uses only the native window. A hidden panel with no
-        // pending work or drafts exits completely, including its browser.
+        // Native-only clicks need no browser. A retained chat gets its full
+        // configured grace period, while a closed empty panel can exit early.
         internal bool CanRetire {
             get {
-                return !Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending && !Dictating &&
-                    !_waiting && _reply == null && _intent == null &&
-                    _entry.Text.Length == 0 && (!_loaded || _retirable || _error) &&
-                    _lifetime.ElapsedMilliseconds - _hiddenAt >= (_loaded && !_error && !_showSite ? KeepReadySeconds*1000 : 12000);
+                if (Open || IsVisible || !NoPendingWork || _reply != null || _entry.Text.Length != 0) return false;
+                if (_loaded && !_error && !_retirable) return false;
+                if (_alwaysReady && _ready && !_error && !_showSite && _sleeping) return false;
+                long keep = _loaded && !_error && !_showSite ? KeepReadySeconds*1000L : 2500L;
+                return _lifetime.ElapsedMilliseconds - _hiddenAt >= keep;
             }
         }
         internal bool NeedsFrame { get { return Open && (_animate || !_dotAvatar || _appearance == null); } }
@@ -99,10 +110,13 @@ namespace BetterMonitor
                 string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                             "BetterMonitor", "DotWebView");
                 view = _web;
-                var environment = await CoreWebView2Environment.CreateAsync(null, folder, null);
+                // The profile is dedicated to this normal-user Dot process.
+                var options = new CoreWebView2EnvironmentOptions { ExclusiveUserDataFolderAccess = true };
+                var environment = await CoreWebView2Environment.CreateAsync(null, folder, options);
                 if (_disposed || _web != view) return;
                 await view.EnsureCoreWebView2Async(environment);
                 if (_disposed || _web != view) return;
+                FinishBootstrap();
                 var core = view.CoreWebView2;
                 core.Settings.IsWebMessageEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
@@ -115,6 +129,12 @@ namespace BetterMonitor
                 core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
                 core.NavigationStarting += NavigationStarting;
                 core.NavigationCompleted += NavigationCompleted;
+                core.DOMContentLoaded += delegate(object sender, CoreWebView2DOMContentLoadedEventArgs e) {
+                    if (_disposed || _web != view || !_navigating || e.NavigationId != _documentId ||
+                        !IsDotPage(core.Source) || _showSite || _error) return;
+                    _domReady = true;
+                    if (EarlyExpansion) Inspect();
+                };
                 core.SourceChanged += delegate {
                     if (_disposed || _web != view) return;
                     _installed = false;
@@ -141,7 +161,7 @@ namespace BetterMonitor
                         e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited))
                         FailSurface("The browser stopped. Retry to reconnect.");
                 };
-                _inspectTimer.Interval = TimeSpan.FromMilliseconds(280);
+                _inspectTimer.Interval = TimeSpan.FromMilliseconds(120);
                 _inspectTimer.Start();
                 _navigationAt = _lifetime.ElapsedMilliseconds;
                 core.Navigate(DotUrl);
@@ -179,6 +199,9 @@ namespace BetterMonitor
             if (_waiting) Reply("Open Dot to check the conversation.");
             ResetVoice();
             ++_navigation;
+            _documentId = e.NavigationId;
+            _domReady = false;
+            _firstReadyAt = 0;
             _navigating = true;
             _navigationAt = _lifetime.ElapsedMilliseconds;
             _installed = _ready = _error = _sampled = _retirable = false;
@@ -188,7 +211,8 @@ namespace BetterMonitor
 
         private void NavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            if (_disposed || _web == null || sender != _web.CoreWebView2 || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+            if (_disposed || _web == null || sender != _web.CoreWebView2 || e.NavigationId != _documentId ||
+                e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
             _navigating = false;
             if (!e.IsSuccess && e.HttpStatusCode == 0) { FailSurface("Check your connection, then try again."); return; }
             if (e.HttpStatusCode >= 500) { FailSurface("ChatGPT is temporarily unavailable."); return; }
@@ -202,6 +226,7 @@ namespace BetterMonitor
         private void FailSurface(string detail)
         {
             if (_disposed) return;
+            FinishBootstrap();
             _inspectTimer.Stop();
             ResetVoice();
             if (_waiting) Reply("Dot disconnected. Open to check the conversation.");
@@ -240,7 +265,8 @@ namespace BetterMonitor
         private async Task<string> Query(string action, string argument = null)
         {
             var core = _web == null ? null : _web.CoreWebView2;
-            if (core == null || !IsDotPage(core.Source) || _navigating || _error || _disposed || _sleeping) return null;
+            if (core == null || !IsDotPage(core.Source) || _error || _disposed || _sleeping) return null;
+            if (_navigating && (action != "inspect" || !EarlyExpansion)) return null;
             int nav = _navigation;
             if (!_installed) {
                 if (action != "inspect") return null;
@@ -296,6 +322,14 @@ namespace BetterMonitor
                 long age = now - _navigationAt;
                 if (_navigating) {
                     if (age > 30000) { _web.CoreWebView2.Stop(); FailSurface("ChatGPT took too long to respond. Try again."); }
+                    else if (EarlyExpansion) {
+                        int document = _navigation;
+                        string early = await Query("inspect");
+                        if (!_disposed && document == _navigation && !_error && EarlyExpansion && early != null) {
+                            var preview = _json.Deserialize<Surface>(early);
+                            if (preview != null && preview.ready && !preview.modal) ShowConversation(true);
+                        }
+                    }
                     return;
                 }
                 if (!IsDotPage(_web.CoreWebView2.Source)) {
@@ -309,6 +343,9 @@ namespace BetterMonitor
                 string raw = await Query("inspect");
                 if (_disposed || nav != _navigation || _error || _navigating) return;
                 var surface = raw == null ? null : _json.Deserialize<Surface>(raw);
+                // A failed suspension can leave the live page interactive.
+                // Never expire it using an outdated "idle" observation.
+                if (surface == null || !surface.idle) _retirable = false;
                 if (surface == null || (!surface.ready && !surface.recording && !surface.end && !_starting && !Calling)) {
                     if (LostRecordingControls(now)) return;
                     if (age > 10000 || (surface != null && surface.login)) PresentPage("chatgpt.com");
@@ -316,6 +353,7 @@ namespace BetterMonitor
                     return;
                 }
                 _ready = surface.ready;
+                if (_ready && _firstReadyAt == 0) _firstReadyAt = now;
                 _showSite = false;
                 ObserveVoice(surface);
                 if (surface.modal && Open && !_expanded && _intent != null) {
@@ -351,11 +389,10 @@ namespace BetterMonitor
                     _inspectTimer.Interval = TimeSpan.FromMilliseconds(440);
                     return;
                 }
-                if (!Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending && !Dictating && surface.idle) {
+                if (surface.idle && CanSleep &&
+                    (!Open || now - _lastUse >= 1400) &&
+                    (!_preloading || now - _firstReadyAt >= 1200)) {
                     await SuspendIdle();
-                } else if (Open && !_expanded && surface.idle && !_starting && !Calling && !Dictating && !_inAction &&
-                           !_permissionPending && _intent == null && _entry.Text.Length == 0 && now - _lastUse > KeepReadySeconds*1000) {
-                    ReleaseSurface();
                 } else {
                     int interval = !_ready || _intent != null || _starting || Dictating ? 275 :
                         (Calling || (_dotAvatar && !_sampled && age < 6000)) ? 525 : 1050;
@@ -367,38 +404,25 @@ namespace BetterMonitor
             } finally { _busy = false; }
         }
 
-        private async Task SuspendIdle()
-        {
-            var core = _web.CoreWebView2;
-            if (core == null || core.IsDocumentPlayingAudio || _navigating || _sleeping) return;
-            int generation = _generation;
-            _inspectTimer.Stop(); _sleeping = true;
-            try {
-                // TrySuspendAsync also lowers the memory target. Do not mix it
-                // with MemoryUsageTargetLevel or suspend during voice/recording.
-                await core.TrySuspendAsync();
-            } catch (Exception ex) {
-                System.Diagnostics.Trace.WriteLine("Dot suspend unavailable. " + ex.GetType().Name);
-            }
-            if (_disposed) return;
-            if (Open || generation != _generation || Calling || _starting) { ResumeSurface(); return; }
-            _retirable = true;
-            if (_entry.Text.Length != 0) ReleaseSurface();
-        }
-
         private void ResumeSurface()
         {
+            ++_idleRevision;
             _retirable = _sleeping = false;
             try {
-                if (_web != null && _web.CoreWebView2 != null && _web.CoreWebView2.IsSuspended)
-                    _web.CoreWebView2.Resume();
+                if (_web != null) {
+                    if (_web.CoreWebView2 != null && _web.CoreWebView2.IsSuspended) _web.CoreWebView2.Resume();
+                    _web.Visibility = Visibility.Visible;
+                }
             } catch { FailSurface("Couldn’t resume ChatGPT. Retry to reconnect."); }
             if (!_error) _inspectTimer.Start();
         }
 
         private void ReleaseSurface()
         {
-            ++_navigation;
+            ++_navigation; ++_idleRevision;
+            _firstReadyAt = 0;
+            _domReady = false;
+            FinishBootstrap();
             _inspectTimer.Stop();
             // No future inspection can complete a reply on this surface.
             if (_waiting && !_disposed) Reply("Open Dot to check the conversation.");

@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
@@ -49,9 +50,69 @@ internal static class DotFixture
             throw new InvalidOperationException("Failed fixture assertion: " + js);
     }
 
+    private static async Task TestRetention()
+    {
+        // Exercise the real suspension path on the .test document only.
+        // Keep the fixture's WebView under its original owner throughout.
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var app = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BetterMonitor.exe"));
+        var type = app.GetType("BetterMonitor.DotPanel",true);
+        var panel = (IDisposable)Activator.CreateInstance(type,all,null,new object[]{null},null);
+        Action<string,object> set = (key,value) => type.GetField(key,all).SetValue(panel,value);
+        Action<string,object> property = (key,value) => type.GetProperty(key,all).SetValue(panel,value,null);
+        Func<string,bool> flag = key => (bool)type.GetProperty(key,all).GetValue(panel,null);
+        Action<bool> retention = value => type.GetMethod("ApplyRetention",all).Invoke(panel,new object[]{value,true});
+        Func<Task> sleep = () => (Task)type.GetMethod("SuspendIdle",all).Invoke(panel,null);
+        Action resume = () => type.GetMethod("ResumeSurface",all).Invoke(panel,null);
+        Action<bool,string> require = (condition,description) => {
+            if (!condition) throw new InvalidOperationException(description);
+        };
+        try {
+            var pid = _core.BrowserProcessId;
+            await Check("window.bmMemoryMarker=719; true");
+            set("_web",_view); set("_loaded",true); set("_ready",true);
+            property("Open",true); set("_expanded",true);
+            require(!flag("CanSleep"),"Do not suspend visible conversation.");
+            set("_expanded",false);
+            foreach(string field in new[]{"_waiting","_starting","_recording","_inAction","_navigating"}) {
+                set(field,true); require(!flag("CanSleep"),"Unfinished work allowed suspension: "+field); set(field,false);
+            }
+            property("Calling",true); await sleep();
+            require(!_core.IsSuspended && _view.IsVisible,"A call must stay awake.");
+            property("Calling",false); set("_intent","send");
+            require(!flag("CanSleep"),"Pending send allowed suspension."); set("_intent",null);
+            require(flag("CanSleep"),"An idle compact view should be able to suspend.");
+            await sleep();
+            require(_core.IsSuspended && !_view.IsVisible,"The compact view failed to suspend the embedded page.");
+            // Simulate a quick reopen while the delayed memory hint is pending.
+            resume();
+            require(!_core.IsSuspended && _view.IsVisible,"Warm resume failed.");
+            await Check("window.bmMemoryMarker===719");
+            property("Open",false); set("_hiddenAt",-30000L);
+            await sleep();
+            require(_core.IsSuspended && flag("CanRetire"),"The timed cache did not expire.");
+            retention(true);
+            require(!flag("CanRetire"),"Opt-in retention retired a suspended session.");
+            await Task.Delay(1800);
+            require(_core.IsSuspended,"Memory reclamation woke the document.");
+            retention(false);
+            require(flag("CanRetire"),"Turning off retention failed to restore the timed policy.");
+            set("_hiddenAt",((System.Diagnostics.Stopwatch)type.GetField("_lifetime",all).GetValue(panel)).ElapsedMilliseconds);
+            require(!flag("CanRetire"),"A fresh hidden chat must retain its grace period.");
+            property("Open",true); resume();
+            require(_core.BrowserProcessId == pid && !_core.IsSuspended,"Resume recreated the browser.");
+            await Check("window.bmMemoryMarker===719");
+            Console.WriteLine("WebView suspension, protected work, quick reopen, retained page and timeout passed.");
+        } finally {
+            set("_web",null);
+            panel.Dispose();
+        }
+    }
+
     private static async Task Test(string source, string profile)
     {
-        var env = await CoreWebView2Environment.CreateAsync(null,profile,null);
+        var env = await CoreWebView2Environment.CreateAsync(null,profile,
+            new CoreWebView2EnvironmentOptions { ExclusiveUserDataFolderAccess=true });
         await _view.EnsureCoreWebView2Async(env);
         _core = _view.CoreWebView2;
         _core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
@@ -100,6 +161,7 @@ internal static class DotFixture
         await Check("bm('start') && !bm('start') && bm('inspect').end && calls===1");
         await Check("bm('mute') && bm('inspect').muted && bm('unmute') && !bm('inspect').muted");
         await Check("bm('end') && bm('inspect').start && !bm('inspect').end");
+        await TestRetention();
         await Check("history.pushState({},'', '/other'); !bm('start') && !bm('inspect') && calls===1");
         Console.WriteLine("Offline Dot fixture passed: drafts, attachments, no duplicate send, route changes, reply watch identity, same-length revisions, busy and empty stability reset, separate activity rows, privacy, call, mute, unmute and end.");
     }

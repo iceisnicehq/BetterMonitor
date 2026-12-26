@@ -21,6 +21,11 @@ namespace BetterMonitor
             _requestedAt = _lifetime.ElapsedMilliseconds;
             _warm.Stop();
             UpdateDraft(); UpdateToolbar();
+            // The previous view is already trusted and ready. Begin the native
+            // expansion immediately while the browser resumes and receives focus.
+            if (action == "expand" && _ready && !_navigating && !_error && !_showSite &&
+                _entry.Text.Length == 0 && _web != null && _web.CoreWebView2 != null &&
+                IsDotPage(_web.CoreWebView2.Source)) ShowConversation(true);
             EnsureSurface();
         }
 

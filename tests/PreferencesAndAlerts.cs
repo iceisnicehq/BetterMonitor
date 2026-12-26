@@ -67,7 +67,7 @@ internal static class PreferencesAndAlerts
         var fresh = Preferences.Load();
         Require(fresh.Placement == "tray" && !fresh.ShowStrip, "New settings should start in the tray.");
         Require(!fresh.DotExpanded && fresh.DotUseAvatar && fresh.DotShortcut && fresh.DotReplyPreview && fresh.DotBlurRadius == 44 && fresh.DotTransparencyPercent == 26, "Unexpected default Dot options.");
-        Require(fresh.DotWarmOnHover && fresh.DotKeepReadySeconds == 15, "Unexpected Dot session defaults.");
+        Require(fresh.DotWarmOnHover && !fresh.DotAlwaysReady && fresh.DotKeepReadySeconds == 15, "Unexpected Dot session defaults.");
         Require(fresh.CompactTrayTip, "Compact tray tooltip should default on.");
         Require(fresh.HardwareHover && fresh.HardwareTraffic && fresh.HardwareTemperatures && fresh.HardwareBars, "Unexpected hardware defaults.");
         Require(fresh.Thresholds["ram"] == 95, "New settings should alert at 95% memory.");
@@ -90,7 +90,7 @@ internal static class PreferencesAndAlerts
         fresh.DotExpanded = true; fresh.DotUseAvatar = false; fresh.DotShortcut = false; fresh.DotReplyPreview = false;
         fresh.CompactTrayTip = false;
         fresh.HardwareHover = fresh.HardwareBars = fresh.HardwareTemperatures = fresh.HardwareTraffic = false;
-        fresh.DotWarmOnHover = false; fresh.DotKeepReadySeconds = 300;
+        fresh.DotWarmOnHover = false; fresh.DotAlwaysReady = true; fresh.DotKeepReadySeconds = 300;
         fresh.DotBlurRadius = 37; fresh.DotTransparencyPercent = 20;
         fresh.LockPosition = false;
         fresh.Thresholds["ram"] = 87;
@@ -115,7 +115,8 @@ internal static class PreferencesAndAlerts
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(!saved.CompactTrayTip && !saved.Clone().CompactTrayTip, "Tray tooltip option did not persist.");
         Require(!saved.HardwareHover && !saved.HardwareBars && !saved.HardwareTemperatures && !saved.HardwareTraffic, "Hardware controls did not persist.");
-        Require(!saved.DotWarmOnHover && saved.DotKeepReadySeconds==300, "Conversation loading did not persist.");
+        Require(!saved.DotWarmOnHover && saved.DotAlwaysReady && saved.DotKeepReadySeconds==300, "Conversation loading did not persist.");
+        Require(saved.Clone().DotAlwaysReady && saved.Clone().DotKeepReadySeconds==300, "Conversation loading did not clone.");
         Require(saved.DotExpanded && !saved.DotUseAvatar && !saved.DotShortcut && !saved.DotReplyPreview && saved.DotBlurRadius == 37 && saved.DotTransparencyPercent == 20, "Dot options did not persist.");
         Require(saved.Thresholds["ram"] == 87, "Custom RAM threshold did not persist.");
         var icon = saved.Clone();
@@ -138,7 +139,7 @@ internal static class PreferencesAndAlerts
     {
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
-        Require(migrated.CompactTrayTip && migrated.HardwareHover && migrated.HardwareTemperatures && migrated.DotWarmOnHover && migrated.DotKeepReadySeconds==15, "Legacy settings should pick up hover defaults.");
+        Require(migrated.CompactTrayTip && migrated.HardwareHover && migrated.HardwareTemperatures && migrated.DotWarmOnHover && !migrated.DotAlwaysReady && migrated.DotKeepReadySeconds==15, "Legacy settings should pick up conversation loading defaults.");
         Require(!migrated.DotExpanded && migrated.DotUseAvatar && migrated.DotShortcut && migrated.DotReplyPreview && migrated.DotBlurRadius == 44 && migrated.DotTransparencyPercent == 26, "Missing Dot option defaults were not applied to legacy settings.");
         Require(migrated.LowQuotaPercent == 15 && migrated.NotifyLowQuota, "Missing default quota warning.");
         Require(migrated.PetLayout == PetLayer.Depth && migrated.PetRingOpacity == 68, "Missing default pet layer.");

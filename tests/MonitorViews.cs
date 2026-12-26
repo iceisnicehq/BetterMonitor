@@ -152,12 +152,49 @@ internal static class MonitorViews
         Assert(errors.Count==0,String.Join(" ",errors));
     }
 
+    private static void CheckRetention(Assembly app, object face)
+    {
+        var type=app.GetType("BetterMonitor.DotPanel",true);
+        using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
+            Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(dot,value);
+            Func<string,bool> flag=name=>(bool)type.GetProperty(name,All).GetValue(dot,null);
+            set("_hiddenAt",-6000L);
+            Assert(flag("CanRetire"),"An empty native panel should exit early.");
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(Read(dot,"_web")==null && !(bool)Read(dot,"_preloadPending"),"Timed mode started a browser on its own.");
+            Call(type,dot,"ApplyRetention",true,false);
+            Assert((bool)Read(dot,"_preloadPending"),"An opt-in during a toggle must wait for the pending request.");
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(!(bool)Read(dot,"_preloadPending") && Read(dot,"_web")==null,"Cancelling a deferred preload opened a browser.");
+            type.GetProperty("Open",All).SetValue(dot,true,null);
+            set("_domReady",true); set("_navigating",true);
+            foreach(string intent in new[]{"send","dictate","start","attach",null}) {
+                set("_intent",intent);
+                Assert(!flag("EarlyExpansion"),"An early DOM snapshot allowed an action before navigation completed.");
+            }
+            set("_intent","expand");
+            Assert(flag("EarlyExpansion"),"An empty expand should be able to animate during document loading.");
+            var entry=(System.Windows.Controls.TextBox)Read(dot,"_entry");
+            entry.Text="local draft";
+            Assert(!flag("EarlyExpansion"),"A native draft must wait for navigation completion.");
+            set("_navigating",false);set("_intent",null);
+            type.GetProperty("Open",All).SetValue(dot,false,null);
+            Assert(!flag("CanRetire"),"The panel must retain the unsent draft.");
+            set("_sleeping",true); set("_loaded",true); set("_retirable",true);
+            type.GetProperty("Open",All).SetValue(dot,true,null);
+            Call(type,dot,"Dismiss");
+            Assert(!(bool)Read(dot,"_loaded") && entry.Text=="local draft","Native draft retained a sleeping browser or was lost.");
+            Assert(Read(dot,"_web")==null,"Lifecycle tests must not start a browser.");
+        }
+    }
+
     private static void CheckInteraction(Assembly app,object prefs)
     {
         var artType=app.GetType("BetterMonitor.DotAppearance",true);
         string frame=Convert.ToBase64String(new byte[96*104*4]);
         var face=Call(artType,null,"FromJson","{\"name\":\"Test\",\"frames\":[\""+frame+"\"]}");
         CheckDotLifecycle(app,face);
+        CheckRetention(app,face);
         var type=app.GetType("BetterMonitor.DotPanel",true);
         using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
             var pet=(System.Windows.Controls.Image)Read(dot,"_pet");
@@ -201,6 +238,9 @@ internal static class MonitorViews
             var hoverToggle=(System.Windows.Controls.CheckBox)Read(win,"_hardwareHover");
             hoverToggle.IsChecked=false;
             Assert(tray.IsEnabled,"Native tray preference must be independent of hardware hover.");
+            query.Text="always ready";
+            Assert(Read(win,"_firstResult")!=null,"Settings search missed the always ready toggle.");
+            query.Text="";
             query.Text="dot blur";
             Assert(Read(win,"_firstResult")!=null,"Search missed the Dot blur control.");
             query.Text="";
@@ -211,8 +251,17 @@ internal static class MonitorViews
             var toggle=(System.Windows.Controls.CheckBox)Read(win,"_dotWarm");
             toggle.ApplyTemplate();
             Assert(toggle.Template.FindName("SwitchThumb",toggle)!=null,"Settings switch template failed to load.");
+            var alwaysReady=(System.Windows.Controls.CheckBox)Read(win,"_dotAlwaysReady");
+            var keepReady=(System.Windows.Controls.ComboBox)Read(win,"_keepReady");
+            keepReady.SelectedIndex=3;
+            Assert(!alwaysReady.IsChecked.GetValueOrDefault() && keepReady.IsEnabled,"Always ready should default off with the timeout enabled.");
+            alwaysReady.IsChecked=true;
+            Assert(!keepReady.IsEnabled && keepReady.SelectedIndex==3,"Always ready should disable the timeout without changing its selection.");
+            Assert(toggle.IsEnabled && toggle.IsChecked==true,"Hover preparation should remain independent of always ready.");
+            alwaysReady.IsChecked=false;
+            Assert(keepReady.IsEnabled && keepReady.SelectedIndex==3,"Turning always ready off should restore the saved timeout selection.");
         } finally { win.Close(); }
-        Console.WriteLine("Dot avatar separation, click-away, statistics dismissal, settings search and page navigation passed.");
+        Console.WriteLine("Dot avatar separation, click-away, statistics dismissal, settings search, page navigation and always ready timeout behavior passed.");
     }
 
     [STAThread] public static void Main(string[] args)

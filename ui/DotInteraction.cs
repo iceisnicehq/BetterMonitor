@@ -17,7 +17,7 @@ namespace BetterMonitor
         internal Rectangle StatisticsArea { get; set; }
         internal bool WarmOnHover { get; set; }
         internal int KeepReadySeconds { get; set; }
-        private readonly DispatcherTimer _hoverWarm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(130) };
+        private readonly DispatcherTimer _hoverWarm = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
         private readonly DispatcherTimer _outside = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(20) };
         private bool _buttonDown, _preloading;
         private Window _flight;

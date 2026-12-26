@@ -48,7 +48,7 @@ namespace BetterMonitor
         private bool PreviewMotionEnabled { get { return PreviewMotionPolicy.ShouldAnimate(_animations.IsChecked == true, _followWindows.IsChecked == true, SystemParameters.ClientAreaAnimation); } }
 
         private static readonly int[] KeepTimes = { 5,15,30,60,300 };
-        private CheckBox _dotWarm, _compactTrayTip, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
+        private CheckBox _dotWarm, _dotAlwaysReady, _compactTrayTip, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
         private ComboBox _keepReady;
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
@@ -110,12 +110,16 @@ namespace BetterMonitor
             _dotShortcut = Switch(page,"\uE765","Keyboard shortcut","Press Ctrl + Alt + . to show or hide Dot.",_draft.DotShortcut);
             Group(page,"Conversation loading");
             _dotWarm = Switch(page,"\uE7C3","Prepare chat on hover","Start loading while the pointer is over the avatar or expand arrow.",_draft.DotWarmOnHover);
+            _dotAlwaysReady = Switch(page,"\uE823","Always ready","Preload chat at startup and keep it in memory while hidden. Uses extra RAM.",_draft.DotAlwaysReady);
             _keepReady = Selector("Keep conversation ready");
             _keepReady.Width=150;
             _keepReady.ItemsSource = new[] { "5 seconds","15 seconds","30 seconds","1 minute","5 minutes" };
             int index=Array.IndexOf(KeepTimes,_draft.DotKeepReadySeconds);
             _keepReady.SelectedIndex = index < 0 ? 1 : index;
             SettingRow(page,"\uE823","Keep conversation ready","Shorter times release memory sooner. Calls and pending replies stay active.",_keepReady);
+            _keepReady.IsEnabled = !_draft.DotAlwaysReady;
+            _dotAlwaysReady.Checked += delegate { _keepReady.IsEnabled = false; };
+            _dotAlwaysReady.Unchecked += delegate { _keepReady.IsEnabled = true; };
             Group(page,"Dot appearance");
             var dotGlass = new StackPanel { IsEnabled=_draft.PluginGlass }; page.Children.Add(dotGlass);
             _dotTransparency = SliderRow(dotGlass,"\uE790","Dot transparency",_draft.DotTransparencyPercent,85,"%");
@@ -350,7 +354,8 @@ namespace BetterMonitor
                 _draft.HardwareTemperatures = _hardwareTemperatures.IsChecked == true;
                 _draft.HardwareBars = _hardwareBars.IsChecked == true;
                 _draft.DotWarmOnHover = _dotWarm.IsChecked == true;
-                _draft.DotKeepReadySeconds = KeepTimes[Math.Max(0,_keepReady.SelectedIndex)];
+                _draft.DotAlwaysReady = _dotAlwaysReady.IsChecked == true;
+                if (!_draft.DotAlwaysReady) _draft.DotKeepReadySeconds = KeepTimes[Math.Max(0,_keepReady.SelectedIndex)];
                 _draft.DotExpanded = _dotExpanded.IsChecked == true;
                 _draft.DotUseAvatar = _dotAvatar.IsChecked == true;
                 _draft.DotReplyPreview = _dotPreview.IsChecked == true;

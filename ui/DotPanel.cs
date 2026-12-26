@@ -364,6 +364,7 @@ namespace BetterMonitor
         internal void Toggle(Rectangle anchor, int dpi, bool expanded)
         {
             if (Open) { Dismiss(); return; }
+            FinishBootstrap();
             if (anchor.IsEmpty) {
                 var point = System.Windows.Forms.Cursor.Position;
                 anchor = new Rectangle(point.X, point.Y, 1, 1);
@@ -377,6 +378,7 @@ namespace BetterMonitor
             _reply = null;
             bool reversing = IsVisible;
             if (_loaded && (showThread || !_sleeping)) ResumeSurface();
+            if (_sleeping) _lastUse = _lifetime.ElapsedMilliseconds;
             if (_expanded && !showThread) ShowConversation(false);
             Open = true; ++_generation; UpdateBubble();
             _openedAt = _lifetime.ElapsedMilliseconds;
@@ -410,6 +412,7 @@ namespace BetterMonitor
             Open = false;
             _warm.Stop(); _hoverWarm.Stop(); _outside.Stop(); _avatarClock.Stop();
             if (_intent != "send") CancelIntent();
+            if (_sleeping && NoPendingWork && _entry.Text.Length != 0) ReleaseSurface();
             if (ShowUsage) ToggleUsage();
             int ticket = ++_generation;
             MovePet(false);
@@ -420,7 +423,7 @@ namespace BetterMonitor
             Tween(_card, OpacityProperty, _card.Opacity, 0, 180, delegate {
                 if (_disposed || ticket != _generation || Open) return;
                 Hide(); _frost.ClearSnapshot(); _backdrop = null; UpdateBubble();
-                if (_loaded && !_error) { _inspectTimer.Start(); Inspect(); }
+                if (_loaded && !_error && !_sleeping) { _inspectTimer.Start(); Inspect(); }
             });
         }
 

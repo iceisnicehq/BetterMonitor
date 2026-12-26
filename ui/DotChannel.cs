@@ -20,7 +20,8 @@ namespace BetterMonitor
         internal const int CenterOffset = 64 + 64 * 64 * 4;
         internal const int StatsOffset = CenterOffset + 4;
         internal const int ItemOffset = StatsOffset + 24;
-        internal const int RequestBytes = ItemOffset + TaskbarTargets.Count * 16;
+        internal const int AlwaysReadyOffset = ItemOffset + TaskbarTargets.Count * 16;
+        internal const int RequestBytes = AlwaysReadyOffset + 4;
         internal const int ReplyBytes = 64;
         internal static string Name(string token) { return @"Local\BetterMonitor.Dot." + token; }
         internal static bool Elevated()
@@ -51,7 +52,7 @@ namespace BetterMonitor
         private MemoryMappedViewAccessor _out, _in;
         private readonly byte[] _image = new byte[16384];
         private int _imageId, _request, _lastReply, _sequence;
-        private bool _needsFrame;
+        private bool _needsFrame, _prepared;
         private readonly Stopwatch _age = new Stopwatch();
         internal bool Open { get; private set; }
         internal bool Usage { get; private set; }
@@ -92,17 +93,20 @@ namespace BetterMonitor
             } finally { FreeLibrary(library); }
         }
 
+        private void CreateChannel()
+        {
+            _token = Guid.NewGuid().ToString("N");
+            _commands = MemoryMappedFile.CreateNew(DotProtocol.Name(_token), DotProtocol.RequestBytes);
+            _out = _commands.CreateViewAccessor();
+            _out.Write(0, DotProtocol.Header);
+            _age.Restart();
+        }
+
         internal void Toggle(Rectangle anchor, int center, int dpi, Preferences preferences, MemoryMappedViewAccessor source)
         {
             try {
                 bool start = _out == null;
-                if (start) {
-                    _token = Guid.NewGuid().ToString("N");
-                    _commands = MemoryMappedFile.CreateNew(DotProtocol.Name(_token), DotProtocol.RequestBytes);
-                    _out = _commands.CreateViewAccessor();
-                    _out.Write(0, DotProtocol.Header);
-                    _age.Restart();
-                }
+                if (start) CreateChannel();
                 DotProtocol.WriteBounds(_out, anchor);
                 _out.Write(28, dpi);
                 _out.Write(DotProtocol.CenterOffset,center);
@@ -134,6 +138,7 @@ namespace BetterMonitor
             _out.Write(60, prefs.DotReplyPreview ? 1 : 0);
             _out.Write(DotProtocol.StatsOffset+16,prefs.DotWarmOnHover ? 1 : 0);
             _out.Write(DotProtocol.StatsOffset+20,prefs.DotKeepReadySeconds);
+            _out.Write(DotProtocol.AlwaysReadyOffset,prefs.DotAlwaysReady ? 1 : 0);
             if (!_needsFrame || source == null || source.Capacity < IconPublisher.MapSize) return;
             int id = source.ReadInt32(124);
             if ((id & 1) != 0 || id == _imageId) return;
@@ -151,6 +156,20 @@ namespace BetterMonitor
 
         internal void Poll(Preferences prefs, MemoryMappedViewAccessor source)
         {
+            // One silent attempt per opt-in. A failed sign-in, offline page or
+            // unavailable runtime must never create a background launch loop.
+            if (!prefs.DotAlwaysReady) _prepared = false;
+            if (prefs.DotAlwaysReady && !_prepared) {
+                _prepared = true;
+                if (_out == null) {
+                    try {
+                        CreateChannel();
+                        Publish(prefs, source);
+                        StartPanel();
+                    } catch (Exception ex) { Fail(ex); }
+                    return;
+                }
+            }
             if (_out == null) return;
             try {
                 if (_in == null) {
@@ -184,8 +203,9 @@ namespace BetterMonitor
         private void Fail(Exception ex)
         {
             Trace.WriteLine("Dot panel unavailable. " + (ex == null ? "Startup timeout." : ex.Message));
+            bool requested = _request != 0;
             Dispose();
-            if (LaunchFailed != null) LaunchFailed();
+            if (requested && LaunchFailed != null) LaunchFailed();
         }
 
         public void Dispose()
@@ -253,6 +273,7 @@ namespace BetterMonitor
             _panel.WarmOnHover = _in.ReadInt32(stats+16) != 0;
             _panel.KeepReadySeconds = Math.Max(5,Math.Min(300,_in.ReadInt32(stats+20)));
             int request = _in.ReadInt32(8);
+            _panel.ApplyRetention(_in.ReadInt32(DotProtocol.AlwaysReadyOffset) != 0, request == _handled);
             int image = _in.ReadInt32(52);
             if (image != _iconId && (image & 1) == 0 && (_panel.NeedsFrame || request != _handled)) {
                 bool custom = _in.ReadInt32(56) != 0;
