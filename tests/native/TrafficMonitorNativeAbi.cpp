@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -252,8 +253,24 @@ bool window_has_expected_size(const wchar_t* title, int minWidthDip, int maxWidt
     return width >= MulDiv(minWidthDip, scale, 96) && width <= MulDiv(maxWidthDip, scale, 96) &&
         height >= MulDiv(minHeightDip, scale, 96) && height <= MulDiv(maxHeightDip, scale, 96);
 }
-bool usage_has_expected_size() { return window_has_expected_size(kUsageTitle, 244, 248, 34, 38); }
 bool hardware_has_expected_size() { return window_has_expected_size(kHardwareTitle, 330, 390, 290, 350); }
+
+bool usage_has_expected_capsule_geometry(HWND host, HWND usage) {
+    RECT rect{};
+    POINT itemStart{g_test.agentLeft, g_test.agentTop};
+    if (!GetWindowRect(usage, &rect) || !ClientToScreen(host, &itemStart)) return false;
+    const int dpi = static_cast<int>(GetDpiForWindow(host));
+    const int leftOffset = rect.left - itemStart.x;
+    const int rightOffset = rect.right - (itemStart.x + g_test.agentWidth);
+    const int height = rect.bottom - rect.top;
+    const int centerOffset = (rect.top + rect.bottom) - (itemStart.y * 2 + 48);
+    std::wprintf(L"Agent hover capsule: left=%dpx from item, right=%dpx past item, height=%dpx, center delta=%dpx (%d DPI)\n",
+        leftOffset, rightOffset, height, centerOffset / 2, dpi);
+    return leftOffset >= 0 && leftOffset <= MulDiv(10,dpi,96) &&
+        std::abs(rightOffset - MulDiv(94,dpi,96)) <= 2 &&
+        height >= MulDiv(34,dpi,96) && height <= MulDiv(52,dpi,96) &&
+        std::abs(centerOffset) <= 4;
+}
 
 BOOL CALLBACK dump_window(HWND hwnd, LPARAM) {
     DWORD pid = 0;
@@ -586,6 +603,26 @@ void move_to_neighbor(HWND hwnd) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
+// A click can dismiss the whole tooltip tool, which covers both readings.
+// Leave and re-enter so Windows and the companion see a fresh hover.
+void return_after_click(HWND hwnd) {
+    RECT host{};
+    if (!GetWindowRect(hwnd, &host)) fail(L"Could not measure the native tooltip tool bounds.");
+    POINT outside{host.left - 16, (host.top + host.bottom) / 2};
+    set_cursor(outside);
+    if (g_cursorMotionBlocked) {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (!SetWindowPos(hwnd, HWND_TOPMOST, cursor.x+16, host.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE))
+            fail(L"Could not move the test host off the stationary cursor.");
+    }
+    POINT actual{};
+    GetCursorPos(&actual);
+    if (WindowFromPoint(actual)==hwnd || wait_until(native_tooltip_visible, 600) || !usage_hidden())
+        fail(L"Native tooltip or capsule remained active outside the test taskbar.");
+    move_to_neighbor(hwnd);
+}
+
 void click_agent_item(HWND hwnd) {
     for (const auto& slot : g_test.items) {
         if (equal_id(slot.id, L"bm_agents_status")) {
@@ -685,22 +722,15 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"The warmed helper did not open the usage strip on agent hover.");
     }
-    if (!usage_has_expected_size()) fail(L"The compact usage strip should measure 246 x 36 DIP.");
     HWND usage = companion_window(kUsageTitle);
+    if (!usage_has_expected_capsule_geometry(window, usage))
+        fail(L"The single transparent hover capsule must span the pet and readings, append reset details and stay centered.");
     if (!usage || !(GetWindowLongPtrW(usage, GWL_EXSTYLE) & WS_EX_TRANSPARENT) ||
         !(GetWindowLongPtrW(usage, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
         fail(L"The usage strip is not both click-through and nonactivating.");
     if (popup_visible()) fail(L"The full agent statistics window appeared during simple hover.");
     if (!native_tooltip_hidden()) fail(L"The native tooltip stayed visible while the agent usage strip was open.");
     if (pointer_over_usage()) fail(L"The usage strip intercepted the pointer during simple hover.");
-    RECT bar{};
-    POINT start{g_test.agentLeft,g_test.agentTop};
-    if (!GetWindowRect(usage,&bar) || !ClientToScreen(window,&start)) fail(L"Could not measure the agent and usage strip.");
-    if (bar.top <= start.y + 24 && bar.bottom > start.y + 24) {
-        if (bar.left <= start.x || bar.left >= start.x+g_test.agentWidth || bar.right < start.x+g_test.agentWidth)
-            fail(L"The usage strip should cover the readings and leave the pet visible.");
-    }
-
     move_to_neighbor(window);
     if (!wait_until(usage_hidden, 6000)) {
         dump_hover_state(L"usage-dismiss");
@@ -716,6 +746,12 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         if (!hardware_hidden() || !wait_until(native_tooltip_visible, 2000)) {
             dump_hover_state(L"hardware-fallback");
             fail(L"With HardwareHover disabled, the native tooltip did not return over hardware readings.");
+        }
+        check_tooltip_after_click(window);
+        return_after_click(window);
+        if (!wait_until(native_tooltip_visible, 2000)) {
+            dump_hover_state(L"hardware-fallback-after-click-reenter");
+            fail(L"With HardwareHover disabled, leaving and re-entering the native tool did not restore its tooltip over hardware readings.");
         }
     }
     move_to_agent(window);
@@ -750,7 +786,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
     }
     std::wprintf(L"Rendered native item bitmap: %ls\n", g_bitmapPath.c_str());
     std::fflush(stdout);
-    move_to_neighbor(window);
+    return_after_click(window);
     if (!wait_until(usage_hidden, 6000)) {
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"Moving the mouse away from the agent item did not dismiss the usage strip.");

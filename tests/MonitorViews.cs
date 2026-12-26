@@ -39,6 +39,41 @@ internal static class MonitorViews
         return target.GetType().GetField(key,All).GetValue(target);
     }
 
+    private static void CheckPetLayers(Assembly app,FrameworkElement strip)
+    {
+        var type=strip.GetType();
+        var mode=app.GetType("BetterMonitor.PetLayer",true);
+        var pet=new byte[64*64*4];
+        for (int i=0;i<pet.Length;i+=4) pet[i+2]=pet[i+3]=255;
+        Call(type,strip,"SetLayout",170d,36d,new Rect(4,4,28,28));
+        Call(type,strip,"Refresh",100,0L,1,false,false);
+        var glow=(System.Windows.Shapes.Path)Read(strip,"_bloom");
+        Assert(glow.Clip==null && ReferenceEquals(glow.Data,Read(strip,"_shape")),
+               "The pulse must encompass the full pill even with low allowance.");
+        foreach (var name in new[]{"Depth","RingInFront","FitInside","PetInFront"}) {
+            Call(type,strip,"SetPet",pet,Enum.Parse(mode,name),100,4,false);
+            Call(type,strip,"Morph",true,false,0);
+            Layout(strip);
+            var shot = new RenderTargetBitmap(170,36,96,96,PixelFormats.Pbgra32);
+            shot.Render(strip); var rgb=new byte[170*36*4]; shot.CopyPixels(rgb,170*4,0);
+            Func<int,int,bool> red=(x,y)=>rgb[(170*y+x)*4+2]>220 && rgb[(170*y+x)*4+1]<30;
+            Assert(red(18,18),name+" lost the center of the pet.");
+            if (name=="Depth") {
+                Assert(red(18,1) && red(18,4),"Ears must cover the upper rim and be visible above it.");
+                Assert(!red(1,34) && !red(18,35) && red(18,32),"Shoulders must be inside and behind the lower rim.");
+            } else if (name=="RingInFront") Assert(!red(1,1) && !red(18,0),"Ring in front must clip the whole portrait.");
+            else if (name=="FitInside") Assert(!red(18,6) && !red(4,18),"Fitted portrait must stay clear of both caps.");
+            else Assert(red(1,1) && red(18,35),"Pet in front must retain both extremes.");
+            Assert(!red(40,18),"The pet obscured the native readings.");
+        }
+        var image=Read(strip,"_image");
+        Call(type,strip,"SetPet",new byte[pet.Length],Enum.Parse(mode,"Depth"),68,4,true);
+        Assert(ReferenceEquals(image,Read(strip,"_image")),"A GIF frame must reuse the existing bitmap.");
+        Assert(((FrameworkElement)Read(strip,"_call")).Visibility==Visibility.Visible,"A call must remain visible during hover.");
+        Call(type,strip,"SetPet",null,Enum.Parse(mode,"Depth"),68,4,false);
+        Assert(!(bool)type.GetProperty("HasPet",All).GetValue(strip,null),"Missing portrait must return to the native renderer.");
+    }
+
     private static void CheckInteraction(Assembly app,object prefs)
     {
         var artType=app.GetType("BetterMonitor.DotAppearance",true);
@@ -139,32 +174,59 @@ internal static class MonitorViews
         var before=System.Threading.Thread.CurrentThread.CurrentCulture;
         System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.GetCultureInfo("ru-RU");
         var due=new DateTimeOffset(new DateTime(2027,1,2,10,32,0,DateTimeKind.Local));
-        Call(strip.GetType(),strip,"Refresh",74,due.ToUnixTimeSeconds(),1,10080,false,15);
+        // With the built-in mark the pet and both native readings remain
+        // visible through the transparent part of the capsule.
+        var ring=new Rect(5,5,26,26);
+        Call(strip.GetType(),strip,"SetLayout",170d,36d,ring);
+        Call(strip.GetType(),strip,"Refresh",74,due.ToUnixTimeSeconds(),1,false,false);
         var size=Layout(strip);
-        Assert(size.Width==246 && size.Height==36,"Unexpected compact strip size.");
+        Assert(size.Width==170 && size.Height==36,"Unexpected expanded capsule size.");
         var date=(System.Windows.Controls.TextBlock)Read(strip,"_date");
         Assert(date.Text=="Jan 2, 10:32","Reset month or local time changed: "+date.Text);
-        Assert(((System.Windows.Controls.TextBlock)Read(strip,"_active")).Text=="1 agent","Singular count.");
-        Assert(((System.Windows.Controls.TextBlock)Read(strip,"_allowance")).Text=="Weekly\nlimit","Two-line window label.");
         long span=6*86400L+12*3600+12*60;
         Assert((string)Call(strip.GetType(),null,"Clock",100L+span,100L)=="06:12:12","Day/hour/minute order.");
         Assert((string)Call(strip.GetType(),null,"Clock",160L,100L)=="00:00:01" &&
                (string)Call(strip.GetType(),null,"Clock",90L,100L)=="00:00:00","Minute boundary or expired countdown.");
+        var outline=(System.Windows.Shapes.Path)Read(strip,"_outline");
+        var bloom=(System.Windows.Shapes.Path)Read(strip,"_bloom");
+        var shape=(RectangleGeometry)outline.Data;
+        Assert(ReferenceEquals(shape,bloom.Data),"Pulse must follow the actual expanding border.");
+        var opened=shape.Rect;
+        Call(strip.GetType(),strip,"Morph",false,true,0);
+        Assert(shape.Rect.Width==shape.Rect.Height && shape.Rect.Width==ring.Width-outline.StrokeThickness &&
+               shape.Rect.Left+shape.Rect.Width/2==18 && shape.Rect.Top+shape.Rect.Height/2==18,
+               "The closed stroke must coincide with the native quota ring.");
+        var cutoff=((RectangleGeometry)outline.Clip).Rect;
+        Assert(cutoff.Top>ring.Top && cutoff.Top<18 && cutoff.Right<=ring.Right+.01,
+               "Partial allowance should start on the lower arc.");
+        Call(strip.GetType(),strip,"Morph",true,false,235);
+        Assert(shape.Rect.Width==ring.Width-outline.StrokeThickness,"The opening frame flashed at full width.");
+        Call(strip.GetType(),strip,"Morph",true,false,0);
+        Assert(shape.Rect==opened && opened.Width>4*opened.Height && shape.RadiusX==opened.Height/2,
+               "The end caps must stay circular, with straight horizontal sides.");
+        var frame=new RenderTargetBitmap(170,36,96,96,PixelFormats.Pbgra32);
+        Layout(strip); frame.Render(strip);
+        var pixels=new byte[170*36*4]; frame.CopyPixels(pixels,170*4,0);
+        Assert(pixels[(18*170+18)*4+3]==0 && pixels[(18*170+50)*4+3]==0 && pixels[(18*170+98)*4+3]>200,
+               "Hover obscures the live pet or readings, or the reset is missing its backdrop.");
         foreach (int percent in new[]{100,74,50,15,1,0,-1}) {
-            Call(strip.GetType(),strip,"Refresh",percent,due.ToUnixTimeSeconds(),12,10080,false,15);
-            var border=(System.Windows.Controls.Border)Read(strip,"_outline");
-            var gauge=(System.Windows.Shapes.Path)Read(strip,"_gauge");
-            var level=((RectangleGeometry)border.Clip).Rect;
+            Call(strip.GetType(),strip,"Refresh",percent,due.ToUnixTimeSeconds(),12,false,false);
+            var level=((RectangleGeometry)outline.Clip).Rect;
             Assert(Math.Abs(level.Width-size.Width*Math.Max(0,percent)/100d)<.001 && level.Left==0,"Border should drain horizontally.");
-            Assert(Object.ReferenceEquals(border.BorderBrush,gauge.Stroke),"Gauge and outline colors diverged.");
-            Assert((gauge.Data!=null)==(percent>0),"Empty allowance still renders a colored arc.");
+            Assert(!bloom.HasAnimatedProperties && !outline.HasAnimatedProperties,"Reduced motion must stop pulsing.");
+            if (percent>0) Assert(ReferenceEquals(bloom.Stroke,outline.Stroke),"Pulse and allowance colors diverged.");
         }
-        Call(strip.GetType(),strip,"CoverReadings",42d);
-        Assert(strip is System.Windows.Controls.Grid && ((System.Windows.Controls.Grid)strip).Background!=null,
-            "The old readout must be covered under transparent glass.");
+        Call(strip.GetType(),strip,"Refresh",74,0L,0,false,true);
+        Assert(!(bool)Read(strip,"_running") && date.Text=="Unavailable","Idle or unknown allowance regression.");
         System.Threading.Thread.CurrentThread.CurrentCulture=before;
-        Call(strip.GetType(),strip,"Refresh",74,DateTimeOffset.UtcNow.AddDays(3).AddHours(1).ToUnixTimeSeconds(),1,10080,false,15);
-        Layout(strip); Render(strip,folder,"usage-strip");
+        CheckPetLayers(app,strip);
+        var preview=Element(app,"TaskbarPreview");
+        ImageSource mark;
+        using(var stream=app.GetManifestResourceStream("BetterMonitor.Brand.xaml"))
+            mark=(DrawingImage)System.Windows.Markup.XamlReader.Load(stream);
+        Call(preview.GetType(),preview,"Refresh",74,DateTimeOffset.UtcNow.AddDays(3).AddHours(1).ToUnixTimeSeconds(),1,false,false,15,true,mark,null,
+             Enum.Parse(app.GetType("BetterMonitor.PetLayer"),"Depth"),68,4);
+        Layout(preview); Render(preview,folder,"usage-strip");
         var hover=app.GetType("BetterMonitor.HoverWindow",true);
         var host=app.GetType("BetterMonitor.PluginHost",true);
         foreach(double scale in new[]{1d,1.25,1.5,2d}) {
@@ -172,18 +234,21 @@ internal static class MonitorViews
             var work=new RectI(-2000,-100,2000,1050);
             int row=(int)Math.Round(32*scale);
             var item=new RectI(-1700,1000-row-3,(int)Math.Round(77*scale),row);
-            int stripLeft=item.Left+(int)Math.Round(38*scale);
-            var rect=(RectI)Call(hover,null,"StripBounds",item,stripLeft,screen,work,scale);
-            Assert(screen.Contains(rect) && rect.Left==stripLeft && rect.Right>=item.Right &&
-                   rect.Top<=item.Top && rect.Bottom>=item.Bottom,"Strip should cover the numbers, leaving the pet visible.");
-            var legacy=(RectI)Call(hover,null,"StripBounds",item,Int32.MinValue,screen,work,scale);
-            Assert(legacy.Left>=item.Right,"Without ring geometry the pet must remain visible.");
-            var edge=(RectI)Call(hover,null,"StripBounds",new RectI(-80,955,68,35),-47,screen,work,scale);
-            Assert(screen.Contains(edge) && edge.Bottom<=955,"Tray fallback must stay on-screen.");
+            int diameter=(int)Math.Round(28*scale);
+            var native=new RectI(item.Left+(int)Math.Round(5*scale),item.Top+(row-diameter)/2,diameter,diameter);
+            var rect=(RectI)Call(hover,null,"StripBounds",item,native,screen,work,scale);
+            Assert(screen.Contains(rect) && rect.Contains(native) && rect.Left>=item.Left &&
+                   rect.Right==item.Right+(int)Math.Round(94*scale) && rect.Top<=item.Top && rect.Bottom>=item.Bottom,
+                   "The capsule must start at the pet and append only reset details.");
+            var legacy=(RectI)Call(hover,null,"StripBounds",item,RectI.Empty,screen,work,scale);
+            Assert(legacy.Left>=item.Right,"Without ring geometry the original item must remain visible.");
+            var edge=(RectI)Call(hover,null,"StripBounds",new RectI(-80,955,68,35),new RectI(-77,958,28,28),screen,work,scale);
+            Assert(screen.Contains(edge) && edge.Bottom<=955 && edge.Width==(int)Math.Round(94*scale),
+                   "Only the reset should move above the right screen edge.");
             var dot=new RectI(-1620,387,414,540);
             var stats=(RectI)Call(host,null,"StatisticsBounds",dot,work,368,420,7);
             Assert(work.Contains(stats) && stats.Bottom+7==dot.Top && stats.Left+184==dot.Left+207,"Statistics should be centered over Dot.");
         }
-        Console.WriteLine("Hardware IPC, live meters, hidden rows, taskbar strip and statistics geometry passed.");
+        Console.WriteLine("Hardware IPC, live meters, hidden rows, live ring expansion, reset clock, border and statistics geometry passed.");
     }
 }

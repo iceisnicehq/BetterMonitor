@@ -78,11 +78,11 @@ struct SharedState {
     LONG quotaLeft, quotaTop, quotaRight, quotaBottom; // 32..47
     volatile LONG quotaStamp;          // 48
     volatile LONG lowQuotaPercent;    // 52, percent remaining
-    volatile LONG panelState;         // 56, bit 0 panel open, bit 1 voice in call
+    volatile LONG panelState;         // 56, bit 0 Dot, 1 voice, 2 expanded ring, 3 layered pet, 4 quota-only target
     volatile LONG petCenterX;         // 60, client coordinate of the painted ring
     LONG activeLeft, activeTop, activeRight, activeBottom; // 64..79
     volatile LONG activeStamp;         // 80
-    volatile LONG stripLeft;          // 84, client x just before the two native readings
+    volatile LONG ringMetrics;        // 84, low 15 bits diameter, bit 15 quota-only, high word center Y
     volatile LONG64 clickWindow;      // 88, actual taskbar HWND for the click
     volatile LONG primaryRemaining;    // 96, -1 unknown
     volatile LONG activeCount;         // 100, -1 unknown
@@ -99,7 +99,7 @@ static_assert(offsetof(SharedState, shutdown) == 8 && offsetof(SharedState, opti
 static_assert(offsetof(SharedState, quotaLeft) == 32 && offsetof(SharedState, quotaStamp) == 48, "quota rect ABI changed");
 static_assert(offsetof(SharedState, activeLeft) == 64 && offsetof(SharedState, activeStamp) == 80, "active rect ABI changed");
 static_assert(offsetof(SharedState, lowQuotaPercent) == 52, "quota threshold ABI changed");
-static_assert(offsetof(SharedState, petCenterX) == 60 && offsetof(SharedState, stripLeft) == 84 && offsetof(SharedState, clickWindow) == 88, "anchor ABI changed");
+static_assert(offsetof(SharedState, petCenterX) == 60 && offsetof(SharedState, ringMetrics) == 84 && offsetof(SharedState, clickWindow) == 88, "anchor ABI changed");
 static_assert(offsetof(SharedState, panelState) == 56, "panel state ABI changed");
 static_assert(offsetof(SharedState, primaryRemaining) == 96 && offsetof(SharedState, animations) == 116, "companion settings ABI changed");
 
@@ -414,6 +414,8 @@ private:
             if (WaitForSingleObject(childProcess_, 0) == WAIT_TIMEOUT) return;
             CloseHandle(childProcess_);
             childProcess_ = nullptr;
+            // A companion that exited mid-hover no longer owns the outline.
+            InterlockedExchange(&state_->panelState, 0);
             if (now - childLaunchedAt_ > 15000) restartDelayMs_ = 250;
             else restartDelayMs_ = std::min(restartDelayMs_ * 2, 8000u);
             nextLaunchAt_ = now + restartDelayMs_;
@@ -564,6 +566,11 @@ int animation_frame(ULONGLONG ticks, LONG speed) {
     return static_cast<int>((ticks * std::clamp(speed, 25L, 200L) / 10000) % 18);
 }
 
+double ring_diameter(const IconFrame& icon, int canvas, int inkDiameter) {
+    if (icon.custom && ((icon.ring >> 8) & 255)) return canvas * .91;
+    return icon.ring && inkDiameter ? inkDiameter : canvas * .79;
+}
+
 void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hueColor,
                   COLORREF markColor, bool animated, const IconFrame& icon, int dpi, int frame, int inkDiameter = 0, int gutter = 0, LONG panelState = 0) {
     constexpr int scale = 4;
@@ -580,8 +587,8 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const auto layer = icon.custom ? static_cast<Layer>((icon.ring >> 8) & 255) : Layer::Legacy;
     const bool portrait = layer != Layer::Legacy;
     const double opacity = portrait ? std::clamp((icon.ring >> 16) & 255L, 10L, 100L) / 100.0 : 1.0;
-    const double margin = portrait ? side * 0.045 : icon.ring && inkDiameter ? (diameter - inkDiameter) * scale * 0.5 : side * 0.105;
-    const double outer = std::max(2.0, center - margin);
+    const double outer = std::max(2.0, ring_diameter(icon, diameter, inkDiameter) * scale / 2.0);
+    const double margin = center - outer;
     const double stroke = std::max(4.0, side * 0.076);
     const double radius = outer - stroke / 2.0;
     const Rgb hue = rgb(hueColor);
@@ -590,7 +597,9 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const Rgb fill = mix(hue, {255, 255, 255}, 0.12);
     const double quota = percent < 0 ? 0.0 : std::clamp(percent, 0, 100) / 100.0;
     const double pulse = 0.5 - 0.5 * std::cos(frame * 6.283185307179586 / 18);
-    const double strength = animated ? std::clamp(icon.intensity, 0L, 100L) / 100.0 : 0;
+    // Hover owns the full-width pulse. Do not leave a second glow or
+    // white sweep behind the pet, including with the built-in icon.
+    const double strength = animated && !(panelState & 4) ? std::clamp(icon.intensity, 0L, 100L) / 100.0 : 0;
     const Rgb glow = rgb(icon.color);
     const double blur = std::clamp(icon.radius, 1L, 12L) * scale * dpi / 96.0;
     // The diagonal of a square fits within the inner edge in Fit mode.
@@ -618,6 +627,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double glyphStroke = std::max(2.6, diameter * scale * 0.10);
     const double tau = 2.0 * 3.14159265358979323846;
     const bool inCall = (panelState & 2) != 0;
+    const bool paintRing = icon.ring && !(panelState & 4);
     const double liveX = center + markSize * scale * 0.34;
     const double liveY = center - markSize * scale * 0.34;
     const double liveRadius = std::max(3.2, diameter * scale / 32.0 * 1.15);
@@ -634,7 +644,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                 const double angle = theta < 0 ? theta + tau : theta;
                 Rgb color{};
                 double alpha = 0;
-                const bool onRing = icon.ring && std::abs(dist - radius) <= stroke / 2.0;
+                const bool onRing = paintRing && std::abs(dist - radius) <= stroke / 2.0;
                 if (onRing) {
                     color = rail;
                     alpha = 0.82;
@@ -645,7 +655,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                     }
                     // Mode 1 adds a clockwise white head and a short fading tail.
                     // Mode 2 keeps only the allowance arc.
-                    alpha *= opacity;
+                    alpha *= opacity * (animated ? .82 + .18 * pulse : 1.0);
                     if (animated && (icon.ring & 255) == 1) {
                         double behind = head - angle;
                         if (behind < -0.13) behind += tau;
@@ -770,7 +780,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
 // Render at 4x and box-filter into a premultiplied DIB. Keep recent frames and
 // idle states as DIBs: the host repaints this surface ten times per second.
 void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
-                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64(), int inkDiameter = 0) {
+                      COLORREF hueColor, COLORREF markColor, bool animated, SharedState* state, int dpi, ULONGLONG ticks = GetTickCount64(), int inkDiameter = 0, int rowTop = -1, bool quotaOnly = false) {
     if (!dc || diameter < 8) return;
     static GlyphCache cache;
     std::lock_guard<std::mutex> cacheGuard(cache.mutex);
@@ -787,7 +797,20 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         }
     }
     const int frame = animated ? animation_frame(ticks, icon.speed) : 0;
-    const LONG panelState = state ? InterlockedCompareExchange(&state->panelState, 0, 0) & 2 : 0;
+    const bool taskbar = state && rowTop >= 0;
+    if (taskbar) {
+        const int painted = static_cast<int>(std::lround(ring_diameter(icon, diameter, inkDiameter)));
+        InterlockedExchange(&state->petCenterX, left + diameter / 2);
+        InterlockedExchange(&state->ringMetrics, MAKELONG(painted | (quotaOnly ? 0x8000 : 0), top - rowTop + diameter / 2));
+    }
+    const LONG flags = state ? InterlockedCompareExchange(&state->panelState, 0, 0) : 0;
+    // The combined status and standalone quota items may both be enabled.
+    const bool target = taskbar && ((flags & 16) != 0) == quotaOnly;
+    const LONG panelState = flags & (target ? 14 : 2);
+    // The WPF layer follows the current decoded GIF frame and clips its
+    // shoulders against the moving border. Keep publishing geometry while
+    // it owns the portrait, without drawing a second copy underneath.
+    if ((panelState & 12) == 12) return;
     // Width is derived from existing cache keys. Only the glow reaches
     // into the gutters. The pet and quota ring keep their original size.
     const int gutter = animated && icon.intensity > 0 ? MulDiv(4, dpi, 96) : 0;
@@ -936,12 +959,6 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int diameter = cached_ring_diameter(dc, h, item.kind_ == ItemKind::Status ? 36 : 20);
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
-        if (state_ && taskbarPaint_.load(std::memory_order_relaxed)) {
-            InterlockedExchange(&state_->petCenterX, ringCx);
-            // Use most of the configured gap while covering both rows of text.
-            const int clearance = std::clamp(gap - dip_px(dc, 1), 0, dip_px(dc, 5));
-            InterlockedExchange(&state_->stripLeft, left + diameter + clearance);
-        }
         const int threshold = setting(52, 1, 99, 15);
         const int percent = remaining();
         const int knownPercent = percent < 0 ? -1 : std::clamp(percent, 0, 100);
@@ -957,7 +974,8 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int iconDc = SaveDC(dc);
         if (iconDc) IntersectClipRect(dc, x, y, left + diameter + gap, y + h);
         draw_agent_glyph(dc, ringCx - diameter / 2, y + layout.top, diameter,
-                         knownPercent, ringHue, color, running, state_, dpi_taskbar(dc), GetTickCount64(), layout.inkDiameter);
+                         knownPercent, ringHue, color, running, state_, dpi_taskbar(dc), GetTickCount64(), layout.inkDiameter,
+                         taskbarPaint_.load(std::memory_order_relaxed) ? y : -1, item.kind_ == ItemKind::Quota);
         if (iconDc) RestoreDC(dc, iconDc);
         const int textLeft = x + pad + diameter + gap;
         if (item.kind_ == ItemKind::Quota) {

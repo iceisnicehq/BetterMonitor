@@ -1,6 +1,6 @@
 # BetterMonitor Agents for TrafficMonitor
 
-TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native **Agent status** item with a quota ring, the percentage remaining and the number of active agents. Hover to check usage. Click the pet to message or call your ChatGPT Dot. The taskbar item draws directly onto TrafficMonitor's surface and follows its font and text color.
+TrafficMonitor draws the Windows taskbar readings. BetterMonitor adds a native **Agent status** item with a quota ring, the percentage remaining and the number of active agents. Hover to see when your allowance resets. Click the pet to message or call your ChatGPT Dot. The taskbar item draws directly onto TrafficMonitor's surface and follows its font and text color.
 
 ## Download
 
@@ -174,11 +174,13 @@ The compact view uses WPF. Opening it alone does not load a browser with the def
 
 With **Prepare chat on hover**, pausing over the expand arrow or the avatar inside the compact panel starts loading chat in the background. The taskbar hover strip needs no browser. The first uncached request still depends on the network. A dismissed, idle conversation can resume from memory for **15 seconds** by default. Change **Keep conversation ready** from 5 seconds to 5 minutes. Longer retention trades RAM for faster reopening. A call, an unfinished reply or an unsent draft can keep resources in use. The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A separate `DotAppearance.json` holds the display name and small idle animation frames for the native view. The plugin does not put chat contents, audio, account links or credentials into the taskbar’s shared memory. Reply previews are transient. To remove the local session and avatar, exit TrafficMonitor and delete those two items only. Leave `settings.json` in place to keep your preferences.
 
-## Usage strip and full statistics
+## Reset time and full statistics
 
-Hover over the pet for a compact, click-through strip. It opens just past the ring and covers the previous two readings. The percentage sits inside a small circular gauge. The colored part of the border shows how much allowance remains and recedes from right to left. The countdown reads **days:hours:minutes**. For example, **06:12:12** means 6 days, 12 hours and 12 minutes. Reset dates use English month abbreviations and local time. Moving away retracts the strip. Near the end of the taskbar, the strip moves just above the row if there is too little room to the right.
+Hover over **Agent status** and the quota ring stretches around your pet, percentage and agent count. Only the reset information slides out to the right. The countdown uses **days:hours:minutes**, so **06:12:12** means 6 days, 12 hours and 12 minutes. The date uses an English month and your local time. If there is no room at the end of the taskbar, the reset appears above or below the item.
 
-![Usage strip with sample allowance and agent count](docs/images/usage-strip.png)
+The colored edge drains from right to left as you use your allowance. While agents run, the whole outline pulses. Your GIF keeps playing from its current frame. In **Depth effect** mode the pet peeks over the top and the lower edge stays inside the pill. Move away to shrink it back into the ring. The hover stays click-through.
+
+![Expanded quota ring with the reset clock and sample readings](docs/images/usage-strip.png)
 
 Click the pet, then the chart button, for full statistics and the scrollable chat list. You can adjust the working glow, white sweep and hover delay independently.
 

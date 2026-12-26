@@ -148,6 +148,25 @@ int wmain(int argc, wchar_t** argv) {
     drain(0);
     assert(GetGValue(ringPixels[28*31+15]) < 128);
 
+    // The hover window temporarily takes over the stroke, never the pet.
+    render_glyph(ringPixels, 31, 100, RGB(0,255,0), RGB(255,255,255), false, pet, 96, 0, 0, 0, 4);
+    assert(ringPixels[15*31+2] == 0xffff0000 && ringPixels[15*31+15] == 0xffff0000);
+    assert(ringPixels[30*31] == 0 && ringPixels[2*31+15] == 0xffff0000);
+    render_glyph(ringPixels, 31, 100, RGB(0,255,0), RGB(255,255,255), true, pet, 96, 0);
+    const auto dimRim = GetGValue(ringPixels[15*31+2]);
+    render_glyph(ringPixels, 31, 100, RGB(0,255,0), RGB(255,255,255), true, pet, 96, 9);
+    assert(GetGValue(ringPixels[15*31+2]) > dimRim + 25);
+    assert(std::lround(ring_diameter(pet,31,0)) == 28);
+    // No glow, pulse or sweep may remain behind the expanded outline.
+    IconFrame activePet = pet;
+    activePet.intensity = 100;
+    activePet.color = RGB(255,255,255);
+    activePet.ring -= 1;
+    std::uint32_t expanded[31*31]{};
+    render_glyph(expanded, 31, 74, RGB(64,230,121), RGB(255,255,255), true, activePet, 96, 0, 0, 0, 4);
+    render_glyph(ringPixels, 31, 74, RGB(64,230,121), RGB(255,255,255), true, activePet, 96, 9, 0, 0, 4);
+    assert(std::equal(std::begin(expanded),std::end(expanded),std::begin(ringPixels)));
+
     // The open flag preserves the pet and allowance. Voice remains visible when closed.
     std::uint32_t normalPanel[32 * 32]{}, openPanel[32 * 32]{}, voicePanel[32 * 32]{};
     render_glyph(normalPanel, 32, 85, RGB(64,230,121), RGB(255,255,255), false, pet, 96, 0);
@@ -173,6 +192,20 @@ int wmain(int argc, wchar_t** argv) {
     page.state.iconSequence = 4;
     render(3, true, 900);
     assert((pixels[24*width+168] & 0xffffff) == 0xffa000);
+    // When both taskbar layouts are enabled, only the one attached to
+    // the overlay yields its pixels. The other item stays visible.
+    for (bool quotaOnly : {false,true}) {
+        for (bool hoverQuota : {false,true}) {
+            page.state.panelState = 12 | (hoverQuota ? 16 : 0);
+            std::fill_n(pixels+24*width+308,32,0xff101014u);
+            draw_agent_glyph(dc,308,8,32,74,RGB(34,197,94),RGB(255,255,255),false,&page.state,96,0,0,0,quotaOnly);
+            GdiFlush();
+            assert((pixels[24*width+324]==0xff101014u) == (hoverQuota==quotaOnly));
+            assert(page.state.petCenterX==324 && (page.state.ringMetrics>>16)==24);
+            assert(((page.state.ringMetrics & 0x8000)!=0)==quotaOnly);
+        }
+    }
+    page.state.panelState=0;
     icon.ring = 0;
     page.state.iconSequence = 6;
     render(4, false, 0);

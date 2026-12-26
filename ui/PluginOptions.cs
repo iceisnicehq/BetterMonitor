@@ -56,12 +56,12 @@ namespace BetterMonitor
 
             var taskbar = NewSection("Taskbar","\uE7F4","#83C7FF");
             var page = taskbar.Body;
-            _stripDemo = new UsageStrip { HorizontalAlignment = HorizontalAlignment.Center };
-            _stripDemo.Refresh(-1,0,-1,0,false,_draft.LowQuotaPercent);
-            _stripDemo.Frost.Configure(false,0,0,UsageStrip.Radius);
+            _stripDemo = new TaskbarPreview { HorizontalAlignment = HorizontalAlignment.Center };
+            _stripDemo.Refresh(-1,0,-1,false,false,_draft.LowQuotaPercent,_draft.ShowQuotaRing,Icon,null,
+                               _draft.PetLayout,_draft.PetRingOpacity,_draft.PluginAgentGap);
             var display = new StackPanel();
             display.Children.Add(_stripDemo);
-            var explanation = Label("Hover over your pet for usage. Click it to open Dot.",13,false);
+            var explanation = Label("Hover over your pet to see when your limit resets. Click to open Dot.",13,false);
             explanation.HorizontalAlignment = HorizontalAlignment.Center;
             explanation.Margin = new Thickness(0,12,0,0);
             display.Children.Add(explanation);

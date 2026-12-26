@@ -53,7 +53,7 @@ namespace BetterMonitor
         private Section _current, _building;
         private bool _clearingSearch;
         private Setting _firstResult;
-        private UsageStrip _stripDemo;
+        private TaskbarPreview _stripDemo;
         private HardwareCard _hardwareDemo;
         private HardwareSample _hardwareLast;
 

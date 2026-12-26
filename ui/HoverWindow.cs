@@ -9,22 +9,41 @@ using System.Windows.Interop;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace BetterMonitor
 {
+    // The host keeps drawing the numbers and spinner. During hover the
+    // moving stroke and both layers of the current pet share one geometry.
     internal sealed class UsageStrip : Grid
     {
-        internal const int StripWidth = 246, StripHeight = 36, Radius = 11;
-        private readonly TextBlock _allowance, _percent, _date, _countdown, _active;
-        private readonly Ellipse _dot;
-        private readonly System.Windows.Shapes.Path _gauge;
-        private readonly Border _outline;
+        internal const int Tail = 94, MinimumHeight = 36;
+        private const double Stroke = 1.5;
+        private readonly TextBlock _date, _countdown;
+        private readonly Border _divider;
+        private readonly Grid _tail, _ink = new Grid();
+        private readonly Border _backPet = new Border(), _frontPet = new Border();
+        private readonly Ellipse _call = new Ellipse { Width=5, Height=5, HorizontalAlignment=HorizontalAlignment.Left,
+            VerticalAlignment=VerticalAlignment.Top, Fill=Ink(48,224,112), Stroke=Ink(16,16,20), StrokeThickness=1, Visibility=Visibility.Collapsed };
+        private readonly ImageBrush _portrait = new ImageBrush { ViewportUnits=BrushMappingMode.Absolute, Stretch=Stretch.Fill };
+        private WriteableBitmap _image;
+        private byte[] _pixels;
+        private Rect _petStart, _petEnd;
+        private bool _layoutChanged;
+        private PetLayer _petLayout;
+        private int _petGap;
+        internal bool HasPet { get; private set; }
+        private readonly System.Windows.Shapes.Path _outline, _bloom;
+        private readonly RectangleGeometry _shape = new RectangleGeometry { RadiusY=128 };
         private readonly RectangleGeometry _level = new RectangleGeometry();
         private int _lastPercent = Int32.MinValue;
+        private bool _pulse, _running;
+        private Rect _closed, _expanded;
         internal readonly FrostBackdrop Frost = new FrostBackdrop(true);
         internal bool Animate { get; set; }
+        internal bool Attached { get; private set; }
 
         private static Brush Ink(byte r, byte g, byte b)
         {
@@ -42,60 +61,148 @@ namespace BetterMonitor
 
         internal UsageStrip()
         {
-            Width = StripWidth; Height = StripHeight;
-            Children.Add(Frost);
-            var row = new Grid { Margin = new Thickness(6,0,8,0) };
-            foreach (int width in new[] {83,1,84,1,63})
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
-            for (int i=1;i<=3;i+=2) {
-                var rule = new Border { Background = new SolidColorBrush(Color.FromArgb(42,255,255,255)), Margin = new Thickness(0,7,0,7) };
-                Grid.SetColumn(rule,i); row.Children.Add(rule);
-            }
-            var group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var dial = new Grid { Width=32, Height=32 };
-            dial.Children.Add(new Ellipse { Width=30, Height=30, StrokeThickness=2, Stroke=Ink(58,61,68) });
-            _gauge = new System.Windows.Shapes.Path { StrokeThickness=2, StrokeStartLineCap=PenLineCap.Round,
-                StrokeEndLineCap=PenLineCap.Round, Stretch=Stretch.None };
-            dial.Children.Add(_gauge);
-            _percent = Line(11.5,true);
-            dial.Children.Add(new Viewbox { Child=_percent, StretchDirection=StretchDirection.DownOnly, Width=24, Height=16 });
-            group.Children.Add(dial);
-            _allowance = Line(11.5,false);
-            _allowance.TextAlignment = TextAlignment.Left;
-            _allowance.LineHeight = 13;
-            _allowance.Margin = new Thickness(6,0,0,0);
-            group.Children.Add(_allowance);
-            row.Children.Add(group);
-
-            var reset = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            // A shared animated geometry keeps the glass, rail and color in
+            // registration without laying out the native readings every frame.
+            var body = new Grid { Clip = _shape };
+            body.Children.Add(Frost);
+            _frontPet.Background=_backPet.Background=_portrait;
+            _frontPet.Visibility=_backPet.Visibility=Visibility.Collapsed;
+            body.Children.Add(_backPet);
+            _tail = new Grid { HorizontalAlignment = HorizontalAlignment.Right, Width = Tail };
+            _divider = new Border { Width=1, HorizontalAlignment=HorizontalAlignment.Left,
+                Background=new SolidColorBrush(Color.FromArgb(52,255,255,255)), Margin=new Thickness(1,7,0,7) };
+            _tail.Children.Add(_divider);
+            var reset = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin=new Thickness(2,0,6,0) };
             reset.Children.Add(_countdown = Line(13,true));
             reset.Children.Add(_date = Line(11.5,false));
-            Grid.SetColumn(reset,2); row.Children.Add(reset);
-            var active = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            _dot = new Ellipse { Width = 5, Height = 5, Margin = new Thickness(0,0,5,0), VerticalAlignment = VerticalAlignment.Center };
-            active.Children.Add(_dot); active.Children.Add(_active = Line(12.5,true));
-            var fit = new Viewbox { Child = active, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                Margin = new Thickness(6,0,0,0), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(fit,4); row.Children.Add(fit);
-            Children.Add(row);
-            Children.Add(new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(55,255,255,255)), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(Radius), IsHitTestVisible = false });
-            _outline = new Border { BorderThickness=new Thickness(1.25), CornerRadius=new CornerRadius(Radius),
-                Clip=_level, IsHitTestVisible=false };
-            Children.Add(_outline);
-            Clip = new RectangleGeometry(new Rect(0,0,StripWidth,StripHeight),Radius,Radius);
+            _tail.Children.Add(reset);
+            body.Children.Add(_tail);
+            Children.Add(body);
+            _ink.Children.Add(new System.Windows.Shapes.Path { Data=_shape, StrokeThickness=Stroke,
+                Stroke=new SolidColorBrush(Color.FromArgb(72,196,203,218)) });
+            _bloom = new System.Windows.Shapes.Path { Data=_shape, StrokeThickness=4,
+                Effect=new System.Windows.Media.Effects.BlurEffect { Radius=4, RenderingBias=System.Windows.Media.Effects.RenderingBias.Performance },
+                Opacity=0 };
+            _outline = new System.Windows.Shapes.Path { Data=_shape, StrokeThickness=Stroke, Clip=_level };
+            _ink.Children.Add(_outline);
+            Children.Add(_bloom); Children.Add(_ink); Children.Add(_frontPet); Children.Add(_call);
+            IsVisibleChanged += delegate { Pulse(); };
+            SetLayout(Tail,MinimumHeight,Rect.Empty);
         }
 
-        // Do not sample the old taskbar digits into the glass above them.
-        internal void CoverReadings(double width)
+        internal void SetLayout(double width, double height, Rect ring)
         {
-            if (width <= 0) { Background = null; Frost.OpacityMask = null; return; }
-            Background = Ink(17,18,22);
-            var mask = new LinearGradientBrush { StartPoint = new Point(0,0), EndPoint = new Point(1,0) };
-            mask.GradientStops.Add(new GradientStop(Colors.Transparent,Math.Min(1,width/StripWidth)));
-            mask.GradientStops.Add(new GradientStop(Colors.White,Math.Min(1,(width+24)/StripWidth)));
-            mask.Freeze();
-            Frost.OpacityMask = mask;
+            Width=width; Height=height; _layoutChanged=true;
+            _expanded = new Rect(Stroke/2,Stroke/2,width-Stroke,height-Stroke);
+            Attached = !ring.IsEmpty;
+            _closed = Attached ? ring : new Rect(Stroke/2,Stroke/2,height-Stroke,height-Stroke);
+            if (Attached) _closed.Inflate(-Stroke/2,-Stroke/2);
+            _shape.BeginAnimation(RectangleGeometry.RectProperty,null);
+            _shape.BeginAnimation(RectangleGeometry.RadiusXProperty,null);
+            _shape.Rect=_expanded; _shape.RadiusX=_expanded.Height/2;
+            _divider.Visibility=Attached ? Visibility.Visible : Visibility.Collapsed;
+            // Keep the native readings live, even at zero transparency.
+            // Only the new area behind the reset date needs a glass backdrop.
+            if (Attached) {
+                double seam = Math.Max(0,width-Tail);
+                var mask = new LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(1,0) };
+                mask.GradientStops.Add(new GradientStop(Colors.Transparent,seam/width));
+                mask.GradientStops.Add(new GradientStop(Colors.White,(seam+5)/width));
+                mask.Freeze(); Frost.OpacityMask=mask;
+            } else Frost.OpacityMask=null;
+            SetLevel(false);
+        }
+
+        // The GIF clock keeps running in IconPublisher. Reuse its current
+        // premultiplied frame, and split the image at the same depth as the
+        // native renderer so the upper silhouette can pass over the stroke.
+        internal void SetPet(byte[] pixels, PetLayer layout, int opacity, int gap, bool calling)
+        {
+            bool available = Attached && pixels != null && pixels.Length==64*64*4;
+            if (available != HasPet || _petLayout != layout || _petGap != gap || _layoutChanged) {
+                HasPet=available; _petLayout=layout; _petGap=gap; _layoutChanged=false;
+                double cx=_closed.Left+_closed.Width/2, cy=_closed.Top+_closed.Height/2;
+                double native=(_closed.Width+Stroke)/.91;
+                bool fit = layout==PetLayer.FitInside;
+                if (fit) native *= .536;
+                double size=fit ? native : Math.Min(Math.Min(Height,2*cx),Math.Min(native*1.22,native+2*gap));
+                _petStart=new Rect(cx-native/2,cy-native/2,native,native);
+                _petEnd=new Rect(cx-size/2,(Height-size)/2,size,size);
+                _portrait.BeginAnimation(TileBrush.ViewportProperty,null);
+                _portrait.Viewport=_petEnd;
+                bool depth=available && layout==PetLayer.Depth;
+                double split = depth ? Math.Round(cy-native*.13) : layout==PetLayer.PetInFront ? Height : 0;
+                _frontPet.Clip = new RectangleGeometry(new Rect(0,0,Width,split));
+                _backPet.Clip = new RectangleGeometry(new Rect(0,split,Width,Height-split));
+                _frontPet.Visibility=_backPet.Visibility=available ? Visibility.Visible : Visibility.Collapsed;
+                _call.Margin=new Thickness(cx+size*.34-2.5,Height/2-size*.34-2.5,0,0);
+                // Leave a few pixels above the expanded top edge for ears.
+                double top=depth ? Math.Min(3.2,Math.Max(0,(Height-29)/2)) : 0;
+                _expanded=new Rect(Stroke/2,Stroke/2+top,Width-Stroke,Height-Stroke-top);
+                _tail.Margin=new Thickness(0,top,0,0);
+                if (!_shape.HasAnimatedProperties) { _shape.Rect=_expanded; _shape.RadiusX=_expanded.Height/2; }
+            }
+            _call.Visibility=available && calling ? Visibility.Visible : Visibility.Collapsed;
+            _ink.Opacity=available ? Math.Max(.1,Math.Min(1,opacity/100d)) : 1;
+            if (available && pixels!=_pixels) {
+                if (_image==null) {
+                    _image=new WriteableBitmap(64,64,96,96,PixelFormats.Pbgra32,null);
+                    _portrait.ImageSource=_image;
+                }
+                _image.WritePixels(new Int32Rect(0,0,64,64),pixels,256,0);
+            }
+            _pixels=available ? pixels : null;
+        }
+
+        internal void Morph(bool opening, bool resume, int milliseconds)
+        {
+            var from = resume ? _shape.Rect : opening ? _closed : _expanded;
+            var target = opening ? _expanded : _closed;
+            var imageFrom=resume ? _portrait.Viewport : opening ? _petStart : _petEnd;
+            var imageTo=opening ? _petEnd : _petStart;
+            var levelFrom=resume ? _level.Rect : AllowanceClip(opening);
+            var levelTo=AllowanceClip(!opening);
+            _level.BeginAnimation(RectangleGeometry.RectProperty,null);
+            _level.Rect=milliseconds>0 ? levelFrom : levelTo;
+            _shape.BeginAnimation(RectangleGeometry.RectProperty,null);
+            _shape.BeginAnimation(RectangleGeometry.RadiusXProperty,null);
+            _portrait.BeginAnimation(TileBrush.ViewportProperty,null);
+            // The first presented frame precedes the first animation tick.
+            // Make its base value the starting position to avoid a full-width flash.
+            _shape.Rect=milliseconds>0 ? from : target;
+            _shape.RadiusX=_shape.Rect.Height/2;
+            if (HasPet) _portrait.Viewport=milliseconds>0 ? imageFrom : imageTo;
+            if (milliseconds <= 0) return;
+            var ease = new CubicEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut };
+            var duration = TimeSpan.FromMilliseconds(milliseconds);
+            _shape.BeginAnimation(RectangleGeometry.RectProperty,
+                new RectAnimation(from,target,duration) { EasingFunction=ease });
+            // Keep the caps circular, even while the height is changing.
+            _shape.BeginAnimation(RectangleGeometry.RadiusXProperty,
+                new DoubleAnimation(from.Height/2,target.Height/2,duration) { EasingFunction=ease });
+            _level.BeginAnimation(RectangleGeometry.RectProperty,
+                new RectAnimation(levelFrom,levelTo,duration) { EasingFunction=ease });
+            if (HasPet) _portrait.BeginAnimation(TileBrush.ViewportProperty,
+                new RectAnimation(imageFrom,imageTo,duration) { EasingFunction=ease });
+        }
+
+        private void Pulse()
+        {
+            bool on = IsVisible && _running && Animate;
+            if (_pulse == on) return;
+            _pulse=on;
+            // Animate the rim, never the text or the pet. WPF stops both
+            // clocks on close, on idle, and when reduced motion is enabled.
+            _bloom.BeginAnimation(OpacityProperty,on ? Breath(.025,.61) : null);
+            _outline.BeginAnimation(OpacityProperty,on ? Breath(.74,1) : null);
+        }
+
+        private static DoubleAnimation Breath(double dim,double bright)
+        {
+            return new DoubleAnimation(dim,bright,TimeSpan.FromMilliseconds(900)) {
+                AutoReverse=true, RepeatBehavior=RepeatBehavior.Forever,
+                EasingFunction=new SineEase { EasingMode=EasingMode.EaseInOut }
+            };
         }
 
         // Same red, amber and green stops as quota_color in the native renderer.
@@ -107,31 +214,29 @@ namespace BetterMonitor
             return Ink((byte)(245-211*p/50.0),(byte)(158+39*p/50),(byte)(11+83*p/50));
         }
 
-        private void SetQuota(int left)
+        // At rest TrafficMonitor drains the arc toward six o'clock. Match
+        // its chord on the first frame and rotate the cutoff into a left-to-
+        // right fill as the pill extends, without a flash of full allowance.
+        private Rect AllowanceClip(bool closed)
         {
-            if (left == _lastPercent) return;
-            var brush = QuotaBrush(left);
-            _outline.BorderBrush = _gauge.Stroke = brush;
-            double remaining = Math.Max(0,Math.Min(100,left))/100.0;
-            // Keep the curved ends fixed, only move the horizontal cutoff.
-            var target = new Rect(0,0,StripWidth*remaining,StripHeight);
+            double remaining = Math.Max(0,Math.Min(100,_lastPercent))/100.0;
+            if (!closed || !Attached || remaining==0 || remaining==1)
+                return new Rect(0,0,Width*remaining,Height);
+            double center=_closed.Top+_closed.Height/2;
+            double top=center+(_closed.Height/2)*Math.Cos(Math.PI*remaining);
+            return new Rect(0,top,_closed.Right+Stroke/2,Height-top);
+        }
+
+        private void SetLevel(bool smooth)
+        {
+            var target = AllowanceClip(false);
             var from = _level.Rect;
             _level.BeginAnimation(RectangleGeometry.RectProperty,null);
-            _level.Rect = target;
-            if (Animate && IsVisible && _lastPercent >= 0 && left >= 0)
-                _level.BeginAnimation(RectangleGeometry.RectProperty,new RectAnimation(from,target,TimeSpan.FromMilliseconds(270)) {
-                    EasingFunction=new CubicEase { EasingMode=EasingMode.EaseOut }, FillBehavior=FillBehavior.Stop
+            _level.Rect = smooth ? from : target;
+            if (smooth) _level.BeginAnimation(RectangleGeometry.RectProperty,
+                new RectAnimation(from,target,TimeSpan.FromMilliseconds(270)) {
+                    EasingFunction=new CubicEase { EasingMode=EasingMode.EaseOut }
                 });
-            _lastPercent = left;
-            if (left <= 0) { _gauge.Data = null; return; }
-            if (left >= 100) { _gauge.Data = new EllipseGeometry(new Point(16,16),14,14); return; }
-            double a = Math.PI * remaining, dx = Math.Sin(a)*14, y = 16 + Math.Cos(a)*14;
-            var shape = new StreamGeometry();
-            using (var ctx = shape.Open()) {
-                ctx.BeginFigure(new Point(16+dx,y),false,false);
-                ctx.ArcTo(new Point(16-dx,y),new Size(14,14),0,remaining>.5,SweepDirection.Clockwise,true,false);
-            }
-            shape.Freeze(); _gauge.Data=shape;
         }
 
         internal static string Clock(long reset, long now)
@@ -140,12 +245,17 @@ namespace BetterMonitor
             return String.Format(CultureInfo.InvariantCulture,"{0:00}:{1:00}:{2:00}",minutes/1440,minutes/60%24,minutes%60);
         }
 
-        internal void Refresh(int left, long reset, int count, int minutes, bool estimated, int threshold)
+        internal void Refresh(int left, long reset, int count, bool estimated, bool animate)
         {
-            _allowance.Text = (minutes == 10080 ? "Weekly" : minutes == 300 ? "5-hour" : "Usage") + "\nlimit";
-            _percent.Text = left < 0 ? "–" : left + "%";
-            _percent.Foreground = left >= 0 && left < threshold ? Ink(255,123,128) : Brushes.White;
-            SetQuota(left);
+            Animate = animate;
+            if (left != _lastPercent) {
+                bool smooth=Animate && IsVisible && _lastPercent>=0 && left>=0;
+                _lastPercent=left;
+                _outline.Stroke=QuotaBrush(left);
+                _bloom.Stroke=left>0 ? _outline.Stroke : Ink(186,194,212);
+                // The whole pill breathes. Only the sharp quota stroke drains.
+                SetLevel(smooth);
+            }
             if (reset > 0 && reset < 253402300800L) {
                 _countdown.Text = Clock(reset,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 _date.Text = AgentPopover.ResetDate(reset);
@@ -153,8 +263,8 @@ namespace BetterMonitor
                 _countdown.Text = estimated ? "Estimated" : "Reset";
                 _date.Text = estimated ? "After reset" : "Unavailable";
             }
-            _dot.Fill = count > 0 ? Ink(112,222,179) : Ink(148,151,160);
-            _active.Text = count < 0 ? "– agents" : count == 1 ? "1 agent" : count + " agents";
+            _running = count > 0;
+            Pulse();
         }
     }
 
@@ -167,7 +277,7 @@ namespace BetterMonitor
         private readonly ScaleTransform _zoom = new ScaleTransform();
         private readonly Grid _panel;
         private int _turn;
-        private Rectangle _position;
+        private Rectangle _position, _ring;
         internal bool Showing { get; private set; }
 
         internal HoverWindow(bool hardware)
@@ -189,24 +299,29 @@ namespace BetterMonitor
             };
         }
 
-        internal static Rectangle StripBounds(Rectangle item, int stripLeft, Rectangle screen, Rectangle work, double scale)
+        internal static Rectangle StripBounds(Rectangle item, Rectangle ring, Rectangle screen, Rectangle work, double scale)
         {
-            int w = Math.Min(screen.Width,(int)Math.Round(UsageStrip.StripWidth*scale));
-            int h = Math.Min(screen.Height,(int)Math.Round(UsageStrip.StripHeight*scale));
+            int tail = Math.Min(screen.Width,(int)Math.Round(UsageStrip.Tail*scale));
             int gap = Math.Max(2,(int)Math.Round(5*scale));
-            // The ring and the two readings normally share one item. Keep
-            // the ring visible and use the space occupied by the readings.
-            int x = stripLeft >= item.Left && stripLeft < item.Right ? stripLeft : item.Right + gap;
+            int min = (int)Math.Round(UsageStrip.MinimumHeight*scale);
+            int h = Math.Max(min,Math.Min(item.Height+(int)Math.Round(4*scale),(int)Math.Round(48*scale)));
+            h = Math.Min(screen.Height,Math.Max(h,ring.Height+(int)Math.Round(4*scale)));
+            bool dock = !ring.IsEmpty && item.Contains(ring);
+            int x = dock ? Math.Max(item.Left,ring.Left + (ring.Width-h)/2) : item.Right+gap;
+            int w = dock ? item.Right+tail-x : tail;
             int y = item.Top + (item.Height-h)/2;
-            if (x + w > screen.Right || (item.Left >= work.Right && item.Width < w)) {
-                x = Math.Max(screen.Left,screen.Right-w-gap);
+            if (x + w > screen.Right || x < screen.Left || (item.Left >= work.Right && item.Width < w)) {
+                // In the last few pixels of a tray, leave the original ring
+                // intact and show just the reset above or below the item.
+                w = tail; h = Math.Min(screen.Height,min);
+                x = Math.Max(screen.Left,Math.Min(screen.Right-w-gap,item.Right-w));
                 int above = item.Top-h-gap;
                 y = above >= work.Top ? above : item.Bottom+gap;
             }
             return new Rectangle(x,Math.Max(screen.Top,Math.Min(y,screen.Bottom-h)),w,h);
         }
 
-        internal void Present(Rectangle item, Rectangle dot, uint dpi, Preferences p, bool glass, bool animate, int stripLeft = Int32.MinValue)
+        internal void Present(Rectangle item, Rectangle dot, uint dpi, Preferences p, bool glass, bool animate, Rectangle ring = default(Rectangle), byte[] pixels = null, bool calling = false)
         {
             var display = System.Windows.Forms.Screen.FromRectangle(item);
             var screen = display.Bounds; var work = display.WorkingArea;
@@ -218,11 +333,15 @@ namespace BetterMonitor
                 var gap = (int)Math.Round(7*scale);
                 pos = PluginHost.ComputePopupBounds(item.Left,item.Top,item.Right,item.Bottom,work,w,h,gap);
                 if (!dot.IsEmpty && pos.IntersectsWith(dot)) pos = PluginHost.SideBounds(pos,dot,work,gap);
-            } else pos = StripBounds(item,stripLeft,screen,work,scale);
-            if (pos == _position && Showing) return;
-            bool resume = IsVisible && pos == _position;
+            } else pos = StripBounds(item,ring,screen,work,scale);
+            bool same = pos == _position && ring == _ring;
+            if (same && Showing) {
+                if (Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
+                return;
+            }
+            bool resume = IsVisible && same;
             if (IsVisible && !resume) Hide();
-            _position = pos;
+            _position = pos; _ring = ring;
             Width = pos.Width/scale; Height = pos.Height/scale;
             Left = pos.Left/scale; Top = pos.Top/scale;
             _panel.RenderTransformOrigin = Hardware == null ? new Point(0,.5) :
@@ -232,11 +351,16 @@ namespace BetterMonitor
                 var bitmap = glass ? FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height) : null;
                 if (Hardware != null) Hardware.Backdrop(p,bitmap,animate);
                 else {
-                    Usage.CoverReadings(pos.IntersectsWith(item) ? (item.Right-pos.Left)/scale : 0);
-                    Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,UsageStrip.Radius);
+                    Rect local = !ring.IsEmpty && pos.Contains(ring) && pos.IntersectsWith(item)
+                        ? new Rect((ring.Left-pos.Left)/scale,(ring.Top-pos.Top)/scale,ring.Width/scale,ring.Height/scale)
+                        : Rect.Empty;
+                    Usage.SetLayout(Width,Height,local);
+                    Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
+                    Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,Height/2);
                     Usage.Frost.SetSnapshot(bitmap); Usage.Frost.Reveal(animate);
                 }
             }
+            if (resume && Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
             ++_turn; Showing = true;
             Motion(true,resume,animate);
             if (!IsVisible) Show();
@@ -255,19 +379,19 @@ namespace BetterMonitor
             int ticket = _turn;
             int ms = !animate ? 0 : opening ? 235 : 155;
             bool strip = Usage != null;
-            var full = new Rect(0,0,Width,Height);
-            var edge = strip ? new Rect(0,0,Math.Min(12,Width),Height) : full;
-            var from = resume ? _reveal.Rect : opening ? edge : full;
-            _reveal.BeginAnimation(RectangleGeometry.RectProperty,new RectAnimation(from,opening ? full : edge,TimeSpan.FromMilliseconds(ms)) {
-                EasingFunction = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseInOut }
-            });
-            if (!strip) {
+            _reveal.Rect = new Rect(0,0,Width,Height);
+            if (strip) Usage.Morph(opening,resume,ms);
+            else {
                 double offset = _panel.RenderTransformOrigin.Y > 0 ? 9 : -9;
                 _slide.BeginAnimation(TranslateTransform.YProperty,Move(resume ? _slide.Y : offset,opening ? 0 : offset,ms));
                 _zoom.BeginAnimation(ScaleTransform.ScaleXProperty,Move(resume ? _zoom.ScaleX : .96,opening ? 1 : .96,ms));
                 _zoom.BeginAnimation(ScaleTransform.ScaleYProperty,Move(resume ? _zoom.ScaleY : .95,opening ? 1 : .95,ms));
             }
-            var fade = Move(resume ? Opacity : opening ? 0 : 1,opening ? 1 : 0,opening ? ms*2/3 : ms);
+            // The ring is already visible on the taskbar. Keep the outline
+            // solid while it changes shape and hand it back at the last frame.
+            bool attached = strip && Usage.Attached;
+            var fade = Move(attached ? 1 : resume ? Opacity : opening ? 0 : 1,opening || attached ? 1 : 0,
+                            opening && !attached ? ms*2/3 : ms);
             if (!opening) fade.Completed += delegate {
                 if (ticket != _turn || Showing) return;
                 Hide();

@@ -9,6 +9,52 @@ using System.Windows.Media.Animation;
 
 namespace BetterMonitor
 {
+    // Outside TrafficMonitor there is no native item beneath the glass.
+    // Reproduce just that layer for the settings preview using the current
+    // decoded frame. No second decoder or GIF clock is needed.
+    internal sealed class TaskbarPreview : Grid
+    {
+        private readonly Image _pet = new Image { Width=29, Height=29, Margin=new Thickness(4,0,0,0),
+            HorizontalAlignment=HorizontalAlignment.Left, VerticalAlignment=VerticalAlignment.Center };
+        private readonly TextBlock _readings = new TextBlock { FontSize=12, FontFamily=new FontFamily("Consolas"),
+            LineHeight=14, Margin=new Thickness(39,0,0,0), VerticalAlignment=VerticalAlignment.Center };
+        private readonly System.Windows.Documents.Run _percent = new System.Windows.Documents.Run();
+        private readonly System.Windows.Documents.Run _agents = new System.Windows.Documents.Run();
+        private readonly UsageStrip _strip = new UsageStrip();
+        private byte[] _lastPet;
+        public TaskbarPreview()
+        {
+            Width=76+UsageStrip.Tail; Height=UsageStrip.MinimumHeight;
+            Children.Add(new Border { Background=new SolidColorBrush(Color.FromRgb(8,9,12)), CornerRadius=new CornerRadius(Height/2) });
+            Children.Add(_pet);
+            _readings.Foreground=Brushes.White;
+            _readings.Inlines.Add(_percent); _readings.Inlines.Add(new System.Windows.Documents.LineBreak());
+            _readings.Inlines.Add(_agents);
+            Children.Add(_readings);
+            _strip.SetLayout(Width,Height,new Rect(4,4,28,28));
+            _strip.Frost.Configure(false,0,0,Height/2);
+            Children.Add(_strip);
+        }
+
+        internal void Refresh(int left,long reset,int agents,bool estimated,bool motion,int threshold,bool ring,ImageSource fallback,byte[] pixels,
+                              PetLayer layout,int opacity,int gap)
+        {
+            if (_strip.Attached!=ring) {
+                _strip.HorizontalAlignment=HorizontalAlignment.Right;
+                _strip.SetLayout(ring ? Width : UsageStrip.Tail,Height,ring ? new Rect(4,4,28,28) : Rect.Empty);
+            }
+            _strip.SetPet(ring ? pixels : null,layout,opacity,gap,false);
+            if (_strip.HasPet) _pet.Source=null;
+            else if (pixels==null) _pet.Source=fallback;
+            else if (_lastPet!=pixels || _pet.Source==null) _pet.Source=IconSource.Bitmap(pixels);
+            _lastPet=pixels;
+            _percent.Text=left<0 ? "--%" : left+"%";
+            _percent.Foreground=left>=0 && left<threshold ? Brushes.Salmon : Brushes.White;
+            _agents.Text=agents<0 ? "?" : agents==0 ? "\u2013" : agents.ToString(CultureInfo.InvariantCulture);
+            _strip.Refresh(ring ? left : -1,reset,agents,estimated,motion);
+        }
+    }
+
     internal sealed partial class PluginOptions
     {
         private static TextBlock Label(string caption,double size,bool strong)
@@ -177,10 +223,12 @@ namespace BetterMonitor
             };
         }
 
-        internal void LiveReadings(HardwareSample sample, int remaining, long reset, int agents, int minutes, bool estimate)
+        internal void LiveReadings(HardwareSample sample, int remaining, long reset, int agents, bool estimate, byte[] pixels)
         {
             if (_stripDemo == null) return;
-            _stripDemo.Refresh(remaining,reset,agents,minutes,estimate,(int)_lowQuota.Value);
+            bool motion = _animations.IsChecked==true && (_followWindows.IsChecked!=true || SystemParameters.ClientAreaAnimation);
+            _stripDemo.Refresh(remaining,reset,agents,estimate,motion,(int)_lowQuota.Value,_quotaRing.IsChecked==true,Icon,pixels,
+                               (PetLayer)(_petLayout.SelectedIndex+1),(int)_petOpacity.Value,_draft.PluginAgentGap);
             _hardwareLast=sample;
             if (sample!=null) DrawHardwarePreview();
             else _hardwareDemo.Visibility = Visibility.Collapsed;

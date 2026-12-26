@@ -35,7 +35,7 @@ namespace BetterMonitor
         private HoverWindow _strip, _hardware;
         private int _hoverKind;
         private long _hoverSince, _nextStripRefresh;
-        private bool _ignorePet;
+        private bool _ignorePet, _quotaOnly;
         private readonly Stopwatch _transitionClock = new Stopwatch();
         private Process _engine;
         private Preferences _preferences;
@@ -121,7 +121,6 @@ namespace BetterMonitor
                 WriteConfig();
                 UpdateOptionsPreview();
                 _dot.Poll(_preferences, _access);
-                _access.Write(56, (_dot.Open ? 1 : 0) | (_dot.Calling ? 2 : 0));
                 if (_lastDotBounds != _dot.Bounds) {
                     _lastDotBounds = _dot.Bounds;
                     if (_dot.Usage && _shown && _popup.IsVisible && _motionTo == 1) {
@@ -164,6 +163,7 @@ namespace BetterMonitor
                     _anchorDpi = GetDpiForWindow(hostWindow); if (_anchorDpi == 0) _anchorDpi = 96;
                 }
                 RouteHover(hostWindow,overHost,clientCursor,_anchor);
+                PublishPanelState();
                 if (clicks != _clickCounter) {
                     // The host already hit-tested the click. The pointer can have
                     // left the taskbar by the time this polling tick runs.
@@ -177,6 +177,38 @@ namespace BetterMonitor
                     ToggleDot();
                 }
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion stopped: " + ex.Message); Dispose(); _app.Shutdown(); }
+        }
+
+        private void PublishPanelState()
+        {
+            // Publish the handoff only once the visible layer has its frame.
+            // Keep it through the last frame of the closing animation.
+            int flags = _disposed ? 0 : (_dot.Open ? 1 : 0) | (_dot.Calling ? 2 : 0);
+            if (!_disposed && _strip != null && _strip.IsVisible && _strip.Usage.Attached)
+                flags |= (_strip.Usage.HasPet ? 12 : 4) | (_quotaOnly ? 16 : 0);
+            int previous = _access.ReadInt32(56);
+            if (previous == flags) return;
+            _access.Write(56,flags);
+            if (((previous ^ flags) & 28) != 0 && _taskbarWindow != IntPtr.Zero && IsValidTaskbar(_taskbarWindow))
+                InvalidateRect(_taskbarWindow,IntPtr.Zero,false);
+        }
+
+        private System.Drawing.Rectangle PaintedRing(IntPtr host, System.Drawing.Rectangle item)
+        {
+            if (!_preferences.ShowQuotaRing) return System.Drawing.Rectangle.Empty;
+            PopupRect quota;
+            int metrics = _access.ReadInt32(84);
+            int size = metrics & 0x7fff, centerY = metrics >> 16;
+            // A separate active-only item and older plugins lack ring geometry.
+            if (size < 6 || size > item.Height || centerY <= 0 || centerY >= item.Height ||
+                !ReadRect(32,48,out quota))
+                return System.Drawing.Rectangle.Empty;
+            var center = new POINT { X = _access.ReadInt32(60), Y = quota.Top + centerY };
+            if (!ClientToScreen(host,ref center)) return System.Drawing.Rectangle.Empty;
+            var ring = new System.Drawing.Rectangle(center.X - size/2,center.Y - size/2,size,size);
+            if (!item.Contains(ring)) return System.Drawing.Rectangle.Empty;
+            _quotaOnly = (metrics & 0x8000) != 0;
+            return ring;
         }
 
         private void RouteHover(IntPtr host, bool onHost, POINT client, PopupRect item)
@@ -196,20 +228,20 @@ namespace BetterMonitor
             uint dpi = GetDpiForWindow(host);
             if (dpi == 0) dpi = 96;
             if (next == 1) {
-                if (_strip == null) _strip = new HoverWindow(false);
-                _strip.Usage.Animate = AnimationsEnabled;
+                if (_strip == null) {
+                    _strip = new HoverWindow(false);
+                    _strip.IsVisibleChanged += delegate { if (!_disposed) PublishPanelState(); };
+                }
                 if (!_strip.Showing) RefreshLimitsIfDue();
                 if (!_strip.Showing || _transitionClock.ElapsedMilliseconds >= _nextStripRefresh) {
                     _nextStripRefresh = _transitionClock.ElapsedMilliseconds + 500;
                     long reset; int remaining = Remaining(out reset);
-                    int minutes; bool estimated;
-                    AllowanceDetails(out minutes,out estimated);
-                    _strip.Usage.Refresh(remaining,reset,ActiveCount(),minutes,estimated,_preferences.LowQuotaPercent);
+                    _strip.Usage.Refresh(_preferences.ShowQuotaRing ? remaining : -1,reset,ActiveCount(),EstimatedReset(),AnimationsEnabled);
                 }
                 var space = System.Drawing.Rectangle.FromLTRB(item.Left,item.Top,item.Right,item.Bottom);
-                var edge = new POINT { X = _access.ReadInt32(84), Y = client.Y };
-                int stripLeft = edge.X > 0 && ClientToScreen(host,ref edge) ? edge.X : Int32.MinValue;
-                _strip.Present(space,System.Drawing.Rectangle.Empty,dpi,_preferences,_glassEnabled,AnimationsEnabled,stripLeft);
+                byte[] pixels = _icons != null && _preferences.ShowQuotaRing ? _icons.CurrentPixels : null;
+                _strip.Present(space,System.Drawing.Rectangle.Empty,dpi,_preferences,_glassEnabled,AnimationsEnabled,
+                               PaintedRing(host,space),pixels,_dot.Calling);
             } else {
                 if (_hardware == null) _hardware = new HoverWindow(true);
                 var sample = HardwareSample.Read(_access,_hardware.Showing ? _hardware.Hardware.Sequence : 0);
@@ -518,21 +550,18 @@ namespace BetterMonitor
             if (_options == null || !_options.IsVisible || _transitionClock.ElapsedMilliseconds < _nextOptionsPreview) return;
             _nextOptionsPreview = _transitionClock.ElapsedMilliseconds + 1000;
             var hardware = HardwareSample.Fresh(_access,GetTickCount()) ? HardwareSample.Read(_access,0) : null;
-            int minutes; bool estimated;
-            AllowanceDetails(out minutes,out estimated);
             long reset; int remaining = Remaining(out reset);
-            _options.LiveReadings(hardware,remaining,reset,ActiveCount(),minutes,estimated);
+            _options.LiveReadings(hardware,remaining,reset,ActiveCount(),EstimatedReset(),_icons == null ? null : _icons.CurrentPixels);
         }
 
-        private void AllowanceDetails(out int minutes,out bool estimated)
+        private bool EstimatedReset()
         {
             object codexObj, primaryObj, estimate;
             IDictionary<string,object> codex, primary = null;
             if (_lastFrame != null && _lastFrame.TryGetValue("codex",out codexObj) &&
                 (codex = codexObj as IDictionary<string,object>) != null && codex.TryGetValue("primary",out primaryObj))
                 primary = primaryObj as IDictionary<string,object>;
-            estimated = primary != null && primary.TryGetValue("estimated_reset",out estimate) && Object.Equals(estimate,true);
-            minutes = (int)Timestamp(primary,"window_minutes");
+            return primary != null && primary.TryGetValue("estimated_reset",out estimate) && Object.Equals(estimate,true);
         }
 
         private void ShowOptionsDialog()
@@ -798,6 +827,7 @@ namespace BetterMonitor
         {
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
             if (_poll != null) _poll.Stop();
+            PublishPanelState();
             StopTransition();
             if (_strip != null) _strip.Close(); if (_hardware != null) _hardware.Close();
             _dot.Dispose();
@@ -831,6 +861,7 @@ namespace BetterMonitor
         [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, EnumWindowsProc callback, IntPtr lParam);
         [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] private static extern bool InvalidateRect(IntPtr window,IntPtr rect,bool erase);
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern void SetLastError(int error);
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);

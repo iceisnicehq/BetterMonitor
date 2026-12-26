@@ -20,6 +20,7 @@ namespace BetterMonitor
         private bool _failed, _active, _dirty;
         private string _state;
         private byte[] _last;
+        internal byte[] CurrentPixels { get { return _last; } }
 
         public IconPublisher(MemoryMappedViewAccessor view) { _view = view; }
 
