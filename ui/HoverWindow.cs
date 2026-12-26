@@ -16,11 +16,15 @@ namespace BetterMonitor
 {
     internal sealed class UsageStrip : Grid
     {
+        internal const int StripWidth = 246, StripHeight = 36, Radius = 11;
         private readonly TextBlock _allowance, _percent, _date, _countdown, _active;
-        private readonly Border _bar;
         private readonly Ellipse _dot;
-        private readonly ScaleTransform _fill = new ScaleTransform(0,1);
+        private readonly System.Windows.Shapes.Path _gauge;
+        private readonly Border _outline;
+        private readonly RectangleGeometry _level = new RectangleGeometry();
+        private int _lastPercent = Int32.MinValue;
         internal readonly FrostBackdrop Frost = new FrostBackdrop(true);
+        internal bool Animate { get; set; }
 
         private static Brush Ink(byte r, byte g, byte b)
         {
@@ -31,59 +35,123 @@ namespace BetterMonitor
         {
             var text = new TextBlock { Foreground = strong ? Brushes.White : Ink(203,206,214), FontSize = size,
                 FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             Typography.SetNumeralAlignment(text,FontNumeralAlignment.Tabular);
             return text;
         }
 
         internal UsageStrip()
         {
-            Width = 382; Height = 40;
+            Width = StripWidth; Height = StripHeight;
             Children.Add(Frost);
-            var row = new Grid { Margin = new Thickness(13,0,12,0) };
-            foreach (int width in new[] {133,1,132,1,90})
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width,GridUnitType.Star) });
+            var row = new Grid { Margin = new Thickness(6,0,8,0) };
+            foreach (int width in new[] {83,1,84,1,63})
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
             for (int i=1;i<=3;i+=2) {
-                var rule = new Border { Background = new SolidColorBrush(Color.FromArgb(42,255,255,255)), Margin = new Thickness(0,8,0,8) };
+                var rule = new Border { Background = new SolidColorBrush(Color.FromArgb(42,255,255,255)), Margin = new Thickness(0,7,0,7) };
                 Grid.SetColumn(rule,i); row.Children.Add(rule);
             }
-            var group = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,12,0) };
-            var title = new DockPanel();
-            _percent = Line(13,true); DockPanel.SetDock(_percent,Dock.Right);
-            _allowance = Line(11.5,false); _allowance.Margin = new Thickness(0,0,5,0);
-            title.Children.Add(_percent); title.Children.Add(_allowance); group.Children.Add(title);
-            _bar = new Border { Background = Ink(112,222,179), CornerRadius = new CornerRadius(2), RenderTransform = _fill };
-            group.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(52,255,255,255)),
-                CornerRadius = new CornerRadius(2), Height = 4, Margin = new Thickness(0,4,0,2), Child = _bar });
+            var group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var dial = new Grid { Width=32, Height=32 };
+            dial.Children.Add(new Ellipse { Width=30, Height=30, StrokeThickness=2, Stroke=Ink(58,61,68) });
+            _gauge = new System.Windows.Shapes.Path { StrokeThickness=2, StrokeStartLineCap=PenLineCap.Round,
+                StrokeEndLineCap=PenLineCap.Round, Stretch=Stretch.None };
+            dial.Children.Add(_gauge);
+            _percent = Line(11.5,true);
+            dial.Children.Add(new Viewbox { Child=_percent, StretchDirection=StretchDirection.DownOnly, Width=24, Height=16 });
+            group.Children.Add(dial);
+            _allowance = Line(11.5,false);
+            _allowance.TextAlignment = TextAlignment.Left;
+            _allowance.LineHeight = 13;
+            _allowance.Margin = new Thickness(6,0,0,0);
+            group.Children.Add(_allowance);
             row.Children.Add(group);
-            var reset = new StackPanel { Margin = new Thickness(13,0,5,0), VerticalAlignment = VerticalAlignment.Center };
-            reset.Children.Add(_countdown = Line(11,false));
-            reset.Children.Add(_date = Line(12.5,true));
+
+            var reset = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            reset.Children.Add(_countdown = Line(13,true));
+            reset.Children.Add(_date = Line(11.5,false));
             Grid.SetColumn(reset,2); row.Children.Add(reset);
             var active = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            _dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(5,0,7,0), VerticalAlignment = VerticalAlignment.Center };
-            active.Children.Add(_dot); active.Children.Add(_active = Line(13,true));
-            Grid.SetColumn(active,4); row.Children.Add(active);
+            _dot = new Ellipse { Width = 5, Height = 5, Margin = new Thickness(0,0,5,0), VerticalAlignment = VerticalAlignment.Center };
+            active.Children.Add(_dot); active.Children.Add(_active = Line(12.5,true));
+            var fit = new Viewbox { Child = active, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                Margin = new Thickness(6,0,0,0), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(fit,4); row.Children.Add(fit);
             Children.Add(row);
-            Children.Add(new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(42,255,255,255)), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12), IsHitTestVisible = false });
-            SizeChanged += delegate { Clip = new RectangleGeometry(new Rect(0,0,ActualWidth,ActualHeight),12,12); };
+            Children.Add(new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(55,255,255,255)), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(Radius), IsHitTestVisible = false });
+            _outline = new Border { BorderThickness=new Thickness(1.25), CornerRadius=new CornerRadius(Radius),
+                Clip=_level, IsHitTestVisible=false };
+            Children.Add(_outline);
+            Clip = new RectangleGeometry(new Rect(0,0,StripWidth,StripHeight),Radius,Radius);
+        }
+
+        // Do not sample the old taskbar digits into the glass above them.
+        internal void CoverReadings(double width)
+        {
+            if (width <= 0) { Background = null; Frost.OpacityMask = null; return; }
+            Background = Ink(17,18,22);
+            var mask = new LinearGradientBrush { StartPoint = new Point(0,0), EndPoint = new Point(1,0) };
+            mask.GradientStops.Add(new GradientStop(Colors.Transparent,Math.Min(1,width/StripWidth)));
+            mask.GradientStops.Add(new GradientStop(Colors.White,Math.Min(1,(width+24)/StripWidth)));
+            mask.Freeze();
+            Frost.OpacityMask = mask;
+        }
+
+        // Same red, amber and green stops as quota_color in the native renderer.
+        private static Brush QuotaBrush(int percent)
+        {
+            int p = Math.Max(0,Math.Min(100,percent));
+            if (p < 50) return Ink((byte)(239+6*p/50),(byte)(68+90*p/50),(byte)(68-57*p/50.0));
+            p -= 50;
+            return Ink((byte)(245-211*p/50.0),(byte)(158+39*p/50),(byte)(11+83*p/50));
+        }
+
+        private void SetQuota(int left)
+        {
+            if (left == _lastPercent) return;
+            var brush = QuotaBrush(left);
+            _outline.BorderBrush = _gauge.Stroke = brush;
+            double remaining = Math.Max(0,Math.Min(100,left))/100.0;
+            // Keep the curved ends fixed, only move the horizontal cutoff.
+            var target = new Rect(0,0,StripWidth*remaining,StripHeight);
+            var from = _level.Rect;
+            _level.BeginAnimation(RectangleGeometry.RectProperty,null);
+            _level.Rect = target;
+            if (Animate && IsVisible && _lastPercent >= 0 && left >= 0)
+                _level.BeginAnimation(RectangleGeometry.RectProperty,new RectAnimation(from,target,TimeSpan.FromMilliseconds(270)) {
+                    EasingFunction=new CubicEase { EasingMode=EasingMode.EaseOut }, FillBehavior=FillBehavior.Stop
+                });
+            _lastPercent = left;
+            if (left <= 0) { _gauge.Data = null; return; }
+            if (left >= 100) { _gauge.Data = new EllipseGeometry(new Point(16,16),14,14); return; }
+            double a = Math.PI * remaining, dx = Math.Sin(a)*14, y = 16 + Math.Cos(a)*14;
+            var shape = new StreamGeometry();
+            using (var ctx = shape.Open()) {
+                ctx.BeginFigure(new Point(16+dx,y),false,false);
+                ctx.ArcTo(new Point(16-dx,y),new Size(14,14),0,remaining>.5,SweepDirection.Clockwise,true,false);
+            }
+            shape.Freeze(); _gauge.Data=shape;
+        }
+
+        internal static string Clock(long reset, long now)
+        {
+            long minutes = (Math.Max(0,reset-now)+59)/60;
+            return String.Format(CultureInfo.InvariantCulture,"{0:00}:{1:00}:{2:00}",minutes/1440,minutes/60%24,minutes%60);
         }
 
         internal void Refresh(int left, long reset, int count, int minutes, bool estimated, int threshold)
         {
-            _allowance.Text = minutes == 10080 ? "Weekly limit" : minutes == 300 ? "5-hour limit" : "Allowance";
-            _percent.Text = left < 0 ? "–" : (estimated ? "≈" : "") + left + "%";
+            _allowance.Text = (minutes == 10080 ? "Weekly" : minutes == 300 ? "5-hour" : "Usage") + "\nlimit";
+            _percent.Text = left < 0 ? "–" : left + "%";
             _percent.Foreground = left >= 0 && left < threshold ? Ink(255,123,128) : Brushes.White;
-            _fill.ScaleX = Math.Max(0,Math.Min(100,left))/100.0;
-            _bar.Background = left < threshold ? Ink(255,106,108) : left < 36 ? Ink(245,193,111) : Ink(112,222,179);
+            SetQuota(left);
             if (reset > 0 && reset < 253402300800L) {
-                var local = DateTimeOffset.FromUnixTimeSeconds(reset).ToLocalTime();
-                _countdown.Text = "Resets " + AgentPopover.Countdown(reset);
-                _date.Text = local.ToString("MMM d, HH:mm",CultureInfo.CurrentCulture);
+                _countdown.Text = Clock(reset,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                _date.Text = AgentPopover.ResetDate(reset);
             } else {
-                _countdown.Text = estimated ? "After reset" : "Reset date";
-                _date.Text = estimated ? "Estimated" : "Unavailable";
+                _countdown.Text = estimated ? "Estimated" : "Reset";
+                _date.Text = estimated ? "After reset" : "Unavailable";
             }
             _dot.Fill = count > 0 ? Ink(112,222,179) : Ink(148,151,160);
             _active.Text = count < 0 ? "– agents" : count == 1 ? "1 agent" : count + " agents";
@@ -121,12 +189,15 @@ namespace BetterMonitor
             };
         }
 
-        internal static Rectangle StripBounds(Rectangle item, Rectangle screen, Rectangle work, double scale)
+        internal static Rectangle StripBounds(Rectangle item, int stripLeft, Rectangle screen, Rectangle work, double scale)
         {
-            int w = Math.Min(screen.Width,(int)Math.Round(382*scale));
-            int h = Math.Min(screen.Height,(int)Math.Round(40*scale));
+            int w = Math.Min(screen.Width,(int)Math.Round(UsageStrip.StripWidth*scale));
+            int h = Math.Min(screen.Height,(int)Math.Round(UsageStrip.StripHeight*scale));
             int gap = Math.Max(2,(int)Math.Round(5*scale));
-            int x = item.Right + gap, y = item.Top + (item.Height-h)/2;
+            // The ring and the two readings normally share one item. Keep
+            // the ring visible and use the space occupied by the readings.
+            int x = stripLeft >= item.Left && stripLeft < item.Right ? stripLeft : item.Right + gap;
+            int y = item.Top + (item.Height-h)/2;
             if (x + w > screen.Right || (item.Left >= work.Right && item.Width < w)) {
                 x = Math.Max(screen.Left,screen.Right-w-gap);
                 int above = item.Top-h-gap;
@@ -135,7 +206,7 @@ namespace BetterMonitor
             return new Rectangle(x,Math.Max(screen.Top,Math.Min(y,screen.Bottom-h)),w,h);
         }
 
-        internal void Present(Rectangle item, Rectangle dot, uint dpi, Preferences p, bool glass, bool animate)
+        internal void Present(Rectangle item, Rectangle dot, uint dpi, Preferences p, bool glass, bool animate, int stripLeft = Int32.MinValue)
         {
             var display = System.Windows.Forms.Screen.FromRectangle(item);
             var screen = display.Bounds; var work = display.WorkingArea;
@@ -147,7 +218,7 @@ namespace BetterMonitor
                 var gap = (int)Math.Round(7*scale);
                 pos = PluginHost.ComputePopupBounds(item.Left,item.Top,item.Right,item.Bottom,work,w,h,gap);
                 if (!dot.IsEmpty && pos.IntersectsWith(dot)) pos = PluginHost.SideBounds(pos,dot,work,gap);
-            } else pos = StripBounds(item,screen,work,scale);
+            } else pos = StripBounds(item,stripLeft,screen,work,scale);
             if (pos == _position && Showing) return;
             bool resume = IsVisible && pos == _position;
             if (IsVisible && !resume) Hide();
@@ -161,7 +232,8 @@ namespace BetterMonitor
                 var bitmap = glass ? FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height) : null;
                 if (Hardware != null) Hardware.Backdrop(p,bitmap,animate);
                 else {
-                    Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,12);
+                    Usage.CoverReadings(pos.IntersectsWith(item) ? (item.Right-pos.Left)/scale : 0);
+                    Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,UsageStrip.Radius);
                     Usage.Frost.SetSnapshot(bitmap); Usage.Frost.Reveal(animate);
                 }
             }

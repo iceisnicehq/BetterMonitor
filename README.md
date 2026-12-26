@@ -39,7 +39,9 @@ Hover over a system reading for current network rates, daily traffic, CPU freque
 
 ![Hardware hover panel with illustrative readings](docs/images/hardware-popup.png)
 
-Under **Hardware**, choose whether to show network traffic, temperatures and usage bars. Turn off **Hardware popup** to restore TrafficMonitor’s own tooltip. The native tooltip is also available if fresh hardware data stops arriving. Taskbar clicks, double-click actions and system notifications remain under TrafficMonitor’s control.
+Under **Hardware**, choose whether to show network traffic, temperatures and usage bars. Taskbar clicks, double-click actions and system notifications remain under TrafficMonitor’s control.
+
+If the old white traffic tooltip appears behind the new panel, clear **TrafficMonitor → Options → Taskbar Window Settings → Show mouse tooltip**. This option is off in the portable preset. The main window has a separate tooltip setting. To return to the original tooltip, turn off **Hardware popup** in BetterMonitor and enable **Show mouse tooltip** in TrafficMonitor’s taskbar settings.
 
 ## Taskbar activity
 
@@ -174,7 +176,7 @@ With **Prepare chat on hover**, pausing over the expand arrow or the avatar insi
 
 ## Usage strip and full statistics
 
-Hover over the pet for a compact, click-through strip to its right on the taskbar. It shows remaining allowance, the reset date and countdown, and the active agent count. Moving away retracts it. Near the end of the taskbar, the strip moves just above the row to stay on screen.
+Hover over the pet for a compact, click-through strip. It opens just past the ring and covers the previous two readings. The percentage sits inside a small circular gauge. The colored part of the border shows how much allowance remains and recedes from right to left. The countdown reads **days:hours:minutes**. For example, **06:12:12** means 6 days, 12 hours and 12 minutes. Reset dates use English month abbreviations and local time. Moving away retracts the strip. Near the end of the taskbar, the strip moves just above the row if there is too little room to the right.
 
 ![Usage strip with sample allowance and agent count](docs/images/usage-strip.png)
 
@@ -211,7 +213,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 ```powershell
 .\build.ps1 -Test
 .\tools\test-dot.ps1
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.1/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

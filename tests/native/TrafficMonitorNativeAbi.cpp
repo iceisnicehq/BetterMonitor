@@ -215,6 +215,26 @@ bool hardware_visible() { return window_visible_with_title(kHardwareTitle); }
 bool options_visible() { return window_visible_with_title(kOptionsTitle); }
 bool native_tooltip_hidden() { return g_nativeTooltip && !IsWindowVisible(g_nativeTooltip); }
 bool native_tooltip_visible() { return g_nativeTooltip && IsWindowVisible(g_nativeTooltip); }
+// TrafficMonitor V1.86 relays pointer messages to its tooltip separately
+// from the plug-in click. Exercise that path on the test HWND only.
+void check_tooltip_after_click(HWND host) {
+    POINT pt{};
+    GetCursorPos(&pt);
+    MSG msg{};
+    msg.hwnd = host;
+    msg.pt = pt;
+    ScreenToClient(host, &pt);
+    msg.lParam = MAKELPARAM(pt.x, pt.y);
+    for (UINT event : {WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE}) {
+        msg.message = event;
+        msg.wParam = event == WM_LBUTTONDOWN ? MK_LBUTTON : 0;
+        msg.time = GetTickCount();
+        SendMessageW(g_nativeTooltip, TTM_RELAYEVENT, 0, reinterpret_cast<LPARAM>(&msg));
+    }
+    if (wait_until(native_tooltip_visible, 350))
+        fail(L"TrafficMonitor's tooltip reappeared after a taskbar button event.");
+}
+
 bool usage_hidden() { HWND hwnd = companion_window(kUsageTitle); return !hwnd || !IsWindowVisible(hwnd); }
 bool hardware_hidden() { HWND hwnd = companion_window(kHardwareTitle); return !hwnd || !IsWindowVisible(hwnd); }
 bool pointer_over_usage() {
@@ -238,7 +258,7 @@ bool window_has_expected_size(const wchar_t* title, int minWidthDip, int maxWidt
     return width >= MulDiv(minWidthDip, scale, 96) && width <= MulDiv(maxWidthDip, scale, 96) &&
         height >= MulDiv(minHeightDip, scale, 96) && height <= MulDiv(maxHeightDip, scale, 96);
 }
-bool usage_has_expected_size() { return window_has_expected_size(kUsageTitle, 360, 440, 34, 48); }
+bool usage_has_expected_size() { return window_has_expected_size(kUsageTitle, 244, 248, 34, 38); }
 bool hardware_has_expected_size() { return window_has_expected_size(kHardwareTitle, 330, 390, 290, 350); }
 
 BOOL CALLBACK dump_window(HWND hwnd, LPARAM) {
@@ -671,7 +691,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"The warmed helper did not open the usage strip on agent hover.");
     }
-    if (!usage_has_expected_size()) fail(L"The usage strip is outside its expected 370–430 x 38–42 DIP geometry.");
+    if (!usage_has_expected_size()) fail(L"The compact usage strip should measure 246 x 36 DIP.");
     HWND usage = companion_window(kUsageTitle);
     if (!usage || !(GetWindowLongPtrW(usage, GWL_EXSTYLE) & WS_EX_TRANSPARENT) ||
         !(GetWindowLongPtrW(usage, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
@@ -679,6 +699,14 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
     if (popup_visible()) fail(L"The full agent statistics window appeared during simple hover.");
     if (!native_tooltip_hidden()) fail(L"The native tooltip stayed visible while the agent usage strip was open.");
     if (pointer_over_usage()) fail(L"The usage strip intercepted the pointer during simple hover.");
+    check_tooltip_after_click(window);
+    RECT bar{};
+    POINT start{g_test.agentLeft,g_test.agentTop};
+    if (!GetWindowRect(usage,&bar) || !ClientToScreen(window,&start)) fail(L"Could not measure the agent and usage strip.");
+    if (bar.top <= start.y + 24 && bar.bottom > start.y + 24) {
+        if (bar.left <= start.x || bar.left >= start.x+g_test.agentWidth || bar.right < start.x+g_test.agentWidth)
+            fail(L"The usage strip should cover the readings and leave the pet visible.");
+    }
 
     move_to_neighbor(window);
     if (!wait_until(usage_hidden, 6000)) {
@@ -690,6 +718,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         if (!wait_until(hardware_visible, 6000) || !hardware_has_expected_size())
             fail(L"Hardware hover did not show the hardware card at its expected geometry.");
         if (!native_tooltip_hidden()) fail(L"The native tooltip was not suppressed by hardware hover.");
+        check_tooltip_after_click(window);
     } else {
         if (!hardware_hidden() || !wait_until(native_tooltip_visible, 2000))
             fail(L"With HardwareHover disabled, the native tooltip did not return over hardware readings.");

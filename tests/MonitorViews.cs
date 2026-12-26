@@ -135,20 +135,50 @@ internal static class MonitorViews
         var reduced=Layout(hardware);
         Assert(reduced.Height<measure.Height-100,"Hidden rows kept blank space. "+measure+" -> "+reduced);
         var strip=Element(app,"UsageStrip");
-        var due=DateTimeOffset.UtcNow.AddDays(3).AddHours(1);
-        Call(strip.GetType(),strip,"Refresh",83,due.ToUnixTimeSeconds(),4,10080,false,15);
+        // The taskbar uses English month abbreviations, with the local clock.
+        var before=System.Threading.Thread.CurrentThread.CurrentCulture;
+        System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.GetCultureInfo("ru-RU");
+        var due=new DateTimeOffset(new DateTime(2027,1,2,10,32,0,DateTimeKind.Local));
+        Call(strip.GetType(),strip,"Refresh",74,due.ToUnixTimeSeconds(),1,10080,false,15);
         var size=Layout(strip);
-        Assert(size.Width==382 && size.Height==40,"Strip size must fit the taskbar.");
-        Render(strip,folder,"usage-strip");
+        Assert(size.Width==246 && size.Height==36,"Unexpected compact strip size.");
+        var date=(System.Windows.Controls.TextBlock)Read(strip,"_date");
+        Assert(date.Text=="Jan 2, 10:32","Reset month or local time changed: "+date.Text);
+        Assert(((System.Windows.Controls.TextBlock)Read(strip,"_active")).Text=="1 agent","Singular count.");
+        Assert(((System.Windows.Controls.TextBlock)Read(strip,"_allowance")).Text=="Weekly\nlimit","Two-line window label.");
+        long span=6*86400L+12*3600+12*60;
+        Assert((string)Call(strip.GetType(),null,"Clock",100L+span,100L)=="06:12:12","Day/hour/minute order.");
+        Assert((string)Call(strip.GetType(),null,"Clock",160L,100L)=="00:00:01" &&
+               (string)Call(strip.GetType(),null,"Clock",90L,100L)=="00:00:00","Minute boundary or expired countdown.");
+        foreach (int percent in new[]{100,74,50,15,1,0,-1}) {
+            Call(strip.GetType(),strip,"Refresh",percent,due.ToUnixTimeSeconds(),12,10080,false,15);
+            var border=(System.Windows.Controls.Border)Read(strip,"_outline");
+            var gauge=(System.Windows.Shapes.Path)Read(strip,"_gauge");
+            var level=((RectangleGeometry)border.Clip).Rect;
+            Assert(Math.Abs(level.Width-size.Width*Math.Max(0,percent)/100d)<.001 && level.Left==0,"Border should drain horizontally.");
+            Assert(Object.ReferenceEquals(border.BorderBrush,gauge.Stroke),"Gauge and outline colors diverged.");
+            Assert((gauge.Data!=null)==(percent>0),"Empty allowance still renders a colored arc.");
+        }
+        Call(strip.GetType(),strip,"CoverReadings",42d);
+        Assert(strip is System.Windows.Controls.Grid && ((System.Windows.Controls.Grid)strip).Background!=null,
+            "The old readout must be covered under transparent glass.");
+        System.Threading.Thread.CurrentThread.CurrentCulture=before;
+        Call(strip.GetType(),strip,"Refresh",74,DateTimeOffset.UtcNow.AddDays(3).AddHours(1).ToUnixTimeSeconds(),1,10080,false,15);
+        Layout(strip); Render(strip,folder,"usage-strip");
         var hover=app.GetType("BetterMonitor.HoverWindow",true);
         var host=app.GetType("BetterMonitor.PluginHost",true);
         foreach(double scale in new[]{1d,1.25,1.5,2d}) {
             var screen=new RectI(-2000,-100,2000,1100);
             var work=new RectI(-2000,-100,2000,1050);
-            var item=new RectI(-1700,955,90,35);
-            var rect=(RectI)Call(hover,null,"StripBounds",item,screen,work,scale);
-            Assert(screen.Contains(rect) && rect.Left>item.Right && rect.Contains(rect.Left+4,970),"Rightward reveal on scaled screen.");
-            var edge=(RectI)Call(hover,null,"StripBounds",new RectI(-80,955,68,35),screen,work,scale);
+            int row=(int)Math.Round(32*scale);
+            var item=new RectI(-1700,1000-row-3,(int)Math.Round(77*scale),row);
+            int stripLeft=item.Left+(int)Math.Round(38*scale);
+            var rect=(RectI)Call(hover,null,"StripBounds",item,stripLeft,screen,work,scale);
+            Assert(screen.Contains(rect) && rect.Left==stripLeft && rect.Right>=item.Right &&
+                   rect.Top<=item.Top && rect.Bottom>=item.Bottom,"Strip should cover the numbers, leaving the pet visible.");
+            var legacy=(RectI)Call(hover,null,"StripBounds",item,Int32.MinValue,screen,work,scale);
+            Assert(legacy.Left>=item.Right,"Without ring geometry the pet must remain visible.");
+            var edge=(RectI)Call(hover,null,"StripBounds",new RectI(-80,955,68,35),-47,screen,work,scale);
             Assert(screen.Contains(edge) && edge.Bottom<=955,"Tray fallback must stay on-screen.");
             var dot=new RectI(-1620,387,414,540);
             var stats=(RectI)Call(host,null,"StatisticsBounds",dot,work,368,420,7);

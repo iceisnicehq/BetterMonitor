@@ -58,7 +58,7 @@ namespace BetterMonitor
             var page = taskbar.Body;
             _stripDemo = new UsageStrip { HorizontalAlignment = HorizontalAlignment.Center };
             _stripDemo.Refresh(-1,0,-1,0,false,_draft.LowQuotaPercent);
-            _stripDemo.Frost.Configure(false,0,0,12);
+            _stripDemo.Frost.Configure(false,0,0,UsageStrip.Radius);
             var display = new StackPanel();
             display.Children.Add(_stripDemo);
             var explanation = Label("Hover over your pet for usage. Click it to open Dot.",13,false);
@@ -82,7 +82,7 @@ namespace BetterMonitor
             _font = NumberRow(page,"\uE8D2","Font size","Set to 0 to use TrafficMonitor’s font.",_draft.PluginFontSizePt,24,"pt");
 
             page = NewSection("Hardware","\uE770","#A9D7FD").Body;
-            _hardwareHover = Switch(page,"\uE9D9","Hardware popup","Show live readings over the taskbar. Turn off to restore TrafficMonitor’s tooltip.",_draft.HardwareHover);
+            _hardwareHover = Switch(page,"\uE9D9","Hardware popup","Show live readings over the taskbar. The original tooltip has its own switch in TrafficMonitor.",_draft.HardwareHover);
             var hardware = new StackPanel { IsEnabled=_draft.HardwareHover };
             page.Children.Add(hardware);
             _hardwareTraffic = Switch(hardware,"\uE968","Network traffic","Show current speeds and today’s upload and download totals.",_draft.HardwareTraffic);

@@ -197,6 +197,7 @@ namespace BetterMonitor
             if (dpi == 0) dpi = 96;
             if (next == 1) {
                 if (_strip == null) _strip = new HoverWindow(false);
+                _strip.Usage.Animate = AnimationsEnabled;
                 if (!_strip.Showing) RefreshLimitsIfDue();
                 if (!_strip.Showing || _transitionClock.ElapsedMilliseconds >= _nextStripRefresh) {
                     _nextStripRefresh = _transitionClock.ElapsedMilliseconds + 500;
@@ -206,7 +207,9 @@ namespace BetterMonitor
                     _strip.Usage.Refresh(remaining,reset,ActiveCount(),minutes,estimated,_preferences.LowQuotaPercent);
                 }
                 var space = System.Drawing.Rectangle.FromLTRB(item.Left,item.Top,item.Right,item.Bottom);
-                _strip.Present(space,System.Drawing.Rectangle.Empty,dpi,_preferences,_glassEnabled,AnimationsEnabled);
+                var edge = new POINT { X = _access.ReadInt32(84), Y = client.Y };
+                int stripLeft = edge.X > 0 && ClientToScreen(host,ref edge) ? edge.X : Int32.MinValue;
+                _strip.Present(space,System.Drawing.Rectangle.Empty,dpi,_preferences,_glassEnabled,AnimationsEnabled,stripLeft);
             } else {
                 if (_hardware == null) _hardware = new HoverWindow(true);
                 var sample = HardwareSample.Read(_access,_hardware.Showing ? _hardware.Hardware.Sequence : 0);
@@ -479,11 +482,13 @@ namespace BetterMonitor
                         return true;
                     }, IntPtr.Zero);
                 }
-                if (_nativeTip != IntPtr.Zero && !_nativeTipSuppressed) {
-                    // Deactivate once to cover both a visible bubble and a delayed one.
-                    // This is scoped to the taskbar's own tooltip HWND and restored on exit.
-                    if (IsWindowVisible(_nativeTip)) SendTooltipMessage(_nativeTip, TTM_POP, IntPtr.Zero, IntPtr.Zero);
-                    _nativeTipSuppressed = SendTooltipMessage(_nativeTip, TTM_ACTIVATE, IntPtr.Zero, IntPtr.Zero);
+                if (_nativeTip != IntPtr.Zero) {
+                    // TrafficMonitor also relays button-down/up to its tooltip.
+                    // A click can reshow it after the initial hover suppression.
+                    bool visible = IsWindowVisible(_nativeTip);
+                    if (visible) SendTooltipMessage(_nativeTip, TTM_POP, IntPtr.Zero, IntPtr.Zero);
+                    if (visible || !_nativeTipSuppressed)
+                        _nativeTipSuppressed = SendTooltipMessage(_nativeTip, TTM_ACTIVATE, IntPtr.Zero, IntPtr.Zero);
                 }
             } else if (_nativeTip != IntPtr.Zero) {
                 if (_nativeTipSuppressed && IsWindow(_nativeTip)) SendTooltipMessage(_nativeTip, TTM_ACTIVATE, new IntPtr(1), IntPtr.Zero);

@@ -82,7 +82,7 @@ struct SharedState {
     volatile LONG petCenterX;         // 60, client coordinate of the painted ring
     LONG activeLeft, activeTop, activeRight, activeBottom; // 64..79
     volatile LONG activeStamp;         // 80
-    std::uint8_t reserved3[4];         // 84..87
+    volatile LONG stripLeft;          // 84, client x just before the two native readings
     volatile LONG64 clickWindow;      // 88, actual taskbar HWND for the click
     volatile LONG primaryRemaining;    // 96, -1 unknown
     volatile LONG activeCount;         // 100, -1 unknown
@@ -99,7 +99,7 @@ static_assert(offsetof(SharedState, shutdown) == 8 && offsetof(SharedState, opti
 static_assert(offsetof(SharedState, quotaLeft) == 32 && offsetof(SharedState, quotaStamp) == 48, "quota rect ABI changed");
 static_assert(offsetof(SharedState, activeLeft) == 64 && offsetof(SharedState, activeStamp) == 80, "active rect ABI changed");
 static_assert(offsetof(SharedState, lowQuotaPercent) == 52, "quota threshold ABI changed");
-static_assert(offsetof(SharedState, petCenterX) == 60 && offsetof(SharedState, clickWindow) == 88, "anchor ABI changed");
+static_assert(offsetof(SharedState, petCenterX) == 60 && offsetof(SharedState, stripLeft) == 84 && offsetof(SharedState, clickWindow) == 88, "anchor ABI changed");
 static_assert(offsetof(SharedState, panelState) == 56, "panel state ABI changed");
 static_assert(offsetof(SharedState, primaryRemaining) == 96 && offsetof(SharedState, animations) == 116, "companion settings ABI changed");
 
@@ -286,7 +286,7 @@ public:
         case TMI_DESCRIPTION: return L"Hardware readings, agent usage and ChatGPT Dot";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.15.0";
+        case TMI_VERSION: return L"0.15.1";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -936,8 +936,12 @@ void Plugin::draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode)
         const int diameter = cached_ring_diameter(dc, h, item.kind_ == ItemKind::Status ? 36 : 20);
         const int left = x + pad;
         const int ringCx = left + diameter / 2;
-        if (state_ && taskbarPaint_.load(std::memory_order_relaxed))
+        if (state_ && taskbarPaint_.load(std::memory_order_relaxed)) {
             InterlockedExchange(&state_->petCenterX, ringCx);
+            // Use most of the configured gap while covering both rows of text.
+            const int clearance = std::clamp(gap - dip_px(dc, 1), 0, dip_px(dc, 5));
+            InterlockedExchange(&state_->stripLeft, left + diameter + clearance);
+        }
         const int threshold = setting(52, 1, 99, 15);
         const int percent = remaining();
         const int knownPercent = percent < 0 ? -1 : std::clamp(percent, 0, 100);

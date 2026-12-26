@@ -354,12 +354,17 @@ namespace BetterMonitor
             if (minutes.Value >= 60 && minutes.Value % 60 == 0) return ((int)(minutes.Value / 60)).ToString(CultureInfo.InvariantCulture) + "-hour window";
             return Math.Round(minutes.Value).ToString("0", CultureInfo.InvariantCulture) + "-minute window";
         }
+        internal static string ResetDate(long unix)
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture);
+        }
+
         private static string ResetLabel(IDictionary<string, object> data)
         {
             if (data != null && Bool(data, "estimated_reset")) return "Estimated after reset · awaiting Codex";
             double? at = Num(data, "reset_at"); if (!at.HasValue) return "Reset time unavailable";
             if (at.Value <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return "Window reset due";
-            try { return "Resets " + DateTimeOffset.FromUnixTimeSeconds((long)at.Value).ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.CurrentCulture) + " (" + Countdown(at.Value) + ")"; }
+            try { return "Resets " + ResetDate((long)at.Value) + " (" + Countdown(at.Value) + ")"; }
             catch { return "Reset time unavailable"; }
         }
         internal static string Countdown(double unix)
