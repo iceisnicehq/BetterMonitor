@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.1'
+    [string]$OutputDirectory = 'dist/v0.15.2'
 )
 
 $ErrorActionPreference = 'Stop'

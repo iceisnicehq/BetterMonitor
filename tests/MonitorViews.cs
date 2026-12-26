@@ -45,22 +45,31 @@ internal static class MonitorViews
         var mode=app.GetType("BetterMonitor.PetLayer",true);
         var pet=new byte[64*64*4];
         for (int i=0;i<pet.Length;i+=4) pet[i+2]=pet[i+3]=255;
-        Call(type,strip,"SetLayout",170d,36d,new Rect(4,4,28,28));
         Call(type,strip,"Refresh",100,0L,1,false,false);
         var glow=(System.Windows.Shapes.Path)Read(strip,"_bloom");
         Assert(glow.Clip==null && ReferenceEquals(glow.Data,Read(strip,"_shape")),
                "The pulse must encompass the full pill even with low allowance.");
         foreach (var name in new[]{"Depth","RingInFront","FitInside","PetInFront"}) {
+            int room=name=="Depth" ? 3 : 0;
+            int height=36+room;
+            Call(type,strip,"SetLayout",170d,(double)height,new Rect(4,4+room,28,28),(double)room);
             Call(type,strip,"SetPet",pet,Enum.Parse(mode,name),100,4,false);
             Call(type,strip,"Morph",true,false,0);
             Layout(strip);
-            var shot = new RenderTargetBitmap(170,36,96,96,PixelFormats.Pbgra32);
-            shot.Render(strip); var rgb=new byte[170*36*4]; shot.CopyPixels(rgb,170*4,0);
+            var shot = new RenderTargetBitmap(170,height,96,96,PixelFormats.Pbgra32);
+            shot.Render(strip); var rgb=new byte[170*height*4]; shot.CopyPixels(rgb,170*4,0);
             Func<int,int,bool> red=(x,y)=>rgb[(170*y+x)*4+2]>220 && rgb[(170*y+x)*4+1]<30;
             Assert(red(18,18),name+" lost the center of the pet.");
             if (name=="Depth") {
-                Assert(red(18,1) && red(18,4),"Ears must cover the upper rim and be visible above it.");
-                Assert(!red(1,34) && !red(18,35) && red(18,32),"Shoulders must be inside and behind the lower rim.");
+                Assert(red(18,2) && red(18,4),"Ears must cover the upper rim and be visible above it.");
+                Assert(!red(1,height-2) && !red(18,height-1) && red(18,height-4),"Shoulders must be inside and behind the lower rim.");
+                // In the 32 px taskbar item, the percentage starts on row 3.
+                // With a 2 px margin and space for ears this is row 8 here.
+                Func<int,int> alpha=y=>rgb[(170*y+54)*4+3];
+                Assert(alpha(3)>120 && alpha(4)>40 && alpha(5)==0 && alpha(6)==0 && alpha(7)==0,
+                       "Depth rim must leave three clear pixels above the percentage.");
+                Assert(alpha(34)==0 && alpha(35)==0 && alpha(36)==0 && alpha(38)>120,
+                       "Depth rim must leave room below the activity line.");
             } else if (name=="RingInFront") Assert(!red(1,1) && !red(18,0),"Ring in front must clip the whole portrait.");
             else if (name=="FitInside") Assert(!red(18,6) && !red(4,18),"Fitted portrait must stay clear of both caps.");
             else Assert(red(1,1) && red(18,35),"Pet in front must retain both extremes.");
@@ -177,7 +186,7 @@ internal static class MonitorViews
         // With the built-in mark the pet and both native readings remain
         // visible through the transparent part of the capsule.
         var ring=new Rect(5,5,26,26);
-        Call(strip.GetType(),strip,"SetLayout",170d,36d,ring);
+        Call(strip.GetType(),strip,"SetLayout",170d,36d,ring,0d);
         Call(strip.GetType(),strip,"Refresh",74,due.ToUnixTimeSeconds(),1,false,false);
         var size=Layout(strip);
         Assert(size.Width==170 && size.Height==36,"Unexpected expanded capsule size.");
@@ -240,6 +249,11 @@ internal static class MonitorViews
             Assert(screen.Contains(rect) && rect.Contains(native) && rect.Left>=item.Left &&
                    rect.Right==item.Right+(int)Math.Round(94*scale) && rect.Top<=item.Top && rect.Bottom>=item.Bottom,
                    "The capsule must start at the pet and append only reset details.");
+            var depth=(RectI)Call(hover,null,"WithPetHeadroom",rect,screen.Top,scale);
+            Assert(depth.Bottom==rect.Bottom && depth.Left==rect.Left && depth.Right==rect.Right &&
+                   rect.Top-depth.Top==(int)Math.Round(3*scale),"Pet headroom must extend only the top of the window.");
+            var top=(RectI)Call(hover,null,"WithPetHeadroom",rect,rect.Top-1,scale);
+            Assert(top.Top==rect.Top-1 && top.Bottom==rect.Bottom,"Headroom must respect the top screen edge.");
             var legacy=(RectI)Call(hover,null,"StripBounds",item,RectI.Empty,screen,work,scale);
             Assert(legacy.Left>=item.Right,"Without ring geometry the original item must remain visible.");
             var edge=(RectI)Call(hover,null,"StripBounds",new RectI(-80,955,68,35),new RectI(-77,958,28,28),screen,work,scale);

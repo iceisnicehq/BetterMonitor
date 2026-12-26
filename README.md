@@ -215,7 +215,7 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 ```powershell
 .\build.ps1 -Test
 .\tools\test-dot.ps1
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.1/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.1/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.2/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.2/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

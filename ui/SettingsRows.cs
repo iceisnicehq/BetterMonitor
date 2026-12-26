@@ -22,10 +22,12 @@ namespace BetterMonitor
         private readonly System.Windows.Documents.Run _agents = new System.Windows.Documents.Run();
         private readonly UsageStrip _strip = new UsageStrip();
         private byte[] _lastPet;
+        private readonly Border _background = new Border { Background=new SolidColorBrush(Color.FromRgb(8,9,12)),
+            CornerRadius=new CornerRadius(UsageStrip.MinimumHeight/2) };
         public TaskbarPreview()
         {
             Width=76+UsageStrip.Tail; Height=UsageStrip.MinimumHeight;
-            Children.Add(new Border { Background=new SolidColorBrush(Color.FromRgb(8,9,12)), CornerRadius=new CornerRadius(Height/2) });
+            Children.Add(_background);
             Children.Add(_pet);
             _readings.Foreground=Brushes.White;
             _readings.Inlines.Add(_percent); _readings.Inlines.Add(new System.Windows.Documents.LineBreak());
@@ -39,9 +41,13 @@ namespace BetterMonitor
         internal void Refresh(int left,long reset,int agents,bool estimated,bool motion,int threshold,bool ring,ImageSource fallback,byte[] pixels,
                               PetLayer layout,int opacity,int gap)
         {
-            if (_strip.Attached!=ring) {
+            int extra=ring && pixels!=null && layout==PetLayer.Depth ? UsageStrip.DepthHeadroom : 0;
+            if (_strip.Attached!=ring || Height!=UsageStrip.MinimumHeight+extra) {
+                Height=UsageStrip.MinimumHeight+extra;
+                _background.Margin=new Thickness(0,extra,0,0);
+                _readings.Margin=new Thickness(39,extra,0,0);
                 _strip.HorizontalAlignment=HorizontalAlignment.Right;
-                _strip.SetLayout(ring ? Width : UsageStrip.Tail,Height,ring ? new Rect(4,4,28,28) : Rect.Empty);
+                _strip.SetLayout(ring ? Width : UsageStrip.Tail,Height,ring ? new Rect(4,4+extra,28,28) : Rect.Empty,extra);
             }
             _strip.SetPet(ring ? pixels : null,layout,opacity,gap,false);
             if (_strip.HasPet) _pet.Source=null;

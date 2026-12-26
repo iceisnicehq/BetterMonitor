@@ -19,7 +19,7 @@ namespace BetterMonitor
     // moving stroke and both layers of the current pet share one geometry.
     internal sealed class UsageStrip : Grid
     {
-        internal const int Tail = 94, MinimumHeight = 36;
+        internal const int Tail = 94, MinimumHeight = 36, DepthHeadroom = 3;
         private const double Stroke = 1.5;
         private readonly TextBlock _date, _countdown;
         private readonly Border _divider;
@@ -72,7 +72,8 @@ namespace BetterMonitor
             _divider = new Border { Width=1, HorizontalAlignment=HorizontalAlignment.Left,
                 Background=new SolidColorBrush(Color.FromArgb(52,255,255,255)), Margin=new Thickness(1,7,0,7) };
             _tail.Children.Add(_divider);
-            var reset = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin=new Thickness(2,0,6,0) };
+            // Align the visible Segoe UI digits with the two native rows.
+            var reset = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin=new Thickness(2,0,6,4) };
             reset.Children.Add(_countdown = Line(13,true));
             reset.Children.Add(_date = Line(11.5,false));
             _tail.Children.Add(reset);
@@ -90,10 +91,13 @@ namespace BetterMonitor
             SetLayout(Tail,MinimumHeight,Rect.Empty);
         }
 
-        internal void SetLayout(double width, double height, Rect ring)
+        internal void SetLayout(double width, double height, Rect ring, double headroom = 0)
         {
             Width=width; Height=height; _layoutChanged=true;
-            _expanded = new Rect(Stroke/2,Stroke/2,width-Stroke,height-Stroke);
+            // The extra pixels are above the capsule. Its visible body stays
+            // centered on the two native readings, even in Depth mode.
+            _expanded = new Rect(Stroke/2,Stroke/2+headroom,width-Stroke,height-Stroke-headroom);
+            _tail.Margin = new Thickness(0,headroom,0,0);
             Attached = !ring.IsEmpty;
             _closed = Attached ? ring : new Rect(Stroke/2,Stroke/2,height-Stroke,height-Stroke);
             if (Attached) _closed.Inflate(-Stroke/2,-Stroke/2);
@@ -125,7 +129,10 @@ namespace BetterMonitor
                 double native=(_closed.Width+Stroke)/.91;
                 bool fit = layout==PetLayer.FitInside;
                 if (fit) native *= .536;
-                double size=fit ? native : Math.Min(Math.Min(Height,2*cx),Math.Min(native*1.22,native+2*gap));
+                // Let the portrait fill the extra space for ears without
+                // stretching it or growing into the native percentage.
+                double extra=Height-(_expanded.Height+Stroke);
+                double size=fit ? native : Math.Min(Math.Min(Height,2*cx+extra),Math.Min(native*1.22+extra,native+2*gap));
                 _petStart=new Rect(cx-native/2,cy-native/2,native,native);
                 _petEnd=new Rect(cx-size/2,(Height-size)/2,size,size);
                 _portrait.BeginAnimation(TileBrush.ViewportProperty,null);
@@ -136,11 +143,6 @@ namespace BetterMonitor
                 _backPet.Clip = new RectangleGeometry(new Rect(0,split,Width,Height-split));
                 _frontPet.Visibility=_backPet.Visibility=available ? Visibility.Visible : Visibility.Collapsed;
                 _call.Margin=new Thickness(cx+size*.34-2.5,Height/2-size*.34-2.5,0,0);
-                // Leave a few pixels above the expanded top edge for ears.
-                double top=depth ? Math.Min(3.2,Math.Max(0,(Height-29)/2)) : 0;
-                _expanded=new Rect(Stroke/2,Stroke/2+top,Width-Stroke,Height-Stroke-top);
-                _tail.Margin=new Thickness(0,top,0,0);
-                if (!_shape.HasAnimatedProperties) { _shape.Rect=_expanded; _shape.RadiusX=_expanded.Height/2; }
             }
             _call.Visibility=available && calling ? Visibility.Visible : Visibility.Collapsed;
             _ink.Opacity=available ? Math.Max(.1,Math.Min(1,opacity/100d)) : 1;
@@ -321,19 +323,33 @@ namespace BetterMonitor
             return new Rectangle(x,Math.Max(screen.Top,Math.Min(y,screen.Bottom-h)),w,h);
         }
 
+        internal static Rectangle WithPetHeadroom(Rectangle body, int screenTop, double scale)
+        {
+            int room = Math.Min(body.Top-screenTop,(int)Math.Round(UsageStrip.DepthHeadroom*scale));
+            return Rectangle.FromLTRB(body.Left,body.Top-Math.Max(0,room),body.Right,body.Bottom);
+        }
+
         internal void Present(Rectangle item, Rectangle dot, uint dpi, Preferences p, bool glass, bool animate, Rectangle ring = default(Rectangle), byte[] pixels = null, bool calling = false)
         {
             var display = System.Windows.Forms.Screen.FromRectangle(item);
             var screen = display.Bounds; var work = display.WorkingArea;
             double scale = Math.Max(.75,dpi/96.0);
             Rectangle pos;
+            double headroom = 0;
             if (Hardware != null) {
                 Hardware.Measure(new Size(356,Double.PositiveInfinity));
                 int w = (int)Math.Round(356*scale), h = (int)Math.Ceiling(Hardware.DesiredSize.Height*scale);
                 var gap = (int)Math.Round(7*scale);
                 pos = PluginHost.ComputePopupBounds(item.Left,item.Top,item.Right,item.Bottom,work,w,h,gap);
                 if (!dot.IsEmpty && pos.IntersectsWith(dot)) pos = PluginHost.SideBounds(pos,dot,work,gap);
-            } else pos = StripBounds(item,ring,screen,work,scale);
+            } else {
+                pos = StripBounds(item,ring,screen,work,scale);
+                if (p.PetLayout == PetLayer.Depth && pixels != null && !ring.IsEmpty && pos.Contains(ring)) {
+                    var body = pos;
+                    pos = WithPetHeadroom(body,screen.Top,scale);
+                    headroom = (body.Top-pos.Top)/scale;
+                }
+            }
             bool same = pos == _position && ring == _ring;
             if (same && Showing) {
                 if (Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
@@ -354,9 +370,9 @@ namespace BetterMonitor
                     Rect local = !ring.IsEmpty && pos.Contains(ring) && pos.IntersectsWith(item)
                         ? new Rect((ring.Left-pos.Left)/scale,(ring.Top-pos.Top)/scale,ring.Width/scale,ring.Height/scale)
                         : Rect.Empty;
-                    Usage.SetLayout(Width,Height,local);
+                    Usage.SetLayout(Width,Height,local,headroom);
                     Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
-                    Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,Height/2);
+                    Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,(Height-headroom)/2);
                     Usage.Frost.SetSnapshot(bitmap); Usage.Frost.Reveal(animate);
                 }
             }
