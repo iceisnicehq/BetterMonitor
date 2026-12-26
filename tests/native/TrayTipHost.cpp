@@ -54,6 +54,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 37;
     }
     if (msg == callback && lp == WM_LBUTTONDOWN) { ++clicks; return 42; }
+    if (msg == callback && lp == WM_RBUTTONUP) { ++clicks; return 43; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 }
@@ -93,19 +94,21 @@ int wmain() {
     SendMessageW(owner,callback,83,WM_MOUSEMOVE);
     assert(lastId==83 && modifications==2);
     assert(SendMessageW(owner,callback,83,WM_LBUTTONDOWN)==42 && clicks==1 && modifications==2);
+    assert(SendMessageW(owner,callback,83,WM_RBUTTONUP)==43 && clicks==2 && modifications==2);
     values[ITrafficMonitor::MI_GPU_TEMP]=45.8;
     tray.sample(values); tick();
     assert(actual.find(L"GPU 13% \u00B7 45\u00B0C")!=std::wstring::npos && modifications==3);
     state.enabled=0; tick();
+    // A shell-recreated icon can report a different ID during opt-out.
+    SendMessageW(owner,callback,101,WM_MOUSEMOVE);
     assert(actual==L"Original tooltip" && modifications==3);
     state.enabled=1;
     accept=false; tick();
     assert(!state.accepted && state.sequence==8 && modifications==4);
     accept=true; tick();
-    assert(state.accepted && modifications==5);
+    assert(state.accepted && modifications==5 && lastId==101);
     assert(DestroyWindow(owner));
     assert(UnregisterClassW(cls.lpszClassName,cls.hInstance));
     puts("Tray tooltip refresh, ownership, icon discovery, unchanged clicks, opt-out and recovery passed.");
     return 0;
 }
-
