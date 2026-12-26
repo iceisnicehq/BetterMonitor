@@ -51,8 +51,8 @@ namespace BetterMonitor
                 panel.Children.Add(_caption);
                 _list = new ListBox {
                     SelectionMode = SelectionMode.Extended, MaxHeight = 104,
-                    Background = BrushOf("#2C2B27"), Foreground = BrushOf("#F4F1E9"),
-                    BorderBrush = BrushOf("#555249"), Margin = new Thickness(0, 0, 0, 5)
+                    Background = BrushOf("#202124"), Foreground = BrushOf("#F5F5F5"),
+                    BorderBrush = BrushOf("#505053"), Margin = new Thickness(0, 0, 0, 5)
                 };
                 AutomationProperties.SetName(_list, state + " additional GIFs");
                 AutomationProperties.SetHelpText(_list, "Select GIFs to remove. Use Control or Shift to select more than one.");
@@ -68,11 +68,14 @@ namespace BetterMonitor
                 _status.Visibility = Visibility.Collapsed;
                 _status.Margin = new Thickness(0, 4, 0, 0);
                 panel.Children.Add(_status);
-                _shuffle = new CheckBox {
-                    Content = "Shuffle " + state.ToLowerInvariant() + " GIFs", IsChecked = shuffle,
-                    Foreground = owner.Foreground, Margin = new Thickness(0, 5, 0, 0)
-                };
-                panel.Children.Add(_shuffle);
+                string title = "Shuffle " + state.ToLowerInvariant() + " GIFs";
+                _shuffle = new CheckBox { Style=(Style)owner.FindResource("SettingSwitch"), IsChecked=shuffle };
+                AutomationProperties.SetName(_shuffle,title); owner.AnimateSwitch(_shuffle);
+                var shuffleRow = new DockPanel { Margin=new Thickness(0,4,0,0) };
+                DockPanel.SetDock(_shuffle,Dock.Right); shuffleRow.Children.Add(_shuffle);
+                var label = Label(title,14,false); label.Foreground=owner.Foreground;
+                label.Margin=new Thickness(0); label.VerticalAlignment=VerticalAlignment.Center;
+                shuffleRow.Children.Add(label); panel.Children.Add(shuffleRow);
                 _add.Click += delegate { Add(state); };
                 _remove.Click += delegate { Remove(); };
                 _clear.Click += delegate {
@@ -90,7 +93,7 @@ namespace BetterMonitor
                 button.Padding = new Thickness(8, 4, 8, 4);
                 button.Margin = new Thickness(0, 0, 5, 0);
                 button.IsEnabledChanged += delegate {
-                    button.Foreground = BrushOf(button.IsEnabled ? "#F4F1E9" : "#686861");
+                    button.Foreground = BrushOf(button.IsEnabled ? "#F5F5F5" : "#8F8F93");
                     button.Opacity = button.IsEnabled ? 1 : 0.65;
                 };
                 AutomationProperties.SetName(button, name);
@@ -157,8 +160,9 @@ namespace BetterMonitor
                 }
                 _list.Visibility = _paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 int count = _paths.Count + (String.IsNullOrWhiteSpace(_primary.Text) ? 0 : 1);
-                _caption.Text = "Additional GIFs · " + count + " of " + MaxIconsPerState + " total";
+                _caption.Text = count == 0 ? "Add up to 12 GIFs to a playlist." : "Playlist   ·   " + count + " of " + MaxIconsPerState;
                 _add.IsEnabled = count < MaxIconsPerState;
+                _remove.Visibility = _clear.Visibility = _paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 _remove.IsEnabled = false;
                 _clear.IsEnabled = _paths.Count > 0;
                 _shuffle.IsEnabled = _paths.Count > 0;

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.14.0'
+    [string]$OutputDirectory = 'dist/v0.15.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,10 +30,13 @@ try {
         'System.IO.Compression.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll',
         'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll'
     )
+    $applicationIcon = Join-Path $out 'BetterMonitor.ico'
+    & (Join-Path $PSScriptRoot 'tools/build-icon.ps1') -Destination $applicationIcon
     $ui = Join-Path $out 'BetterMonitor.exe'
     $argsCsc = @(
         '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/utf8output',
-        '/codepage:65001', '/win32manifest:ui/app.manifest',
+        '/codepage:65001', '/win32manifest:ui/app.manifest', "/win32icon:$applicationIcon",
+        '/resource:assets/BetterMonitor.xaml,BetterMonitor.Brand.xaml',
         '/resource:assets/openai.svg,BetterMonitor.OpenAi.svg',
         '/resource:assets/codex.svg,BetterMonitor.Codex.svg', "/out:$ui"
     )
@@ -43,6 +46,7 @@ try {
         "/reference:$(Join-Path $out 'Microsoft.Web.WebView2.Wpf.dll')"
     )
     $argsCsc += '/resource:ui/DotSurface.js,BetterMonitor.DotSurface.js'
+    $argsCsc += '/resource:ui/SettingsControls.xaml,BetterMonitor.SettingsControls.xaml'
     $argsCsc += Get-ChildItem -LiteralPath 'ui' -Filter '*.cs' | ForEach-Object { $_.FullName }
     & (Join-Path $framework 'csc.exe') @argsCsc
     if ($LASTEXITCODE) { throw 'Windows UI build failed.' }
@@ -76,6 +80,11 @@ try {
         if ($LASTEXITCODE) { throw 'Dot appearance test build failed.' }
         & $appearanceCheck
         if ($LASTEXITCODE) { throw 'Dot appearance test failed.' }
+        $views = Join-Path $out 'MonitorViews.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$views" @wpfReferences tests\MonitorViews.cs
+        if ($LASTEXITCODE) { throw 'Monitor surface test build failed.' }
+        & $views $ui
+        if ($LASTEXITCODE) { throw 'Monitor surface tests failed.' }
     }
 
     Copy-Item -LiteralPath "target/$target/release/bettermonitor-engine.exe" -Destination (Join-Path $out 'bettermonitor-engine.exe') -Force
@@ -106,7 +115,7 @@ try {
         Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt' -Destination $package
         $imageDirectory = Join-Path $package 'docs/images'
         [void][IO.Directory]::CreateDirectory($imageDirectory)
-        Copy-Item -LiteralPath 'docs/images/codex-popup.png' -Destination $imageDirectory
+        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png' -Destination $imageDirectory
 
         Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force
     } finally {

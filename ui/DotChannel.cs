@@ -18,7 +18,9 @@ namespace BetterMonitor
     {
         internal const int Header = 0x444F5401;
         internal const int CenterOffset = 64 + 64 * 64 * 4;
-        internal const int RequestBytes = CenterOffset + 4;
+        internal const int StatsOffset = CenterOffset + 4;
+        internal const int ActiveOffset = StatsOffset + 24;
+        internal const int RequestBytes = ActiveOffset + 16;
         internal const int ReplyBytes = 64;
         internal static string Name(string token) { return @"Local\BetterMonitor.Dot." + token; }
         internal static bool Elevated()
@@ -112,6 +114,15 @@ namespace BetterMonitor
             } catch (Exception ex) { Fail(ex); }
         }
 
+        internal void SetStatisticsBounds(Rectangle bounds) { SendArea(DotProtocol.StatsOffset,bounds); }
+        internal void SetActiveArea(Rectangle bounds) { SendArea(DotProtocol.ActiveOffset,bounds); }
+        private void SendArea(int at, Rectangle bounds)
+        {
+            if (_out == null) return;
+            _out.Write(at,bounds.Left); _out.Write(at+4,bounds.Top);
+            _out.Write(at+8,bounds.Width); _out.Write(at+12,bounds.Height);
+        }
+
         private void Publish(Preferences prefs, MemoryMappedViewAccessor source)
         {
             _out.Write(4, ++_sequence);
@@ -121,6 +132,8 @@ namespace BetterMonitor
             _out.Write(44, prefs.DotUseAvatar ? 1 : 0);
             _out.Write(48, prefs.DotExpanded ? 1 : 0);
             _out.Write(60, prefs.DotReplyPreview ? 1 : 0);
+            _out.Write(DotProtocol.StatsOffset+16,prefs.DotWarmOnHover ? 1 : 0);
+            _out.Write(DotProtocol.StatsOffset+20,prefs.DotKeepReadySeconds);
             if (!_needsFrame || source == null || source.Capacity < IconPublisher.MapSize) return;
             int id = source.ReadInt32(124);
             if ((id & 1) != 0 || id == _imageId) return;
@@ -231,6 +244,12 @@ namespace BetterMonitor
             }
             _panel.Configure(_in.ReadInt32(32) != 0, _in.ReadInt32(36), _in.ReadInt32(40), _in.ReadInt32(44) != 0);
             _panel.PreviewReplies = _in.ReadInt32(60) != 0;
+            int stats = DotProtocol.StatsOffset;
+            _panel.StatisticsArea = new Rectangle(_in.ReadInt32(stats),_in.ReadInt32(stats+4),_in.ReadInt32(stats+8),_in.ReadInt32(stats+12));
+            int active = DotProtocol.ActiveOffset;
+            _panel.ActiveArea = new Rectangle(_in.ReadInt32(active),_in.ReadInt32(active+4),_in.ReadInt32(active+8),_in.ReadInt32(active+12));
+            _panel.WarmOnHover = _in.ReadInt32(stats+16) != 0;
+            _panel.KeepReadySeconds = Math.Max(5,Math.Min(300,_in.ReadInt32(stats+20)));
             int request = _in.ReadInt32(8);
             int image = _in.ReadInt32(52);
             if (image != _iconId && (image & 1) == 0 && (_panel.NeedsFrame || request != _handled)) {
@@ -239,7 +258,7 @@ namespace BetterMonitor
                 Thread.MemoryBarrier();
                 if (image == _in.ReadInt32(52)) {
                     _iconId = image;
-                    _panel.SetLocalImage(custom ? IconSource.Bitmap(_pixels) : null);
+                    _panel.SetLocalPixels(custom ? _pixels : null);
                 }
             }
             if (request != _handled) {

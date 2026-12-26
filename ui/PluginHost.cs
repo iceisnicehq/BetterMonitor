@@ -1,4 +1,4 @@
-﻿// Host for the native TrafficMonitor taskbar items. It never creates the standalone strip or a permanent tray icon.
+// Host for the native TrafficMonitor taskbar items. It never creates the standalone strip or a permanent tray icon.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -32,8 +32,10 @@ namespace BetterMonitor
         private readonly AgentPopover _popover;
         private readonly Window _popup;
         private readonly DispatcherTimer _poll;
-        private readonly DispatcherTimer _hover;
-        private readonly DispatcherTimer _leave;
+        private HoverWindow _strip, _hardware;
+        private int _hoverKind;
+        private long _hoverSince, _nextStripRefresh;
+        private bool _ignorePet;
         private readonly Stopwatch _transitionClock = new Stopwatch();
         private Process _engine;
         private Preferences _preferences;
@@ -43,7 +45,7 @@ namespace BetterMonitor
         private bool _shortcutSet, _wasPinned;
         private System.Drawing.Rectangle _lastDotBounds;
         private readonly QuotaAlerts _quotaAlerts = new QuotaAlerts();
-        private bool _disposed, _pointerPopup, _pointerItem, _shown;
+        private bool _disposed, _pointerItem, _shown;
         private bool _transitioning;
         private bool _renderSubscribed;
         private double _motion;
@@ -66,9 +68,10 @@ namespace BetterMonitor
             _mapping = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.ReadWrite);
             _access = _mapping.CreateViewAccessor(0, MapSize, MemoryMappedFileAccess.ReadWrite);
             if (_access.ReadInt32(0) != Magic || _access.ReadInt32(4) != pid) throw new InvalidDataException("Invalid TrafficMonitor companion mapping.");
-            if (_access.ReadInt32(28) == IconPublisher.MapSize) {
+            int mapBytes = _access.ReadInt32(28);
+            if (mapBytes == IconPublisher.MapSize || mapBytes == HardwareSample.MapBytes) {
                 _access.Dispose();
-                _access = _mapping.CreateViewAccessor(0, IconPublisher.MapSize, MemoryMappedFileAccess.ReadWrite);
+                _access = _mapping.CreateViewAccessor(0, mapBytes, MemoryMappedFileAccess.ReadWrite);
                 _icons = new IconPublisher(_access);
             }
             // A first click can start this helper. Resume after the last request
@@ -81,15 +84,9 @@ namespace BetterMonitor
                 AllowsTransparency = true, Background = Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, ShowActivated = false,
                 Topmost = true, Focusable = false, IsHitTestVisible = true };
             _popup.SourceInitialized += OnPopupInitialized;
-            _popup.MouseEnter += delegate { _pointerPopup = true; _leave.Stop(); if (_shown && _motionTo == 0) ShowPopup(false); };
-            _popup.MouseLeave += delegate { _pointerPopup = false; ScheduleLeave(); };
             _popup.Closed += delegate { if (!_disposed) Dispose(); };
             _poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
             _poll.Tick += Poll;
-            _hover = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(Math.Max(1, _preferences.HoverDelayMs)) };
-            _hover.Tick += delegate { _hover.Stop(); if (_pointerItem && !_disposed) ShowPopup(false); };
-            _leave = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(220) };
-            _leave.Tick += delegate { _leave.Stop(); if (!_pointerPopup && !_pointerItem && !_dot.Usage) HidePopup(); };
             _app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
             _dot.LaunchFailed += delegate {
@@ -97,7 +94,7 @@ namespace BetterMonitor
                     if (!_disposed) MessageBox.Show("The Dot panel could not start. Check that Explorer is running and that the full plugin package is installed.", "BetterMonitor");
                 }));
             };
-            SetShortcut();
+            SetShortcut(); ConfigureNativeGlass();
             ApplyConfig(); StartEngine(); _poll.Start();
         }
 
@@ -122,11 +119,12 @@ namespace BetterMonitor
                 uint settings = ReadUInt32(12), clicks = ReadUInt32(16);
                 if (settings != _settingsCounter) { ShowOptionsDialog(); _settingsCounter = settings; _access.Write(20, settings); }
                 WriteConfig();
+                UpdateOptionsPreview();
                 _dot.Poll(_preferences, _access);
                 _access.Write(56, (_dot.Open ? 1 : 0) | (_dot.Calling ? 2 : 0));
                 if (_lastDotBounds != _dot.Bounds) {
                     _lastDotBounds = _dot.Bounds;
-                    if (_shown && _popup.IsVisible && _motionTo == 1) {
+                    if (_dot.Usage && _shown && _popup.IsVisible && _motionTo == 1) {
                         var oldBounds = _popupBounds;
                         PositionPopup();
                         if (_popupBounds != oldBounds) {
@@ -140,21 +138,23 @@ namespace BetterMonitor
                 if (_dot.Usage != _wasPinned) {
                     _wasPinned = _dot.Usage;
                     if (_wasPinned) ShowPopup(false);
-                    else if (!_pointerPopup && !_pointerItem) ScheduleLeave();
+                    else HidePopup();
                 }
                 PopupRect first, second;
                 bool hasFirst = ReadRect(32, 48, out first), hasSecond = ReadRect(64, 80, out second);
                 bool shellTaskbarHit = false; IntPtr shellRoot = IntPtr.Zero;
-                IntPtr cursorHost = (hasFirst || hasSecond) ? FindTaskbarHost(out shellTaskbarHit, out shellRoot) : IntPtr.Zero;
-                if (!hasFirst && !hasSecond) { shellTaskbarHit = false; shellRoot = IntPtr.Zero; }
+                bool probe = hasFirst || hasSecond || (_preferences.HardwareHover && _access.Capacity >= HardwareSample.MapBytes);
+                IntPtr cursorHost = probe ? FindTaskbarHost(out shellTaskbarHit, out shellRoot) : IntPtr.Zero;
                 if (cursorHost == IntPtr.Zero && shellTaskbarHit) cursorHost = FindTaskbarHostChild(shellRoot);
                 IntPtr hostWindow = cursorHost;
                 if (hostWindow != IntPtr.Zero) _taskbarWindow = hostWindow;
                 // The window remains the anchor while the pointer crosses the gap
                 // or reads the popup. Hit-testing below still requires a host hit.
                 else if (_taskbarWindow != IntPtr.Zero && IsValidTaskbar(_taskbarWindow)) hostWindow = _taskbarWindow;
-                else if (_taskbarWindow != IntPtr.Zero) { _taskbarWindow = IntPtr.Zero; HidePopup(); }
+                else if (_taskbarWindow != IntPtr.Zero) { _taskbarWindow = IntPtr.Zero; HideHover(); }
                 PopupRect screenFirst = ToScreen(first, hasFirst ? hostWindow : IntPtr.Zero), screenSecond = ToScreen(second, hasSecond ? hostWindow : IntPtr.Zero);
+                if (_dot.Open && hasSecond) _dot.SetActiveArea(System.Drawing.Rectangle.FromLTRB(
+                    screenSecond.Left,screenSecond.Top,screenSecond.Right,screenSecond.Bottom));
                 POINT cursor; GetCursorPos(out cursor); POINT clientCursor = cursor;
                 bool overHost = (cursorHost != IntPtr.Zero || shellTaskbarHit) && hostWindow != IntPtr.Zero && IsValidTaskbar(hostWindow) && ScreenToClient(hostWindow, ref clientCursor);
                 _pointerItem = overHost && ((hasFirst && first.Contains(clientCursor.X, clientCursor.Y) && screenFirst.Contains(cursor.X, cursor.Y)) ||
@@ -162,14 +162,8 @@ namespace BetterMonitor
                 if (_pointerItem) {
                     _anchor = screenFirst.Contains(cursor.X, cursor.Y) ? screenFirst : screenSecond;
                     _anchorDpi = GetDpiForWindow(hostWindow); if (_anchorDpi == 0) _anchorDpi = 96;
-                    _leave.Stop(); SuppressNativeTooltip(hostWindow, true);
-                    if (_shown && _motionTo < 1) ShowPopup(false);
-                    else if (!_shown && !_hover.IsEnabled) _hover.Start();
-                } else {
-                    SuppressNativeTooltip(hostWindow, false, overHost);
-                    _hover.Stop();
-                    if (!_pointerPopup && _shown && !_dot.Usage) ScheduleLeave();
                 }
+                RouteHover(hostWindow,overHost,clientCursor,_anchor);
                 if (clicks != _clickCounter) {
                     // The host already hit-tested the click. The pointer can have
                     // left the taskbar by the time this polling tick runs.
@@ -185,9 +179,56 @@ namespace BetterMonitor
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion stopped: " + ex.Message); Dispose(); _app.Shutdown(); }
         }
 
+        private void RouteHover(IntPtr host, bool onHost, POINT client, PopupRect item)
+        {
+            RECT full = new RECT();
+            bool hardware = !_pointerItem && onHost && _preferences.HardwareHover &&
+                HardwareSample.Fresh(_access,GetTickCount()) && GetClientRect(host,out full) &&
+                client.X >= full.Left && client.X < full.Right && client.Y >= full.Top && client.Y < full.Bottom;
+            if (!_pointerItem) _ignorePet = false;
+            int next = _pointerItem && !_ignorePet ? 1 : hardware ? 2 : 0;
+            SuppressNativeTooltip(host,_pointerItem || hardware,onHost);
+            if (_hoverKind != next) {
+                HideHover();
+                _hoverKind = next; _hoverSince = _transitionClock.ElapsedMilliseconds;
+            }
+            if (next == 0 || _transitionClock.ElapsedMilliseconds - _hoverSince < _preferences.HoverDelayMs) return;
+            uint dpi = GetDpiForWindow(host);
+            if (dpi == 0) dpi = 96;
+            if (next == 1) {
+                if (_strip == null) _strip = new HoverWindow(false);
+                if (!_strip.Showing) RefreshLimitsIfDue();
+                if (!_strip.Showing || _transitionClock.ElapsedMilliseconds >= _nextStripRefresh) {
+                    _nextStripRefresh = _transitionClock.ElapsedMilliseconds + 500;
+                    long reset; int remaining = Remaining(out reset);
+                    int minutes; bool estimated;
+                    AllowanceDetails(out minutes,out estimated);
+                    _strip.Usage.Refresh(remaining,reset,ActiveCount(),minutes,estimated,_preferences.LowQuotaPercent);
+                }
+                var space = System.Drawing.Rectangle.FromLTRB(item.Left,item.Top,item.Right,item.Bottom);
+                _strip.Present(space,System.Drawing.Rectangle.Empty,dpi,_preferences,_glassEnabled,AnimationsEnabled);
+            } else {
+                if (_hardware == null) _hardware = new HoverWindow(true);
+                var sample = HardwareSample.Read(_access,_hardware.Showing ? _hardware.Hardware.Sequence : 0);
+                if (sample == null && !_hardware.Showing) return;
+                if (sample != null) _hardware.Hardware.Refresh(sample,_preferences,AnimationsEnabled);
+                if (!GetWindowRect(host,out full)) return;
+                var space = System.Drawing.Rectangle.FromLTRB(full.Left,full.Top,full.Right,full.Bottom);
+                _hardware.Present(space,_dot.Bounds,dpi,_preferences,_glassEnabled,AnimationsEnabled);
+            }
+        }
+
+        private void HideHover()
+        {
+            if (_strip != null) _strip.Dismiss(AnimationsEnabled);
+            if (_hardware != null) _hardware.Dismiss(AnimationsEnabled);
+            _hoverKind = 0;
+        }
+
         private void ToggleDot()
         {
             if (_disposed) return;
+            _ignorePet = _pointerItem; HideHover();
             IntPtr reported = new IntPtr(_access.ReadInt64(88));
             if (IsValidTaskbar(reported)) _taskbarWindow = reported;
             if (!IsValidTaskbar(_taskbarWindow)) {
@@ -305,8 +346,7 @@ namespace BetterMonitor
 
         private void ShowPopup(bool immediate)
         {
-            if (_disposed) return;
-            _hover.Stop(); _leave.Stop();
+            if (_disposed || !_dot.Usage) return;
             if (!_popup.IsVisible) {
                 _motion = immediate || !AnimationsEnabled ? 1 : 0;
                 _motionTo = _motion;
@@ -327,16 +367,20 @@ namespace BetterMonitor
         private void PositionPopup()
         {
             double scale = _anchorDpi / 96.0;
-            System.Drawing.Rectangle work = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((_anchor.Left + _anchor.Right) / 2, (_anchor.Top + _anchor.Bottom) / 2)).WorkingArea;
-            double availableHeightDip = Math.Max(150, Math.Min(500, work.Height / scale - 12));
+            var dot = _dot.Bounds;
+            if (!_dot.Usage || dot.IsEmpty) return;
+            var work = System.Windows.Forms.Screen.FromRectangle(dot).WorkingArea;
+            int gap = (int)Math.Round(7*scale);
+            int room = Math.Max(dot.Top-work.Top-gap,work.Bottom-dot.Bottom-gap);
+            double availableHeightDip = Math.Max(150,Math.Min(500,room / scale));
+            _popover.MaxHeight = availableHeightDip;
             _popover.Measure(new Size(_popover.Width, availableHeightDip));
             double widthDip = Math.Min(_popover.DesiredSize.Width, work.Width / scale);
             double heightDip = Math.Min(availableHeightDip, Math.Max(150, _popover.DesiredSize.Height));
             _popup.Width = widthDip; _popup.Height = heightDip; _popup.UpdateLayout();
             int width = (int)Math.Round(widthDip * scale), height = (int)Math.Round(heightDip * scale);
-            _popupBounds = ComputePopupBounds(_anchor.Left, _anchor.Top, _anchor.Right, _anchor.Bottom, work, width, height, (int)Math.Round(6 * scale));
-            if (!_dot.Bounds.IsEmpty)
-                _popupBounds = SideBounds(_popupBounds, _dot.Bounds, work, (int)Math.Round(8 * scale));
+            _popupBounds = StatisticsBounds(dot,work,width,height,gap);
+            _dot.SetStatisticsBounds(_popupBounds);
             _popup.Left = _popupBounds.Left / scale; _popup.Top = _popupBounds.Top / scale;
             IntPtr hwnd = new WindowInteropHelper(_popup).EnsureHandle();
             SetWindowPos(hwnd, HWND_TOPMOST, _popupBounds.Left, _popupBounds.Top, _popupBounds.Width, _popupBounds.Height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -350,6 +394,15 @@ namespace BetterMonitor
             if (y + height > work.Bottom) y = top - height - gap;
             y = Math.Max(work.Top, Math.Min(y, work.Bottom - height));
             return new System.Drawing.Rectangle(x, y, width, height);
+        }
+
+        internal static System.Drawing.Rectangle StatisticsBounds(System.Drawing.Rectangle dot, System.Drawing.Rectangle work,
+            int width, int height, int gap)
+        {
+            int x = Math.Max(work.Left,Math.Min(dot.Left+(dot.Width-width)/2,work.Right-width));
+            int y = dot.Top - gap - height;
+            if (y < work.Top && dot.Bottom + gap + height <= work.Bottom) y = dot.Bottom + gap;
+            return new System.Drawing.Rectangle(x,Math.Max(work.Top,Math.Min(y,work.Bottom-height)),width,height);
         }
 
         internal static System.Drawing.Rectangle SideBounds(System.Drawing.Rectangle popup, System.Drawing.Rectangle dot,
@@ -369,18 +422,17 @@ namespace BetterMonitor
 
         private void HidePopup()
         {
-            _hover.Stop(); _leave.Stop();
+            _dot.SetStatisticsBounds(System.Drawing.Rectangle.Empty);
             if (!_popup.IsVisible) { _shown = false; ReleasePopupBackdrop(); return; }
             if (!AnimationsEnabled) { StopTransition(); _motion = 0; _motionTo = 0; ApplyPopupMotion(); _popup.Hide(); _shown = false; ReleasePopupBackdrop(); return; }
             BeginTransition(0);
         }
-        private void ScheduleLeave() { if (!_leave.IsEnabled) _leave.Start(); }
 
         private void BeginTransition(double target)
         {
             if (_motion == target) {
                 StopTransition(); _motionTo = target; ApplyPopupMotion();
-                if (target == 0 && !_pointerPopup && !_pointerItem && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+                if (target == 0 && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
                 return;
             }
             _motionFrom = _motion; _motionTo = target; _motionStart = _transitionClock.ElapsedMilliseconds;
@@ -403,14 +455,14 @@ namespace BetterMonitor
             _motion = _motionFrom + (_motionTo - _motionFrom) * t; ApplyPopupMotion();
             if (elapsed < duration) return;
             _motion = _motionTo; StopTransition(); ApplyPopupMotion();
-            if (_motionTo == 0 && !_pointerPopup && !_pointerItem && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+            if (_motionTo == 0 && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
         }
 
         private void ApplyPopupMotion()
         {
             _popup.Opacity = _motion;
-            _popover.ContentMotion.Y = (!_dot.Bounds.IsEmpty ? 0 : 6) * (1 - _motion);
-            _popover.ContentMotion.X = !_dot.Bounds.IsEmpty ? (_popupBounds.Left > _dot.Bounds.Left ? -14 : 14) * (1 - _motion) : 0;
+            _popover.ContentMotion.Y = 10 * (1 - _motion);
+            _popover.ContentMotion.X = 0;
         }
 
         private void SuppressNativeTooltip(IntPtr host, bool suppress, bool relayHostMouseMove = false)
@@ -455,6 +507,29 @@ namespace BetterMonitor
             return Marshal.GetLastWin32Error() == 0;
         }
 
+        private long _nextOptionsPreview;
+        private void UpdateOptionsPreview()
+        {
+            if (_options == null || !_options.IsVisible || _transitionClock.ElapsedMilliseconds < _nextOptionsPreview) return;
+            _nextOptionsPreview = _transitionClock.ElapsedMilliseconds + 1000;
+            var hardware = HardwareSample.Fresh(_access,GetTickCount()) ? HardwareSample.Read(_access,0) : null;
+            int minutes; bool estimated;
+            AllowanceDetails(out minutes,out estimated);
+            long reset; int remaining = Remaining(out reset);
+            _options.LiveReadings(hardware,remaining,reset,ActiveCount(),minutes,estimated);
+        }
+
+        private void AllowanceDetails(out int minutes,out bool estimated)
+        {
+            object codexObj, primaryObj, estimate;
+            IDictionary<string,object> codex, primary = null;
+            if (_lastFrame != null && _lastFrame.TryGetValue("codex",out codexObj) &&
+                (codex = codexObj as IDictionary<string,object>) != null && codex.TryGetValue("primary",out primaryObj))
+                primary = primaryObj as IDictionary<string,object>;
+            estimated = primary != null && primary.TryGetValue("estimated_reset",out estimate) && Object.Equals(estimate,true);
+            minutes = (int)Timestamp(primary,"window_minutes");
+        }
+
         private void ShowOptionsDialog()
         {
             if (_disposed) return;
@@ -467,7 +542,7 @@ namespace BetterMonitor
             // activation, leaving this window behind the plugin manager.
             _options.WindowState = WindowState.Normal;
             _options.Topmost = true;
-            try { _options.Show(); _options.Activate(); }
+            try { _options.Show(); _options.Activate(); _nextOptionsPreview = 0; UpdateOptionsPreview(); }
             finally { _options.Topmost = false; }
         }
 
@@ -476,11 +551,11 @@ namespace BetterMonitor
             if (next == null || _disposed) return;
             Preferences value = next.Clone(); value.Validate(); value.Save();
             bool restart = EngineSettingsChanged(_preferences, value);
-            _preferences = value; SetShortcut(); _popover.ApplyPreferences(value); _hover.Interval = TimeSpan.FromMilliseconds(Math.Max(1, value.HoverDelayMs));
+            _preferences = value; SetShortcut(); _popover.ApplyPreferences(value); HideHover();
             ConfigureNativeGlass();
             if (!AnimationsEnabled && _transitioning) {
                 double target = _motionTo; StopTransition(); _motion = target; ApplyPopupMotion();
-                if (target == 0 && !_pointerPopup && !_pointerItem && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
+                if (target == 0 && !_dot.Usage && _popup.IsVisible) { _popup.Hide(); _shown = false; ReleasePopupBackdrop(); }
             }
             ApplyConfig(); if (restart) { StopEngine(); StartEngine(); }
         }
@@ -672,7 +747,7 @@ namespace BetterMonitor
             IntPtr hwnd = new WindowInteropHelper(_popup).Handle;
             HwndSource source = hwnd == IntPtr.Zero ? null : HwndSource.FromHwnd(hwnd);
             if (source != null && source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = Colors.Transparent;
-            _glassEnabled = _preferences != null && _preferences.PluginGlass && hwnd != IntPtr.Zero &&
+            _glassEnabled = _preferences != null && _preferences.PluginGlass &&
                 !SystemParameters.HighContrast && IsTransparencyEnabled();
             int transparency = _preferences == null ? 35 : _preferences.PluginTransparencyPercent;
             int blur = _preferences == null ? 24 : _preferences.PluginBlurRadius;
@@ -717,7 +792,9 @@ namespace BetterMonitor
         public void Dispose()
         {
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
-            if (_poll != null) _poll.Stop(); if (_hover != null) _hover.Stop(); if (_leave != null) _leave.Stop(); StopTransition();
+            if (_poll != null) _poll.Stop();
+            StopTransition();
+            if (_strip != null) _strip.Close(); if (_hardware != null) _hardware.Close();
             _dot.Dispose();
             if (_shortcutSet) UnregisterHotKey(_shortcut.Handle, 1);
             if (_shortcut != null) _shortcut.Dispose();
@@ -753,6 +830,7 @@ namespace BetterMonitor
         [DllImport("kernel32.dll", SetLastError = true)] private static extern void SetLastError(int error);
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
         [DllImport("kernel32.dll")] private static extern uint GetTickCount();

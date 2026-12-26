@@ -46,6 +46,7 @@ namespace BetterMonitor
     {
         private readonly QuotaAlertGate _gate = new QuotaAlertGate();
         private NotifyIcon _icon;
+        private System.Drawing.Icon _brand;
         private readonly Timer _cleanup = new Timer { Interval = 20000 };
 
         internal QuotaAlerts() { _cleanup.Tick += delegate { Hide(); }; }
@@ -68,7 +69,8 @@ namespace BetterMonitor
         {
             try {
                 if (_icon == null) {
-                    _icon = new NotifyIcon { Text = "BetterMonitor", Icon = System.Drawing.SystemIcons.Information };
+                    _brand = System.Drawing.Icon.ExtractAssociatedIcon(typeof(QuotaAlerts).Assembly.Location);
+                    _icon = new NotifyIcon { Text = "BetterMonitor", Icon = _brand ?? System.Drawing.SystemIcons.Information };
                     _icon.Visible = true;
                 }
                 _icon.ShowBalloonTip(8000, title, body, ToolTipIcon.Info);
@@ -85,6 +87,7 @@ namespace BetterMonitor
         {
             _cleanup.Stop();
             if (_icon != null) { _icon.Dispose(); _icon = null; }
+            if (_brand != null) { _brand.Dispose(); _brand = null; }
         }
 
         public void Dispose() { Hide(); _cleanup.Dispose(); }

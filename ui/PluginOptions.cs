@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -40,105 +40,111 @@ namespace BetterMonitor
         private int _previewVersion;
         private bool _validating;
 
+        private static readonly int[] KeepTimes = { 5,15,30,60,300 };
+        private CheckBox _dotWarm, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
+        private ComboBox _keepReady;
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
             _draft = current.Clone(); _save = save;
-            Title = "BetterMonitor plugin options"; Width = 430; Height = 610; MinWidth = 390; MinHeight = 500;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen; ResizeMode = ResizeMode.CanResize;
-            Background = BrushOf("#191917"); Foreground = BrushOf("#F4F1E9"); FontFamily = new FontFamily("Segoe UI"); FontSize = 12;
-            var root = new DockPanel { Margin = new Thickness(18) };
-            var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-            var saveButton = Button("Save", true); _saveButton = saveButton; saveButton.Click += Save;
-            var cancel = Button("Cancel", false); cancel.Margin = new Thickness(0, 0, 8, 0); cancel.Click += delegate { Close(); };
-            footer.Children.Add(cancel); footer.Children.Add(saveButton); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
-            var content = new StackPanel(); _content = content; var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content }; root.Children.Add(scroll);
-            content.Children.Add(Label("Codex allowance", 17, true));
-            _lowQuota = AddSlider(content, "Low allowance threshold", _draft.LowQuotaPercent, 99, "% left", 1);
-            var alertRow = new DockPanel();
-            var test = Button("Test", false);
-            test.ToolTip = "Send a sample notification without changing your allowance";
-            test.Click += delegate {
-                var handler = TestQuotaAlert;
-                if (handler != null) handler((int)_lowQuota.Value);
-            };
-            DockPanel.SetDock(test, Dock.Right); alertRow.Children.Add(test);
-            _notifyLowQuota = new CheckBox { Content = "Notify me at or below this level", IsChecked = _draft.NotifyLowQuota,
-                VerticalAlignment = VerticalAlignment.Center, Foreground = Foreground };
-            alertRow.Children.Add(_notifyLowQuota);
-            content.Children.Add(alertRow);
-            var help = Label("One notification per reset period. The percentage turns red below the threshold.", 12, false);
-            help.Margin = new Thickness(0, 5, 0, 16); content.Children.Add(help);
-            content.Children.Add(Label("Dot panel", 16, true));
-            _dotExpanded = IconCheck(content, "Open with a larger conversation", _draft.DotExpanded);
-            _dotAvatar = IconCheck(content, "Use ChatGPT’s Dot avatar when available", _draft.DotUseAvatar);
-            _dotPreview = IconCheck(content, "Show reply text above the taskbar", _draft.DotReplyPreview);
-            _dotShortcut = IconCheck(content, "Toggle Dot with Ctrl + Alt + .", _draft.DotShortcut);
-            _dotTransparency = AddSlider(content, "Dot transparency", _draft.DotTransparencyPercent, 85, "%");
-            _dotBlur = AddSlider(content, "Dot blur strength", _draft.DotBlurRadius, 60, " DIP");
-            var note = Label("Click your taskbar pet for Dot. Hover for allowance and activity. The panel uses a separate ChatGPT sign-in.", 12, false);
-            note.Margin = new Thickness(0, 3, 0, 12); content.Children.Add(note);
-            content.Children.Add(Label("Agent display", 17, true));
-            _padding = AddNumber(content, "Side padding (DIP)", _draft.PluginAgentPadding, "0", "24");
-            _gap = AddNumber(content, "Space between icon and text (DIP)", _draft.PluginAgentGap, "0", "24");
-            _font = AddNumber(content, "Font override (pt, 0 inherits)", _draft.PluginFontSizePt, "0", "24");
-            _delay = AddNumber(content, "Hover delay (ms)", _draft.HoverDelayMs, "0", "5000");
-            _animations = new CheckBox { Content = "Animate agent activity and popup", IsChecked = _draft.Animations, Margin = new Thickness(0, 8, 0, 6), Foreground = Foreground };
-            _glass = new CheckBox { Content = "Frosted glass", IsChecked = _draft.PluginGlass, Margin = new Thickness(0, 0, 0, 10), Foreground = Foreground };
-            content.Children.Add(_animations);
-            content.Children.Add(_glass);
-            var glassSettings = new StackPanel { IsEnabled = _draft.PluginGlass };
-            _transparency = AddSlider(glassSettings, "Usage transparency", _draft.PluginTransparencyPercent, 85, "%");
-            _blur = AddSlider(glassSettings, "Usage blur strength", _draft.PluginBlurRadius, 60, " DIP");
-            _dotTransparency.IsEnabled = _dotBlur.IsEnabled = _draft.PluginGlass;
-            _glass.Click += delegate {
-                _dotTransparency.IsEnabled = _dotBlur.IsEnabled = glassSettings.IsEnabled = _glass.IsChecked == true;
-            };
-            content.Children.Add(glassSettings);
-            AddIconOptions(content);
-            content.Children.Add(Label("Providers", 14, true));
-            _refreshLimits = new CheckBox { Content = "Refresh limits through signed-in Codex", IsChecked = _draft.RefreshCodexLimits, Margin = new Thickness(0, 0, 0, 8), Foreground = Foreground };
-            content.Children.Add(_refreshLimits);
-            _idleUsage = new CheckBox { Content = "Include usage from idle providers", IsChecked = _draft.PluginShowIdleUsage, Margin = new Thickness(0, 0, 0, 10), Foreground = Foreground };
-            content.Children.Add(_idleUsage);
-            string[] ids = { "codex", "claude", "copilot", "cursor", "opencode" };
-            string[] names = { "Codex", "Claude Code", "GitHub Copilot", "Cursor", "OpenCode" };
-            foreach (string id in ids) {
-                var check = new CheckBox { Content = names[Array.IndexOf(ids, id)], IsChecked = Array.IndexOf(_draft.Providers, id) >= 0, Margin = new Thickness(0, 3, 0, 3), Foreground = Foreground };
-                _providers[id] = check; content.Children.Add(check);
-                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-                var browse = Button("Browse…", false); browse.Margin = new Thickness(8, 0, 0, 0); browse.Click += delegate { Browse(id); }; DockPanel.SetDock(browse, Dock.Right); row.Children.Add(browse);
-                var box = new TextBox { Text = Root(id), MinWidth = 230, Padding = new Thickness(5), Background = BrushOf("#2C2B27"), Foreground = Foreground, BorderBrush = BrushOf("#555249") };
-                _roots[id] = box; row.Children.Add(box); content.Children.Add(row);
-            }
-            Content = root;
-        }
-
-        private void AddIconOptions(Panel parent)
-        {
-            parent.Children.Add(Label("Agent icon", 14, true));
-            _iconToggle = new ToggleButton {
-                Content = "Configure icon…", HorizontalAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(13, 6, 13, 6), Margin = new Thickness(0, 0, 0, 8),
-                Background = BrushOf("#383730"), Foreground = Foreground, BorderBrush = BrushOf("#555249")
-            };
-            System.Windows.Automation.AutomationProperties.SetName(_iconToggle, "Configure agent icon");
-            parent.Children.Add(_iconToggle);
-            var options = new StackPanel();
-            var border = new Border {
-                Child = options, BorderBrush = BrushOf("#555249"), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(10),
-                Margin = new Thickness(0, 0, 0, 12), Visibility = Visibility.Collapsed
-            };
-            parent.Children.Add(border);
+            CreateShell();
+            _iconToggle = new ToggleButton();
             _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
             _previewTimer.Tick += delegate { _previewTimer.Stop(); LoadPreview(); };
-            _iconToggle.Checked += delegate {
-                _iconToggle.Foreground = BrushOf("#24231F"); border.Visibility = Visibility.Visible; _iconToggle.Content = "Hide icon settings"; QueuePreview();
-            };
-            _iconToggle.Unchecked += delegate {
-                _iconToggle.Foreground = Foreground; border.Visibility = Visibility.Collapsed; _iconToggle.Content = "Configure icon…";
-                _previewTimer.Stop(); _previewVersion++;
-            };
+            _iconToggle.Checked += delegate { QueuePreview(); };
+            _iconToggle.Unchecked += delegate { _previewTimer.Stop(); _previewVersion++; };
+            Closed += delegate { _previewTimer.Stop(); _previewVersion++; };
+
+            var taskbar = NewSection("Taskbar","\uE7F4","#83C7FF");
+            var page = taskbar.Body;
+            _stripDemo = new UsageStrip { HorizontalAlignment = HorizontalAlignment.Center };
+            _stripDemo.Refresh(-1,0,-1,0,false,_draft.LowQuotaPercent);
+            _stripDemo.Frost.Configure(false,0,0,12);
+            var display = new StackPanel();
+            display.Children.Add(_stripDemo);
+            var explanation = Label("Hover over your pet for usage. Click it to open Dot.",13,false);
+            explanation.HorizontalAlignment = HorizontalAlignment.Center;
+            explanation.Margin = new Thickness(0,12,0,0);
+            display.Children.Add(explanation);
+            Surface(page,display,true);
+            Group(page,"Appearance");
+            _glass = Switch(page,"\uE91B","Frosted glass","Use a blurred background for Dot, usage and hardware.",_draft.PluginGlass);
+            _animations = Switch(page,"\uE768","Animations","Animate the taskbar pet, transitions and live meters.",_draft.Animations);
+            _followWindows = Switch(page,"\uE7F8","Follow Windows animation settings","Pause motion when Windows animations are off.",_draft.FollowWindowsAnimations);
+            _delay = NumberRow(page,"\uE823","Hover delay","How long to wait before showing a taskbar popup.",_draft.HoverDelayMs,5000,"ms");
+            Group(page,"Usage and hardware");
+            var glassSettings = new StackPanel { IsEnabled = _draft.PluginGlass };
+            page.Children.Add(glassSettings);
+            _transparency = SliderRow(glassSettings,"\uE790","Transparency",_draft.PluginTransparencyPercent,85,"%");
+            _blur = SliderRow(glassSettings,"\uE7B3","Blur strength",_draft.PluginBlurRadius,60," DIP");
+            Group(page,"Taskbar layout");
+            _padding = NumberRow(page,"\uE8E4","Side padding","Space around the agent item.",_draft.PluginAgentPadding,24,"DIP");
+            _gap = NumberRow(page,"\uE8C4","Icon spacing","Space between the pet and the percentage.",_draft.PluginAgentGap,24,"DIP");
+            _font = NumberRow(page,"\uE8D2","Font size","Set to 0 to use TrafficMonitor’s font.",_draft.PluginFontSizePt,24,"pt");
+
+            page = NewSection("Hardware","\uE770","#A9D7FD").Body;
+            _hardwareHover = Switch(page,"\uE9D9","Hardware popup","Show live readings over the taskbar. Turn off to restore TrafficMonitor’s tooltip.",_draft.HardwareHover);
+            var hardware = new StackPanel { IsEnabled=_draft.HardwareHover };
+            page.Children.Add(hardware);
+            _hardwareTraffic = Switch(hardware,"\uE968","Network traffic","Show current speeds and today’s upload and download totals.",_draft.HardwareTraffic);
+            _hardwareTemperatures = Switch(hardware,"\uE9CA","Temperatures","Use the Celsius sensors available in TrafficMonitor.",_draft.HardwareTemperatures);
+            _hardwareBars = Switch(hardware,"\uE9D2","Usage bars","Show meters under CPU, memory, GPU and disk.",_draft.HardwareBars);
+            _hardwareHover.Click += delegate { hardware.IsEnabled=_hardwareHover.IsChecked==true; };
+            _hardwareDemo = new HardwareCard { Visibility=Visibility.Collapsed, Margin=new Thickness(0,19,0,3),
+                HorizontalAlignment=HorizontalAlignment.Center };
+            hardware.Children.Add(_hardwareDemo);
+            foreach (var choice in new[] {_hardwareTraffic,_hardwareTemperatures,_hardwareBars})
+                choice.Click += delegate { DrawHardwarePreview(); };
+
+            page = NewSection("ChatGPT Dot","\uE8BD","#C6A7F2").Body;
+            _dotExpanded = Switch(page,"\uE8A7","Open the conversation on click","Start in the full chat instead of the compact message field.",_draft.DotExpanded);
+            _dotAvatar = Switch(page,"\uE77B","Use ChatGPT’s Dot avatar","The taskbar keeps your local GIF. Dot opens from the same frame.",_draft.DotUseAvatar);
+            _dotPreview = Switch(page,"\uE8F2","Show reply text","Preview new replies above the taskbar after you close Dot.",_draft.DotReplyPreview);
+            _dotShortcut = Switch(page,"\uE765","Keyboard shortcut","Press Ctrl + Alt + . to show or hide Dot.",_draft.DotShortcut);
+            Group(page,"Conversation loading");
+            _dotWarm = Switch(page,"\uE7C3","Prepare chat on hover","Start loading while the pointer is over the avatar or expand arrow.",_draft.DotWarmOnHover);
+            _keepReady = Selector("Keep conversation ready");
+            _keepReady.Width=150;
+            _keepReady.ItemsSource = new[] { "5 seconds","15 seconds","30 seconds","1 minute","5 minutes" };
+            int index=Array.IndexOf(KeepTimes,_draft.DotKeepReadySeconds);
+            _keepReady.SelectedIndex = index < 0 ? 1 : index;
+            SettingRow(page,"\uE823","Keep conversation ready","Shorter times release memory sooner. Calls and pending replies stay active.",_keepReady);
+            Group(page,"Dot appearance");
+            var dotGlass = new StackPanel { IsEnabled=_draft.PluginGlass }; page.Children.Add(dotGlass);
+            _dotTransparency = SliderRow(dotGlass,"\uE790","Dot transparency",_draft.DotTransparencyPercent,85,"%");
+            _dotBlur = SliderRow(dotGlass,"\uE7B3","Dot blur strength",_draft.DotBlurRadius,60," DIP");
+            _glass.Click += delegate { glassSettings.IsEnabled=dotGlass.IsEnabled=_glass.IsChecked==true; };
+            var note = Label("Use the chart button in Dot for full statistics. Click elsewhere to close them.",13,false);
+            note.Margin = new Thickness(2,13,0,9); page.Children.Add(note);
+
+            page = NewSection("Agent icon","\uE91B","#93D8C1",true).Body;
+            AddIconOptions(Inset(page,"Pet and GIFs","idle working gif shuffle playlist browse image video clip pack sprite sheet rows frames"));
+
+            page = NewSection("Ring and motion","\uE790","#E9AD94",true).Body;
+            AddMotionPage(page);
+
+            page = NewSection("Usage and alerts","\uE7E7","#FFCE80").Body;
+            _notifyLowQuota = Switch(page,"\uE7E7","Low allowance alert","Notify once per reset period when you reach the threshold.",_draft.NotifyLowQuota);
+            _lowQuota = SliderRow(page,"\uE9D2","Low allowance threshold",_draft.LowQuotaPercent,99,"% left",1);
+            var test = Button("Test",false); test.MinWidth=84;
+            test.Click += delegate { var handler=TestQuotaAlert; if (handler!=null) handler((int)_lowQuota.Value); };
+            SettingRow(page,"\uE7ED","Test notification","Send a sample alert without changing your allowance.",test);
+            Group(page,"Account usage");
+            _refreshLimits = Switch(page,"\uE72C","Refresh Codex limits","Ask signed-in Codex for an update when local data is stale.",_draft.RefreshCodexLimits);
+            _idleUsage = Switch(page,"\uE81C","Include usage from idle providers","Keep providers with recorded usage in the statistics view.",_draft.PluginShowIdleUsage);
+
+            page = NewSection("Providers","\uE8F1","#91C4F0").Body;
+            var help = Label("Choose which agents to monitor. Expand a provider to change its data folder. Leave it empty to use the default.",14,false);
+            help.Margin = new Thickness(0,0,0,15); page.Children.Add(help);
+            AddProvider(page,"codex","Codex");
+            AddProvider(page,"claude","Claude Code");
+            AddProvider(page,"copilot","GitHub Copilot");
+            AddProvider(page,"cursor","Cursor");
+            AddProvider(page,"opencode","OpenCode");
+            Navigate(taskbar,false);
+        }
+
+        private void AddIconOptions(Panel options)
+        {
             var single = new StackPanel();
             AddSheetEditor(options, single);
             single.Children.Add(Label("Idle icon", 12, true));
@@ -149,7 +155,7 @@ namespace BetterMonitor
             var preview = new DockPanel { Margin = new Thickness(0, 4, 0, 12), LastChildFill = true };
             _previewImage = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
             var previewFrame = new Border {
-                Width = 52, Height = 52, Background = BrushOf("#2C2B27"), BorderBrush = BrushOf("#555249"),
+                Width = 52, Height = 52, Background = BrushOf("#242427"), BorderBrush = BrushOf("#41FFFFFF"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(3), Child = _previewImage
             };
@@ -163,42 +169,35 @@ namespace BetterMonitor
             _workingGifs = new GifListEditor(this, single, _workingIconPath, "Working", _draft.WorkingGifs, _draft.ShuffleWorking);
             _workingIconPath.TextChanged += delegate { QueuePreview(); };
             single.Children.Add(Label("PNG, JPEG, GIF, WebP, APNG, BMP, SVG, MP4, WebM, MOV, character.json, .bmdot or .zip. Video, WebP and APNG require FFmpeg on PATH or next to BetterMonitor.exe.", 11, false));
-            _iconSize = AddNumber(options, "Icon size (DIP, 0 = automatic)", _draft.IconSize, "0", "64");
-            AddActivityPreview(options);
-            _quotaRing = IconCheck(options, "Show quota ring", _draft.ShowQuotaRing);
-            var layers = new StackPanel { IsEnabled = _draft.ShowQuotaRing, Margin = new Thickness(0, 4, 0, 0) };
-            options.Children.Add(layers);
-            layers.Children.Add(Label("Pet and ring", 12, true));
-            _petLayout = Selector("Pet and ring layering");
+        }
+
+        private void AddMotionPage(Panel page)
+        {
+            AddActivityPreview(Inset(page,"Working animation","timed replay pause loop preview"));
+            Group(page,"Pet and ring");
+            _iconSize = NumberRow(page,"\uE740","Icon size","Set to 0 for automatic sizing, or enter 12–64.",_draft.IconSize,64,"DIP");
+            _quotaRing = Switch(page,"\uEA3A","Allowance ring","Show remaining allowance around your pet.",_draft.ShowQuotaRing);
+            var layers = new StackPanel { IsEnabled=_draft.ShowQuotaRing }; page.Children.Add(layers);
+            _petLayout = Selector("Pet and ring layering"); _petLayout.Width = 166;
             _petLayout.ItemsSource = new[] { "Depth effect", "Ring in front", "Fit pet inside", "Pet in front" };
-            _petLayout.SelectedIndex = (int)_draft.PetLayout - 1;
-            layers.Children.Add(_petLayout);
-            var description = Label("", 11, false);
-            description.Margin = new Thickness(0, 5, 0, 9);
-            layers.Children.Add(description);
-            string[] hints = {
-                "The pet peeks over the top of the ring. The lower arc sits in front.",
-                "The full ring sits over the pet.",
-                "The pet fits completely inside the ring.",
-                "The pet covers the ring wherever they overlap."
-            };
-            description.Text = hints[_petLayout.SelectedIndex];
-            _petLayout.SelectionChanged += delegate { description.Text = hints[_petLayout.SelectedIndex]; };
-            _petOpacity = AddSlider(layers, "Pet ring opacity", _draft.PetRingOpacity, 100, "%", 10);
-            _iconSpeed = AddSlider(options, "Animation speed", _draft.IconSpeed, 200, "%", 25);
-            _glowIntensity = AddSlider(options, "Glow intensity", _draft.GlowIntensity, 100, "%");
-            _glowRadius = AddSlider(options, "Glow radius", _draft.GlowRadius, 12, " DIP", 1);
-            options.Children.Add(Label("Glow color (#RRGGBB)", 12, true));
-            var colorRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var chooseColor = Button("Choose…", false); chooseColor.Margin = new Thickness(8, 0, 0, 0);
-            chooseColor.Click += ChooseGlowColor; DockPanel.SetDock(chooseColor, Dock.Right); colorRow.Children.Add(chooseColor);
-            _glowColor = TextField(_draft.GlowColor, "Glow color"); colorRow.Children.Add(_glowColor); options.Children.Add(colorRow);
-            _sweep = IconCheck(options, "White sweep while agents run", _draft.ShowActivitySweep);
-            _sweep.IsEnabled = _draft.ShowQuotaRing;
-            _quotaRing.Click += delegate { layers.IsEnabled = _sweep.IsEnabled = _quotaRing.IsChecked == true; };
-            _followWindows = IconCheck(options, "Respect Windows animation settings", _draft.FollowWindowsAnimations);
-            _autoReload = IconCheck(options, "Reload icon when source files change", _draft.IconAutoReload);
-            Closed += delegate { _previewTimer.Stop(); _previewVersion++; };
+            _petLayout.SelectedIndex=(int)_draft.PetLayout-1;
+            SettingRow(layers,"\uE81E","Pet position","Depth lets the pet peek over the upper edge.",_petLayout);
+            _petOpacity = SliderRow(layers,"\uE790","Ring opacity",_draft.PetRingOpacity,100,"%",10);
+            _sweep = Switch(layers,"\uE72C","White sweep","Move a highlight around the ring while agents work.",_draft.ShowActivitySweep);
+            _quotaRing.Click += delegate { layers.IsEnabled = _quotaRing.IsChecked==true; };
+            Group(page,"Glow and animation");
+            var color = new StackPanel { Orientation=Orientation.Horizontal };
+            var swatch = new Border { Width=21, Height=21, CornerRadius=new CornerRadius(5), Margin=new Thickness(0,0,9,0) };
+            _glowColor = TextField(_draft.GlowColor,"Glow color"); _glowColor.Width=100;
+            Action setSwatch = delegate { swatch.Background=Preferences.IsValidGlowColor(_glowColor.Text.Trim()) ? BrushOf(_glowColor.Text.Trim()) : Brushes.Transparent; };
+            _glowColor.TextChanged += delegate { setSwatch(); }; setSwatch();
+            var chooseColor = Button("Choose…",false); chooseColor.Click += ChooseGlowColor; chooseColor.Margin=new Thickness(7,0,0,0);
+            color.Children.Add(swatch); color.Children.Add(_glowColor); color.Children.Add(chooseColor);
+            SettingRow(page,"\uE2B1","Glow color","Choose a color or enter a hex value.",color);
+            _glowIntensity = SliderRow(page,"\uE706","Glow intensity",_draft.GlowIntensity,100,"%");
+            _glowRadius = SliderRow(page,"\uE740","Glow radius",_draft.GlowRadius,12," DIP",1);
+            _iconSpeed = SliderRow(page,"\uE768","Animation speed",_draft.IconSpeed,200,"%",25);
+            _autoReload = Switch(page,"\uE72C","Reload changed files","Refresh the pet when the image or animation changes.",_draft.IconAutoReload);
         }
 
         private TextBox AddIconPath(Panel parent, string name, string path, string clearText, bool sheet = false, Action afterClear = null)
@@ -221,21 +220,6 @@ namespace BetterMonitor
                 if (dialog.ShowDialog(this) == true) field.Text = dialog.FileName;
             };
             parent.Children.Add(row); return field;
-        }
-
-        private static TextBox TextField(string value, string name)
-        {
-            var field = new TextBox {
-                Text = value ?? "", Padding = new Thickness(5), Background = BrushOf("#2C2B27"),
-                Foreground = BrushOf("#F4F1E9"), BorderBrush = BrushOf("#555249"), VerticalContentAlignment = VerticalAlignment.Center
-            };
-            System.Windows.Automation.AutomationProperties.SetName(field, name); return field;
-        }
-
-        private CheckBox IconCheck(Panel parent, string caption, bool value)
-        {
-            var check = new CheckBox { Content = caption, IsChecked = value, Foreground = Foreground, Margin = new Thickness(0, 2, 0, 5) };
-            parent.Children.Add(check); return check;
         }
 
         private void ChooseGlowColor(object sender, RoutedEventArgs e)
@@ -311,6 +295,12 @@ namespace BetterMonitor
             if (_validating) return;
             try {
                 _draft.PluginAgentPadding = Number(_padding); _draft.PluginAgentGap = Number(_gap); _draft.PluginFontSizePt = Number(_font); _draft.HoverDelayMs = Number(_delay);
+                _draft.HardwareHover = _hardwareHover.IsChecked == true;
+                _draft.HardwareTraffic = _hardwareTraffic.IsChecked == true;
+                _draft.HardwareTemperatures = _hardwareTemperatures.IsChecked == true;
+                _draft.HardwareBars = _hardwareBars.IsChecked == true;
+                _draft.DotWarmOnHover = _dotWarm.IsChecked == true;
+                _draft.DotKeepReadySeconds = KeepTimes[Math.Max(0,_keepReady.SelectedIndex)];
                 _draft.DotExpanded = _dotExpanded.IsChecked == true;
                 _draft.DotUseAvatar = _dotAvatar.IsChecked == true;
                 _draft.DotReplyPreview = _dotPreview.IsChecked == true;
@@ -366,33 +356,16 @@ namespace BetterMonitor
                         catch (Exception ex) { MessageBox.Show(this, "Could not save plugin options: " + ex.Message, "BetterMonitor", MessageBoxButton.OK, MessageBoxImage.Error); }
                     }));
                 });
-            } catch (FormatException) { MessageBox.Show(this, "Enter whole numbers in the numeric fields.", "Check the options", MessageBoxButton.OK, MessageBoxImage.Information); }
+            } catch (FormatException ex) { MessageBox.Show(this, ex.Message, "Check the options", MessageBoxButton.OK, MessageBoxImage.Information); }
             catch (Exception ex) { MessageBox.Show(this, "Could not save plugin options: " + ex.Message, "BetterMonitor", MessageBoxButton.OK, MessageBoxImage.Error); }
         }
-        private static int Number(TextBox field) { int value; if (!Int32.TryParse(field.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) || value < 0) throw new FormatException(); return value; }
-        private static Slider AddSlider(Panel parent, string caption, int value, int maximum, string unit, int minimum = 0)
+        private static int Number(TextBox field)
         {
-            var header = new DockPanel();
-            var reading = Label(value + unit, 12, false);
-            DockPanel.SetDock(reading, Dock.Right);
-            header.Children.Add(reading);
-            header.Children.Add(Label(caption, 12, true));
-            var slider = new Slider {
-                Minimum = minimum, Maximum = maximum, Value = value, TickFrequency = 1, IsSnapToTickEnabled = true,
-                IsMoveToPointEnabled = true, Margin = new Thickness(0, 0, 0, 12)
-            };
-            System.Windows.Automation.AutomationProperties.SetName(slider, caption);
-            slider.ValueChanged += delegate { reading.Text = ((int)slider.Value) + unit; };
-            parent.Children.Add(header);
-            parent.Children.Add(slider);
-            return slider;
+            int value;
+            if (!Int32.TryParse(field.Text,NumberStyles.Integer,CultureInfo.InvariantCulture,out value) || value<0 ||
+                (field.Tag is int && value>(int)field.Tag))
+                throw new FormatException(System.Windows.Automation.AutomationProperties.GetName(field)+" must be a whole number from 0 to "+field.Tag+".");
+            return value;
         }
-        private static TextBox AddNumber(Panel parent, string caption, int value, string min, string max)
-        {
-            parent.Children.Add(Label(caption, 11, true)); var box = new TextBox { Text = value.ToString(CultureInfo.InvariantCulture), Width = 100, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(5), Margin = new Thickness(0, 3, 0, 8), Background = BrushOf("#2C2B27"), Foreground = BrushOf("#F4F1E9"), BorderBrush = BrushOf("#555249") }; System.Windows.Automation.AutomationProperties.SetName(box, caption); parent.Children.Add(box); return box;
-        }
-        private static TextBlock Label(string text, double size, bool strong) { return new TextBlock { Text = text, FontSize = size, FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal, Foreground = BrushOf(strong ? "#F4F1E9" : "#B3B0A7"), Margin = new Thickness(0, 0, 0, 5), TextWrapping = TextWrapping.Wrap }; }
-        private static Button Button(string text, bool primary) { return new Button { Content = text, Padding = new Thickness(13, 6, 13, 6), Margin = new Thickness(0), Background = BrushOf(primary ? "#D8B77A" : "#383730"), Foreground = BrushOf(primary ? "#24231F" : "#F4F1E9"), BorderBrush = BrushOf("#555249"), BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand }; }
-        private static Brush BrushOf(string value) { return (Brush)new BrushConverter().ConvertFromString(value); }
     }
 }

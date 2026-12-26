@@ -45,10 +45,10 @@ namespace BetterMonitor
                 return !Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending &&
                     !_waiting && _reply == null && _intent == null &&
                     _entry.Text.Length == 0 && (!_loaded || _retirable || _error) &&
-                    _lifetime.ElapsedMilliseconds - _hiddenAt >= (_loaded ? 4500 : 15000);
+                    _lifetime.ElapsedMilliseconds - _hiddenAt >= (_loaded && !_error && !_showSite ? KeepReadySeconds*1000 : 12000);
             }
         }
-        internal bool NeedsFrame { get { return Open && !_expanded && (!_dotAvatar || _appearance == null); } }
+        internal bool NeedsFrame { get { return Open && (_animate || !_dotAvatar || _appearance == null); } }
 
         internal static bool IsDotPage(string url)
         {
@@ -199,7 +199,7 @@ namespace BetterMonitor
             _error = true; _ready = _starting = Calling = _navigating = _showSite = false;
             CancelIntent();
             ShowConversation(false); UpdateToolbar();
-            if (Open) Notice(detail);
+            if (Open && !_preloading) Notice(detail);
         }
 
         private void ReturnToDot()
@@ -213,6 +213,10 @@ namespace BetterMonitor
 
         private void PresentPage(string host)
         {
+            if (_preloading && _intent == null) {
+                if (!Open || _lifetime.ElapsedMilliseconds - _lastUse > KeepReadySeconds*1000) ReleaseSurface();
+                return;
+            }
             CancelIntent();
             if (_waiting) Reply("Open Dot to check the conversation.");
             _showSite = true;
@@ -323,7 +327,7 @@ namespace BetterMonitor
                 if (!Open && !IsVisible && !Calling && !_starting && !_inAction && !_permissionPending && !_recording && surface.idle) {
                     await SuspendIdle();
                 } else if (Open && !_expanded && surface.idle && !_starting && !Calling && !_recording && !_inAction &&
-                           !_permissionPending && _intent == null && _entry.Text.Length == 0 && now - _lastUse > 7500) {
+                           !_permissionPending && _intent == null && _entry.Text.Length == 0 && now - _lastUse > KeepReadySeconds*1000) {
                     ReleaseSurface();
                 } else {
                     int interval = !_ready || _intent != null || _starting ? 275 :

@@ -362,7 +362,7 @@ namespace BetterMonitor
             try { return "Resets " + DateTimeOffset.FromUnixTimeSeconds((long)at.Value).ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.CurrentCulture) + " (" + Countdown(at.Value) + ")"; }
             catch { return "Reset time unavailable"; }
         }
-        private static string Countdown(double unix)
+        internal static string Countdown(double unix)
         { double minutes = (unix - DateTimeOffset.UtcNow.ToUnixTimeSeconds()) / 60.0; if (minutes <= 0) return "now"; TimeSpan span = TimeSpan.FromMinutes(minutes); return span.TotalDays >= 1 ? "in " + (int)span.TotalDays + "d " + span.Hours + "h" : span.TotalHours >= 1 ? "in " + (int)span.TotalHours + "h " + span.Minutes + "m" : "in " + Math.Max(1, span.Minutes) + "m"; }
 
         private static string ChatKey(IList list)

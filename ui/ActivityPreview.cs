@@ -42,6 +42,7 @@ namespace BetterMonitor
             _workingMode.ItemsSource = new[] { "Timed replay", "Once at start", "Off", "Continuous loop" };
             _workingMode.SelectedIndex = (int)_draft.WorkingMode;
             _workingPause = Selector("Pause between plays");
+            _workingPause.Width = 127;
             _workingPause.ItemsSource = new[] { "1 minute", "2 minutes", "3 minutes", "4 minutes", "5 minutes" };
             _workingPause.SelectedIndex = _draft.WorkingPauseMinutes - 1;
             var replay = Button("Replay", false);

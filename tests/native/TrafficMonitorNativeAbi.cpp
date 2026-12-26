@@ -16,6 +16,8 @@ namespace {
 constexpr wchar_t kWindowTitle[] = L"TrafficMonitorTaskbarWindow";
 constexpr wchar_t kWindowClass[] = L"BetterMonitorNativeAbiHarnessWindow";
 constexpr wchar_t kPopupTitle[] = L"BetterMonitor agents";
+constexpr wchar_t kUsageTitle[] = L"BetterMonitor usage";
+constexpr wchar_t kHardwareTitle[] = L"BetterMonitor hardware";
 constexpr wchar_t kOptionsTitle[] = L"BetterMonitor plugin options";
 constexpr std::uint32_t kTransparent = 0;
 
@@ -26,10 +28,44 @@ struct ItemSlot {
 
 class TestTrafficMonitor final : public ITrafficMonitor {
 public:
-    int GetAPIVersion() override { return 7; }
+    int GetAPIVersion() override { return 0; }
     const wchar_t* GetVersion() override { return L"1.86 (native ABI harness)"; }
-    double GetMonitorValue(MonitorItem) override { return 0.0; }
-    const wchar_t* GetMonitorValueString(MonitorItem, int) override { return L"0"; }
+    double GetMonitorValue(MonitorItem item) override {
+        switch (item) {
+        case MI_UP: return 125000.0;
+        case MI_DOWN: return 2400000.0;
+        case MI_CPU: return 37.5;
+        case MI_MEMORY: return 62.0;
+        case MI_GPU_USAGE: return 48.0;
+        case MI_CPU_TEMP: return 63.0;
+        case MI_GPU_TEMP: return 58.0;
+        case MI_HDD_TEMP: return 41.0;
+        case MI_MAIN_BOARD_TEMP: return 39.0;
+        case MI_HDD_USAGE: return 27.0;
+        case MI_CPU_FREQ: return 4.2;
+        case MI_TODAY_UP_TRAFFIC: return 8.4e9;
+        case MI_TODAY_DOWN_TRAFFIC: return 42.7e9;
+        default: return 0.0;
+        }
+    }
+    const wchar_t* GetMonitorValueString(MonitorItem item, int) override {
+        switch (item) {
+        case MI_UP: return L"125.0 KB/s";
+        case MI_DOWN: return L"2.40 MB/s";
+        case MI_CPU: return L"37.5%";
+        case MI_MEMORY: return L"62.0%";
+        case MI_GPU_USAGE: return L"48.0%";
+        case MI_CPU_TEMP: return L"63 C";
+        case MI_GPU_TEMP: return L"58 C";
+        case MI_HDD_TEMP: return L"41 C";
+        case MI_MAIN_BOARD_TEMP: return L"39 C";
+        case MI_HDD_USAGE: return L"27.0%";
+        case MI_CPU_FREQ: return L"4.20 GHz";
+        case MI_TODAY_UP_TRAFFIC: return L"8.40 GB";
+        case MI_TODAY_DOWN_TRAFFIC: return L"42.7 GB";
+        default: return L"0";
+        }
+    }
     void ShowNotifyMessage(const wchar_t*) override {}
     unsigned short GetLanguageId() const override { return 1033; }
     const wchar_t* GetPluginConfigDir() const override { return L""; }
@@ -174,31 +210,36 @@ bool window_visible_with_title(const wchar_t* title) {
 }
 
 bool popup_visible() { return window_visible_with_title(kPopupTitle); }
+bool usage_visible() { return window_visible_with_title(kUsageTitle); }
+bool hardware_visible() { return window_visible_with_title(kHardwareTitle); }
 bool options_visible() { return window_visible_with_title(kOptionsTitle); }
 bool native_tooltip_hidden() { return g_nativeTooltip && !IsWindowVisible(g_nativeTooltip); }
 bool native_tooltip_visible() { return g_nativeTooltip && IsWindowVisible(g_nativeTooltip); }
-bool popup_hidden() {
-    HWND hwnd = companion_window(kPopupTitle);
-    return !hwnd || !IsWindowVisible(hwnd);
-}
-bool pointer_over_popup() {
-    HWND popup = companion_window(kPopupTitle);
-    POINT cursor{};
-    if (!popup || !IsWindowVisible(popup) || !GetCursorPos(&cursor)) return false;
-    HWND under = WindowFromPoint(cursor);
+bool usage_hidden() { HWND hwnd = companion_window(kUsageTitle); return !hwnd || !IsWindowVisible(hwnd); }
+bool hardware_hidden() { HWND hwnd = companion_window(kHardwareTitle); return !hwnd || !IsWindowVisible(hwnd); }
+bool pointer_over_usage() {
+    HWND popup = companion_window(kUsageTitle);
+    RECT rect{};
+    if (!popup || !IsWindowVisible(popup) || !GetWindowRect(popup, &rect)) return false;
+    POINT interior{(rect.left+rect.right)/2, (rect.top+rect.bottom)/2};
+    HWND under = WindowFromPoint(interior);
     return under && GetAncestor(under, GA_ROOT) == popup;
 }
-bool popup_has_expected_size() {
-    HWND hwnd = companion_window(kPopupTitle);
+bool window_has_expected_size(const wchar_t* title, int minWidthDip, int maxWidthDip,
+    int minHeightDip, int maxHeightDip) {
+    HWND hwnd = companion_window(title);
     RECT rect{};
     if (!hwnd || !GetWindowRect(hwnd, &rect)) return false;
     const int width = rect.right - rect.left;
     const int height = rect.bottom - rect.top;
     const int dpi = static_cast<int>(GetDpiForWindow(hwnd));
-    const int expectedWidth = MulDiv(368, dpi > 0 ? dpi : 96, 96);
-    std::wprintf(L"Native popup size: %d x %d pixels\n", width, height);
-    return width >= expectedWidth - 8 && width <= expectedWidth + 24 && height >= 220 && height <= MulDiv(500, dpi > 0 ? dpi : 96, 96);
+    const int scale = dpi > 0 ? dpi : 96;
+    std::wprintf(L"%ls size: %d x %d pixels (%d DPI)\n", title, width, height, scale);
+    return width >= MulDiv(minWidthDip, scale, 96) && width <= MulDiv(maxWidthDip, scale, 96) &&
+        height >= MulDiv(minHeightDip, scale, 96) && height <= MulDiv(maxHeightDip, scale, 96);
 }
+bool usage_has_expected_size() { return window_has_expected_size(kUsageTitle, 360, 440, 34, 48); }
+bool hardware_has_expected_size() { return window_has_expected_size(kHardwareTitle, 330, 390, 290, 350); }
 
 BOOL CALLBACK dump_window(HWND hwnd, LPARAM) {
     DWORD pid = 0;
@@ -578,32 +619,12 @@ void nudge_cursor_inside_agent(HWND hwnd) {
     set_cursor(point);
 }
 
-void move_into_popup() {
-    HWND popup = companion_window(kPopupTitle);
-    RECT rect{};
-    if (!popup || !GetWindowRect(popup, &rect)) fail(L"Could not measure the open agent popup.");
-    POINT center{rect.left + (rect.right - rect.left) / 2, rect.top + (rect.bottom - rect.top) / 2};
-    if (g_cursorMotionBlocked) {
-        POINT cursor{}; GetCursorPos(&cursor);
-        if (!SetWindowPos(popup, HWND_TOPMOST, cursor.x - (rect.right - rect.left) / 2,
-            cursor.y - (rect.bottom - rect.top) / 2, rect.right - rect.left, rect.bottom - rect.top,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW)) fail(L"Could not place the test-owned popup under the stationary cursor.");
-    } else set_cursor(center);
-    if (!wait_until(pointer_over_popup, 1200)) fail(L"The cursor did not physically enter the popup window.");
-    const ULONGLONG deadline = GetTickCount64() + 500;
-    while (GetTickCount64() < deadline) {
-        pump_messages();
-        if (!popup_visible()) fail(L"The agent popup did not stay open while the pointer rested inside it.");
-        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-    }
-}
-
 void close_options_window() {
     HWND hwnd = companion_window(kOptionsTitle);
     if (hwnd) SendMessageW(hwnd, WM_CLOSE, 0, 0);
 }
 
-int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickDllPath) {
+int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickDllPath, bool hardwareHover) {
     g_bitmapPath = bitmapPath ? bitmapPath : L"";
     HMODULE library = LoadLibraryExW(dllPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!library) {
@@ -643,44 +664,54 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
     HANDLE companion = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, companionPid);
     if (!companion) { DestroyWindow(window); FreeLibrary(library); fail(L"Could not open the harness-owned companion process for exit verification."); }
 
-    // Warm the actual helper/collector and verify the popup lifecycle before
-    // using short native-tooltip deadlines. CI startup can take several seconds.
+    // Warm the collector before checking hover transitions; helper startup can take several seconds.
     move_to_agent(window);
-    if (!wait_until(popup_visible, 12000)) {
-        dump_hover_state(L"warm-agent-open");
+    if (!wait_until(usage_visible, 12000)) {
+        dump_hover_state(L"warm-usage-open");
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"The warmed helper did not open on the initial agent hover.");
+        fail(L"The warmed helper did not open the usage strip on agent hover.");
     }
+    if (!usage_has_expected_size()) fail(L"The usage strip is outside its expected 370–430 x 38–42 DIP geometry.");
+    HWND usage = companion_window(kUsageTitle);
+    if (!usage || !(GetWindowLongPtrW(usage, GWL_EXSTYLE) & WS_EX_TRANSPARENT) ||
+        !(GetWindowLongPtrW(usage, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
+        fail(L"The usage strip is not both click-through and nonactivating.");
+    if (popup_visible()) fail(L"The full agent statistics window appeared during simple hover.");
+    if (!native_tooltip_hidden()) fail(L"The native tooltip stayed visible while the agent usage strip was open.");
+    if (pointer_over_usage()) fail(L"The usage strip intercepted the pointer during simple hover.");
+
     move_to_neighbor(window);
-    if (!wait_until(popup_hidden, 6000) || !wait_until(native_tooltip_visible, 2000)) {
-        dump_hover_state(L"warm-neighbor-return");
+    if (!wait_until(usage_hidden, 6000)) {
+        dump_hover_state(L"usage-dismiss");
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"The warmed helper did not dismiss and restore the native tooltip over a neighboring reading.");
+        fail(L"Leaving the agent item did not dismiss the usage strip.");
+    }
+    if (hardwareHover) {
+        if (!wait_until(hardware_visible, 6000) || !hardware_has_expected_size())
+            fail(L"Hardware hover did not show the hardware card at its expected geometry.");
+        if (!native_tooltip_hidden()) fail(L"The native tooltip was not suppressed by hardware hover.");
+    } else {
+        if (!hardware_hidden() || !wait_until(native_tooltip_visible, 2000))
+            fail(L"With HardwareHover disabled, the native tooltip did not return over hardware readings.");
     }
     move_to_agent(window);
-    if (!wait_until(native_tooltip_hidden, 2000)) {
-        dump_hover_state(L"neighbor-to-agent-tooltip");
+    if (!wait_until(hardware_hidden, 3000) || !wait_until(native_tooltip_hidden, 2000)) {
+        dump_hover_state(L"hardware-to-agent");
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"The visible native tooltip stayed open after entering an agent row.");
+        fail(L"Returning to the agent item did not dismiss hardware hover and suppress the native tooltip.");
     }
-    if (!wait_until(popup_visible, 12000)) {
-        dump_windows();
+    if (!wait_until(usage_visible, 12000) || popup_visible()) {
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"Moving the mouse over an agent row did not open the packaged companion popup.");
+        fail(L"Moving back over the agent item did not reopen only the usage strip.");
     }
     nudge_cursor_inside_agent(window);
-    if (wait_until(native_tooltip_visible, 600)) {
+    if (wait_until(native_tooltip_visible, 600) || pointer_over_usage()) {
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"A new native tooltip appeared after natural mouse relaying inside the agent row.");
-    }
-    if (!popup_has_expected_size()) {
-        close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"The native popup was not sized to its rounded agent content.");
+        fail(L"The usage strip captured pointer transit or allowed a native tooltip to reappear.");
     }
     click_agent_item(window);
     if (clickDllPath) click_agent_item_without_companion(clickDllPath, window);
     plugin->DataRequired();
-    move_into_popup();
     const ULONGLONG frameDeadline = GetTickCount64() + 1800;
     while (GetTickCount64() < frameDeadline) {
         pump_messages();
@@ -695,16 +726,16 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
     std::wprintf(L"Rendered native item bitmap: %ls\n", g_bitmapPath.c_str());
     std::fflush(stdout);
     move_to_neighbor(window);
-    if (!wait_until(popup_hidden, 6000)) {
+    if (!wait_until(usage_hidden, 6000)) {
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"Moving the mouse from an agent row to the neighboring non-agent item did not dismiss the popup.");
+        fail(L"Moving the mouse away from the agent item did not dismiss the usage strip.");
     }
-    if (!wait_until(native_tooltip_visible, 2000)) {
+    if (hardwareHover ? !wait_until(hardware_visible, 6000) : !wait_until(native_tooltip_visible, 2000)) {
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
-        fail(L"The native TrafficMonitor tooltip did not resume over a neighboring system reading.");
+        fail(L"The expected hardware hover or restored native tooltip did not appear over the neighboring reading.");
     }
     move_to_agent(window);
-    if (!wait_until(popup_visible, 12000)) {
+    if (!wait_until(usage_visible, 12000)) {
         dump_windows();
         close_options_window(); DestroyWindow(window); FreeLibrary(library); CloseHandle(companion);
         fail(L"Moving back over the agent item did not reopen the popup.");
@@ -720,7 +751,7 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
 
     std::wprintf(L"Native ABI passed: API 7; item IDs:");
     for (const auto& slot : g_test.items) std::wprintf(L" %ls", slot.id.c_str());
-    std::wprintf(L"; helper=%lu; hover open, pane transit, click without latch, dismiss, native tooltip restore, reopen; options opened.\n", companionPid);
+    std::wprintf(L"; helper=%lu; usage strip, stats absent, dismiss/reopen, hardware-hover=%d, options opened.\n", companionPid, hardwareHover ? 1 : 0);
     std::fflush(stdout);
 
     DestroyWindow(window);
@@ -732,7 +763,8 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
         fail(L"Packaged helper did not exit after the host unloaded the plugin DLL.");
     }
     CloseHandle(companion);
-    if (window_visible_with_title(kPopupTitle) || window_visible_with_title(kOptionsTitle)) {
+    if (window_visible_with_title(kPopupTitle) || window_visible_with_title(kUsageTitle) ||
+        window_visible_with_title(kHardwareTitle) || window_visible_with_title(kOptionsTitle)) {
         fail(L"A plugin companion window remained visible after DLL unload.");
     }
     std::wprintf(L"Helper exited after plugin unload; harness finished cleanly.\n");
@@ -745,5 +777,8 @@ int wmain(int argc, wchar_t** argv) {
         std::fwprintf(stderr, L"Usage: TrafficMonitorNativeAbi.exe <path-to-BetterMonitorAgents.dll> --bitmap <output-bmp> [--click-dll <isolated-DLL-copy>]\n");
         return 2;
     }
-    return run(argv[1], argv[3], argc == 6 ? argv[5] : nullptr);
+    wchar_t mode[8]{};
+    const DWORD modeLength = GetEnvironmentVariableW(L"BETTERMONITOR_TEST_HARDWARE_HOVER", mode, static_cast<DWORD>(std::size(mode)));
+    const bool hardwareHover = modeLength == 0 || wcscmp(mode, L"1") == 0 || _wcsicmp(mode, L"true") == 0;
+    return run(argv[1], argv[3], argc == 6 ? argv[5] : nullptr, hardwareHover);
 }

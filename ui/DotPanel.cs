@@ -40,12 +40,13 @@ namespace BetterMonitor
         private int _tint, _blur, _generation;
         private long _openedAt;
         private ImageSource _localIcon;
+        private WriteableBitmap _liveFrame;
         internal bool Open { get; private set; }
         internal bool ShowUsage { get; private set; }
         internal bool Calling { get; private set; }
         internal Rectangle Bounds { get; private set; }
-        private const string More = "M 3,9 L 3,3 9,3 M 15,3 L 21,3 21,9 M 21,15 L 21,21 15,21 M 9,21 L 3,21 3,15";
-        private const string Less = "M 9,3 L 9,9 3,9 M 15,3 L 15,9 21,9 M 15,21 L 15,15 21,15 M 9,21 L 9,15 3,15";
+        private const string More = "M 4,15 L 12,7 20,15";
+        private const string Less = "M 4,9 L 12,17 20,9";
         private const string Bars = "M 4,18 L 4,13 M 9,18 L 9,6 M 14,18 L 14,10 M 19,18 L 19,3";
         private const string Phone = "M5,3 L8,3 Q9,3 9.3,4 L10.2,8 Q10.4,8.8 9.7,9.5 L8,11 Q10,15 14,16 L15.6,14.4 Q16,14 17,14 L21,15 Q22,15.2 22,16.3 L22,19 Q22,21 20,21 Q6,20 3,6 Q2.6,3 5,3 Z";
         private const string Hangup = "M2,15 Q1,14 2,12 C6,7 18,7 22,12 Q23,14 22,15 L19,17 Q18,18 17,17 L15,14 L9,14 L7,17 Q6,18 5,17 Z";
@@ -116,7 +117,9 @@ namespace BetterMonitor
                 VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         }
 
-        internal DotPanel()
+        internal DotPanel() : this(DotAppearance.Load()) { }
+
+        internal DotPanel(DotAppearance appearance)
         {
             Title = "BetterMonitor Dot";
             AllowsTransparency = true; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
@@ -136,13 +139,13 @@ namespace BetterMonitor
             CreateComposer();
             _compact.Height = CompactHeight;
             _compact.VerticalAlignment = VerticalAlignment.Bottom;
-            _appearance = DotAppearance.Load();
+            _appearance = appearance;
             RefreshPet();
             var toolbar = new Grid { VerticalAlignment = VerticalAlignment.Top, Height = 46, RenderTransform = _toolbarOffset,
                 Margin = new Thickness(10,4,10,0), Background = null };
             var left = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
             var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            _usage = Control("Usage", "Show allowance and agents", Bars, ToggleUsage);
+            _usage = Control("Usage", "Show statistics", Bars, ToggleUsage);
             _expand = Control("Expand", "Show conversation", More, ToggleSize);
             _back = Control("Return", "Back to Dot", "M 10,4 L 3,11 10,18 M 3,11 L 15,11 Q 21,11 21,18", ReturnToDot);
             _call = Control("Call", "Call Dot", Phone, Call);
@@ -174,12 +177,7 @@ namespace BetterMonitor
             Closing += delegate(object s, System.ComponentModel.CancelEventArgs e) {
                 if (!_disposed) { e.Cancel = true; Dismiss(); }
             };
-            Deactivated += delegate {
-                if (!Open || _disposed || _lifetime.ElapsedMilliseconds - _openedAt < 200) return;
-                var point = System.Windows.Forms.Cursor.Position;
-                if (_anchor.Contains(point) || Bounds.Contains(point) || _permissionPending) return;
-                Dismiss();
-            };
+            InstallInteraction();
         }
 
         internal void Configure(bool motion, int tint, int blur, bool avatar)
@@ -195,10 +193,17 @@ namespace BetterMonitor
             if (refresh) RefreshPet();
         }
 
-        internal void SetLocalImage(ImageSource icon)
+        internal void SetLocalPixels(byte[] pixels)
         {
-            _localIcon = icon;
-            if (NeedsFrame) _pet.Source = icon ?? _fallback;
+            if (pixels == null) _localIcon = null;
+            else {
+                if (_liveFrame == null) _liveFrame = new WriteableBitmap(64,64,96,96,PixelFormats.Pbgra32,null);
+                _liveFrame.WritePixels(new Int32Rect(0,0,64,64),pixels,256,0);
+                _localIcon = _liveFrame;
+            }
+            // Keep the live local frame for the next handoff without letting
+            // it replace the independently animated ChatGPT avatar.
+            if (!_dotAvatar || _appearance == null) _pet.Source = _localIcon ?? _fallback;
         }
 
         private void Notice(string text)
@@ -210,8 +215,9 @@ namespace BetterMonitor
         private void ToggleUsage()
         {
             ShowUsage = !ShowUsage;
+            if (Open && _expanded) SetLayout(true);
             _usage.Background = ShowUsage ? Paint("#26FFFFFF") : Brushes.Transparent;
-            Caption(_usage, ShowUsage ? "Hide allowance and agents" : "Show allowance and agents");
+            Caption(_usage, ShowUsage ? "Hide statistics" : "Show statistics");
         }
 
         private void ToggleSize()
@@ -228,6 +234,7 @@ namespace BetterMonitor
         {
             if (_expanded == large) return;
             _expanded = large;
+            _lastUse = _lifetime.ElapsedMilliseconds;
             _body.IsHitTestVisible = large;
             _compact.IsHitTestVisible = !large;
             if (Open) SetLayout(large);
@@ -267,7 +274,10 @@ namespace BetterMonitor
         private void SetLayout(bool large, bool opening = false)
         {
             var work = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(_anchor.Left, _anchor.Top)).WorkingArea;
-            var next = Placement(_origin, work, _dpi, large ? (int)LargeHeight : (int)CompactHeight);
+            int requested = large ? (int)LargeHeight : (int)CompactHeight;
+            if (large && ShowUsage)
+                requested = Math.Max((int)CompactHeight, Math.Min(requested, (int)(work.Height/_dpi)-370));
+            var next = Placement(_origin,work,_dpi,requested);
             var previous = Bounds;
             if (!opening && next == _shrinking) return;
             if (!opening && previous == next && _shrinking.IsEmpty) return;
@@ -362,10 +372,11 @@ namespace BetterMonitor
             _origin = anchor;
             if (PetX > anchor.Left && PetX < anchor.Right) _origin = new Rectangle(PetX,anchor.Y,1,anchor.Height);
             _dpi = Math.Max(0.75, Math.Min(6, dpi / 96.0));
+            _preloading = false;
             bool showThread = expanded || _showSite || _permissionPending || _reply != null || _waiting;
             _reply = null;
             bool reversing = IsVisible;
-            if (_loaded) ResumeSurface();
+            if (_loaded && (showThread || !_sleeping)) ResumeSurface();
             if (_expanded && !showThread) ShowConversation(false);
             Open = true; ++_generation; UpdateBubble();
             _openedAt = _lifetime.ElapsedMilliseconds;
@@ -375,6 +386,8 @@ namespace BetterMonitor
             var handle = new WindowInteropHelper(this).Handle;
             SetWindowPos(handle, new IntPtr(-1), Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height, 0x0240);
             SetForegroundWindow(handle); Activate();
+            _buttonDown = PointerDown(); _outside.Start();
+            MovePet(true);
             Tween(_scale, ScaleTransform.ScaleXProperty, reversing ? _scale.ScaleX : .35, 1, 260);
             Tween(_scale, ScaleTransform.ScaleYProperty, reversing ? _scale.ScaleY : .29, 1, 265);
             Tween(_slide, TranslateTransform.YProperty, reversing ? _slide.Y : (_facingDown ? -9 : 9), 0, 250);
@@ -395,10 +408,11 @@ namespace BetterMonitor
                 return;
             }
             Open = false;
-            _warm.Stop(); _avatarClock.Stop();
+            _warm.Stop(); _hoverWarm.Stop(); _outside.Stop(); _avatarClock.Stop();
             if (_intent != "send") CancelIntent();
             if (ShowUsage) ToggleUsage();
             int ticket = ++_generation;
+            MovePet(false);
             _hiddenAt = _lifetime.ElapsedMilliseconds;
             Tween(_scale, ScaleTransform.ScaleXProperty, _scale.ScaleX, .42, 170);
             Tween(_scale, ScaleTransform.ScaleYProperty, _scale.ScaleY, .34, 175);
@@ -415,7 +429,8 @@ namespace BetterMonitor
             if (_disposed) return;
             _disposed = true; _generation++;
             _inspectTimer.Stop(); _noticeTimer.Stop(); _avatarClock.Stop(); _warm.Stop();
-            _floatTimer.Stop();
+            _floatTimer.Stop(); _outside.Stop(); _hoverWarm.Stop();
+            if (_flight != null) _flight.Close();
             if (_float != null) _float.Close();
             ReleaseSurface();
             Close();

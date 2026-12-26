@@ -518,15 +518,7 @@ namespace BetterMonitor
 
         private static Drawing.Icon CreateTrayIcon()
         {
-            using (var bitmap = new Drawing.Bitmap(16, 16))
-            using (Drawing.Graphics g = Drawing.Graphics.FromImage(bitmap)) {
-                g.Clear(Drawing.Color.Transparent); g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var ring = new Drawing.Pen(Drawing.Color.FromArgb(65, 213, 192), 2.2f)) g.DrawEllipse(ring, 2, 2, 12, 12);
-                using (var dot = new Drawing.SolidBrush(Drawing.Color.FromArgb(232, 241, 252))) g.FillEllipse(dot, 6, 6, 4, 4);
-                IntPtr handle = bitmap.GetHicon();
-                try { return (Drawing.Icon)Drawing.Icon.FromHandle(handle).Clone(); }
-                finally { DestroyIcon(handle); }
-            }
+            return Drawing.Icon.ExtractAssociatedIcon(typeof(Shell).Assembly.Location) ?? (Drawing.Icon)Drawing.SystemIcons.Application.Clone();
         }
 
         private void HidePanel()
@@ -688,7 +680,7 @@ namespace BetterMonitor
             _disposed = true; _placementTimer.Stop(); _leaveTimer.Stop(); _motionTimer.Stop();
             _hoverTimer.Stop();
             StopEngine();
-            if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+            if (_tray != null) { var icon = _tray.Icon; _tray.Visible = false; _tray.Dispose(); if (icon != null) icon.Dispose(); }
             _panelWindow.Close(); _stripWindow.Close();
             Application.Current.Shutdown();
         }
@@ -742,6 +734,5 @@ namespace BetterMonitor
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
-        [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
     }
 }

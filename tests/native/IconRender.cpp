@@ -5,8 +5,44 @@
 
 static_assert(sizeof(SharedState) == 128);
 static_assert(offsetof(SharedState, panelState) == 56);
+static_assert(kLegacyMappingSize == 16536 && kMappingSize == 16664);
+static_assert(offsetof(HardwareSnapshot, values) == 8 && offsetof(HardwareSnapshot, physicalBytes) == 112);
+
+class StubTrafficMonitor final : public ITrafficMonitor {
+public:
+    explicit StubTrafficMonitor(int apiVersion) : apiVersion_(apiVersion) {}
+    int GetAPIVersion() override { return apiVersion_; }
+    const wchar_t* GetVersion() override { return L"stub"; }
+    double GetMonitorValue(MonitorItem item) override {
+        ++calls;
+        return 1000.25 + static_cast<int>(item);
+    }
+    const wchar_t* GetMonitorValueString(MonitorItem, int) override { return L""; }
+    void ShowNotifyMessage(const wchar_t*) override {}
+    unsigned short GetLanguageId() const override { return 1033; }
+    const wchar_t* GetPluginConfigDir() const override { return L""; }
+    int GetDPI(DPIType) const override { return 96; }
+    unsigned int GetThemeColor() const override { return 0; }
+    const wchar_t* GetStringRes(const wchar_t*, const wchar_t*) override { return L""; }
+    int calls{};
+private:
+    int apiVersion_;
+};
 
 int wmain(int argc, wchar_t** argv) {
+    HardwareSnapshot snapshot{};
+    publish_hardware_snapshot(&snapshot, nullptr);
+    StubTrafficMonitor oldHost(-1);
+    publish_hardware_snapshot(&snapshot, &oldHost);
+    assert(snapshot.sequence == 0 && oldHost.calls == 0);
+    StubTrafficMonitor host(0);
+    publish_hardware_snapshot(&snapshot, &host);
+    assert(snapshot.sequence == 2 && host.calls == 13);
+    for (int item = ITrafficMonitor::MI_UP; item <= ITrafficMonitor::MI_TODAY_DOWN_TRAFFIC; ++item)
+        assert(snapshot.values[item] == 1000.25 + item);
+    assert(snapshot.tick != 0 && static_cast<DWORD>(GetTickCount() - snapshot.tick) < 1000);
+    assert(snapshot.physicalBytes > 0 && snapshot.availableBytes <= snapshot.physicalBytes);
+
     constexpr int width = 360, height = 48;
     BITMAPINFO info{};
     auto& h = info.bmiHeader;
@@ -112,23 +148,18 @@ int wmain(int argc, wchar_t** argv) {
     drain(0);
     assert(GetGValue(ringPixels[28*31+15]) < 128);
 
-    // Panel controls replace only the center artwork. The allowance ring
-    // remains bit-identical, and voice remains visible with the panel closed.
+    // The open flag preserves the pet and allowance. Voice remains visible when closed.
     std::uint32_t normalPanel[32 * 32]{}, openPanel[32 * 32]{}, voicePanel[32 * 32]{};
     render_glyph(normalPanel, 32, 85, RGB(64,230,121), RGB(255,255,255), false, pet, 96, 0);
     render_glyph(openPanel, 32, 85, RGB(64,230,121), RGB(255,255,255), false, pet, 96, 0, 0, 0, 1);
     render_glyph(voicePanel, 32, 85, RGB(64,230,121), RGB(255,255,255), false, pet, 96, 0, 0, 0, 2);
-    int whiteCenter = 0, greenLive = 0, greenWithoutCall = 0;
-    for (int y=10; y<22; ++y) for (int x=10; x<22; ++x) {
-        const DWORD p = openPanel[y*32+x];
-        whiteCenter += (p >> 24) > 160 && GetRValue(p) > 220 && GetGValue(p) > 220 && GetBValue(p) > 220;
-    }
+    int greenLive = 0, greenWithoutCall = 0;
     for (int y=2; y<9; ++y) for (int x=24; x<31; ++x) {
         const DWORD live = voicePanel[y*32+x], idle = normalPanel[y*32+x];
         greenLive += (live >> 24) > 140 && GetGValue(live) > 150 && GetGValue(live) > GetRValue(live) * 1.5;
         greenWithoutCall += (idle >> 24) > 140 && GetGValue(idle) > 150 && GetGValue(idle) > GetRValue(idle) * 1.5;
     }
-    assert(whiteCenter >= 8);
+    assert(std::equal(std::begin(normalPanel),std::end(normalPanel),std::begin(openPanel)));
     assert(greenLive >= 4 && greenWithoutCall == 0);
     assert(openPanel[15*32+2] == normalPanel[15*32+2]);
     for (int x=0; x<32; ++x) assert(openPanel[31*32+x] == normalPanel[31*32+x]);
@@ -146,20 +177,26 @@ int wmain(int argc, wchar_t** argv) {
     page.state.iconSequence = 6;
     render(4, false, 0);
     assert((pixels[9*width+216] & 0xffffff) == 0x101014);
+    // Each draw must start from the same background, otherwise a second
+    // AlphaBlend darkens the antialiased edge even for an identical glyph.
+    auto panelRender = [&]() {
+        for (int y=0;y<height;++y) std::fill_n(pixels+y*width+240,48,0xff101014u);
+        render(5,false,0);
+    };
     page.state.panelState = 0;
-    render(5, false, 0);
+    panelRender();
     DWORD closedCache[32*32];
     for (int y=0; y<32; ++y) CopyMemory(closedCache+y*32, pixels+(8+y)*width+248, 32*sizeof(DWORD));
     page.state.panelState = 1;
-    render(5, false, 0);
+    panelRender();
     int invalidated = 0;
     for (int y=0; y<32; ++y) for (int x=0; x<32; ++x)
         invalidated += closedCache[y*32+x] != pixels[(8+y)*width+248+x];
-    assert(invalidated > 8);
+    assert(invalidated == 0);
     DWORD panelCache[32*32];
     for (int y=0; y<32; ++y) CopyMemory(panelCache+y*32, pixels+(8+y)*width+248, 32*sizeof(DWORD));
     page.state.panelState = 3;
-    render(5, false, 0);
+    panelRender();
     invalidated = 0;
     for (int y=0; y<32; ++y) for (int x=0; x<32; ++x)
         invalidated += panelCache[y*32+x] != pixels[(8+y)*width+248+x];

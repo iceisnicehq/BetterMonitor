@@ -28,12 +28,44 @@ struct IconFrame {
     BYTE pixels[64 * 64 * 4]; // premultiplied BGRA
 };
 static_assert(sizeof(IconFrame) == 16408);
-constexpr std::size_t kMappingSize = 128 + sizeof(IconFrame);
+struct HardwareSnapshot {
+    volatile LONG sequence;           // 0, odd while publishing; zero before first snapshot
+    DWORD tick;                       // 4, GetTickCount
+    double values[13];                // 8..111, MI_UP through MI_TODAY_DOWN_TRAFFIC
+    ULONGLONG physicalBytes;          // 112
+    ULONGLONG availableBytes;         // 120
+};
+static_assert(sizeof(HardwareSnapshot) == 128);
+static_assert(offsetof(HardwareSnapshot, sequence) == 0 && offsetof(HardwareSnapshot, tick) == 4);
+static_assert(offsetof(HardwareSnapshot, values) == 8 && offsetof(HardwareSnapshot, physicalBytes) == 112);
+static_assert(offsetof(HardwareSnapshot, availableBytes) == 120);
+constexpr std::size_t kLegacyMappingSize = 128 + sizeof(IconFrame);
+constexpr std::size_t kMappingSize = kLegacyMappingSize + sizeof(HardwareSnapshot);
 constexpr wchar_t kItemQuotaId[] = L"bm_agents_quota";
 constexpr wchar_t kItemActiveId[] = L"bm_agents_active";
 constexpr wchar_t kItemStatusId[] = L"bm_agents_status";
 
 enum class ItemKind { Quota, Active, Status };
+
+void publish_hardware_snapshot(HardwareSnapshot* snapshot, ITrafficMonitor* host) {
+    // V1.86 exposes ITrafficMonitor revision 0. The plug-in ABI revision
+    // (7) is independent of the host's data interface.
+    if (!snapshot || !host || host->GetAPIVersion() < 0) return;
+    InterlockedIncrement(&snapshot->sequence);
+    snapshot->tick = GetTickCount();
+    for (int item = ITrafficMonitor::MI_UP; item <= ITrafficMonitor::MI_TODAY_DOWN_TRAFFIC; ++item)
+        snapshot->values[item] = host->GetMonitorValue(static_cast<ITrafficMonitor::MonitorItem>(item));
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    if (GlobalMemoryStatusEx(&memory)) {
+        snapshot->physicalBytes = memory.ullTotalPhys;
+        snapshot->availableBytes = memory.ullAvailPhys;
+    } else {
+        snapshot->physicalBytes = 0;
+        snapshot->availableBytes = 0;
+    }
+    InterlockedIncrement(&snapshot->sequence);
+}
 
 struct SharedState {
     std::uint32_t magic;              // 0
@@ -241,21 +273,26 @@ public:
     }
     void DataRequired() override {
         ensure_mapping();
+        auto* host = app_.load(std::memory_order_acquire);
+        if (state_) {
+            auto* snapshot = reinterpret_cast<HardwareSnapshot*>(reinterpret_cast<std::uint8_t*>(state_) + kLegacyMappingSize);
+            publish_hardware_snapshot(snapshot, host);
+        }
         poll_and_start_helper();
     }
     const wchar_t* GetInfo(PluginInfoIndex index) override {
         switch (index) {
         case TMI_NAME: return L"BetterMonitor";
-        case TMI_DESCRIPTION: return L"Agent quota and activity for BetterMonitor";
+        case TMI_DESCRIPTION: return L"Hardware readings, agent usage and ChatGPT Dot";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.14.0";
+        case TMI_VERSION: return L"0.15.0";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
     }
     void OnInitialize(ITrafficMonitor* app) override {
-        app_ = app;
+        app_.store(app, std::memory_order_release);
         ensure_mapping();
     }
     void OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* value) override {
@@ -322,7 +359,8 @@ public:
     }
     int font_pt() const { return setting(112, 0, 72, 0); }
     int dpi_taskbar(HDC dc) const {
-        const int hostDpi = app_ ? app_->GetDPI(ITrafficMonitor::DPI_TASKBAR) : 0;
+        auto* host = app_.load(std::memory_order_acquire);
+        const int hostDpi = host ? host->GetDPI(ITrafficMonitor::DPI_TASKBAR) : 0;
         return hostDpi > 0 ? hostDpi : (dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96);
     }
     int dip_px(HDC dc, int dips) const { return MulDiv(dips, std::max(1, dpi_taskbar(dc)), 96); }
@@ -405,7 +443,7 @@ private:
     Item quota_;
     Item active_;
     Item status_;
-    ITrafficMonitor* app_{};
+    std::atomic<ITrafficMonitor*> app_{nullptr};
     HANDLE mapping_{};
     SharedState* state_{};
     std::wstring mappingName_;
@@ -579,12 +617,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
     const double cursorY = gy + 2.3 * scale * glyphScale;
     const double glyphStroke = std::max(2.6, diameter * scale * 0.10);
     const double tau = 2.0 * 3.14159265358979323846;
-    const bool panelOpen = (panelState & 1) != 0;
     const bool inCall = (panelState & 2) != 0;
-    const double chevronHalfWidth = markSize * scale * 0.26;
-    const double chevronTop = center - markSize * scale * 0.12;
-    const double chevronBottom = center + markSize * scale * 0.12;
-    const double chevronStroke = std::max(2.4, diameter * scale * 0.075);
     const double liveX = center + markSize * scale * 0.34;
     const double liveY = center - markSize * scale * 0.34;
     const double liveRadius = std::max(3.2, diameter * scale / 32.0 * 1.15);
@@ -644,15 +677,7 @@ void render_glyph(std::uint32_t* pixels, int diameter, int percent, COLORREF hue
                 }
                 double logoAlpha = 0;
                 Rgb logoColor = mix(baseLogo, glow, strength * (0.10 + 0.32 * pulse));
-                if (panelOpen) {
-                    const double chevronDistance = std::min(
-                        segment_distance(x, y, center - chevronHalfWidth, chevronTop, center, chevronBottom),
-                        segment_distance(x, y, center, chevronBottom, center + chevronHalfWidth, chevronTop));
-                    const double edge = std::clamp(chevronStroke / 2.0 + scale * 0.45 + 0.5 - chevronDistance, 0.0, 1.0);
-                    const double white = std::clamp(chevronStroke / 2.0 + 0.5 - chevronDistance, 0.0, 1.0);
-                    logoAlpha = edge;
-                    logoColor = mix({24, 26, 32}, {255,255,255}, white);
-                } else if (icon.custom) {
+                if (icon.custom) {
                     const int u = static_cast<int>(std::floor((x - markLeft) * 64 / (markSize * scale)));
                     const int v = static_cast<int>(std::floor((y - markTop) * 64 / (markSize * scale)));
                     if (u >= 0 && u < 64 && v >= 0 && v < 64) {
@@ -762,7 +787,7 @@ void draw_agent_glyph(HDC dc, int left, int top, int diameter, int percent,
         }
     }
     const int frame = animated ? animation_frame(ticks, icon.speed) : 0;
-    const LONG panelState = state ? InterlockedCompareExchange(&state->panelState, 0, 0) & 3 : 0;
+    const LONG panelState = state ? InterlockedCompareExchange(&state->panelState, 0, 0) & 2 : 0;
     // Width is derived from existing cache keys. Only the glow reaches
     // into the gutters. The pet and quota ring keep their original size.
     const int gutter = animated && icon.intensity > 0 ? MulDiv(4, dpi, 96) : 0;

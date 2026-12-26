@@ -81,7 +81,7 @@ namespace BetterMonitor
                 UpdateDraft();
                 if (_clearing) return;
                 _warm.Stop();
-                if (Open && !_loaded && !String.IsNullOrWhiteSpace(_entry.Text)) _warm.Start();
+                if (Open && (!_loaded || _sleeping) && !String.IsNullOrWhiteSpace(_entry.Text)) _warm.Start();
             };
             _entry.PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) {
@@ -91,7 +91,7 @@ namespace BetterMonitor
             };
             _warm.Tick += delegate {
                 _warm.Stop();
-                if (Open && !_loaded && !String.IsNullOrWhiteSpace(_entry.Text)) EnsureSurface();
+                if (Open && (!_loaded || _sleeping) && !String.IsNullOrWhiteSpace(_entry.Text)) { _preloading = true; EnsureSurface(); }
             };
             _avatarClock.Tick += delegate {
                 if (!Open || _expanded || !_animate || !_dotAvatar || _appearance == null) { _avatarClock.Stop(); return; }

@@ -51,6 +51,8 @@ namespace BetterMonitor
         public bool ShowStrip { get; set; }
         public bool LockPosition { get; set; }
         public bool HoverDetails { get; set; }
+        public bool DotWarmOnHover { get; set; }
+        public int DotKeepReadySeconds { get; set; }
         public bool DotExpanded { get; set; }
         public bool DotUseAvatar { get; set; }
         public int DotTransparencyPercent { get; set; }
@@ -81,6 +83,10 @@ namespace BetterMonitor
         public bool ShowQuotaRing { get; set; }
         public bool FollowWindowsAnimations { get; set; }
         public bool IconAutoReload { get; set; }
+        public bool HardwareHover { get; set; }
+        public bool HardwareTraffic { get; set; }
+        public bool HardwareTemperatures { get; set; }
+        public bool HardwareBars { get; set; }
         public bool PluginGlass { get; set; }
         public bool RefreshCodexLimits { get; set; }
         public int PluginTransparencyPercent { get; set; }
@@ -109,6 +115,8 @@ namespace BetterMonitor
 
         public Preferences()
         {
+            HardwareHover = HardwareTraffic = HardwareTemperatures = HardwareBars = true;
+            DotWarmOnHover = true; DotKeepReadySeconds = 15;
             DotUseAvatar = true; DotShortcut = true; DotReplyPreview = true;
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
             Sheet = new SpriteLayout();
@@ -139,6 +147,7 @@ namespace BetterMonitor
         public Preferences Clone()
         {
             return new Preferences {
+                DotWarmOnHover = DotWarmOnHover, DotKeepReadySeconds = DotKeepReadySeconds,
                 DotExpanded = DotExpanded, DotUseAvatar = DotUseAvatar, DotShortcut = DotShortcut, DotReplyPreview = DotReplyPreview,
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
                 UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),
@@ -151,6 +160,8 @@ namespace BetterMonitor
                 LowQuotaPercent = LowQuotaPercent, NotifyLowQuota = NotifyLowQuota,
                 PetLayout = PetLayout, PetRingOpacity = PetRingOpacity,
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
+                HardwareHover = HardwareHover, HardwareTraffic = HardwareTraffic,
+                HardwareTemperatures = HardwareTemperatures, HardwareBars = HardwareBars,
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 DotTransparencyPercent = DotTransparencyPercent, DotBlurRadius = DotBlurRadius,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
@@ -241,6 +252,7 @@ namespace BetterMonitor
             IntervalMs = Math.Max(1000, Math.Min(10000, IntervalMs == 0 ? 5000 : IntervalMs));
             HoverDelayMs = Math.Max(0, Math.Min(5000, HoverDelayMs));
             PluginAgentPadding = Math.Max(0, Math.Min(24, PluginAgentPadding));
+            DotKeepReadySeconds = Math.Max(5,Math.Min(300,DotKeepReadySeconds));
             DotTransparencyPercent = Math.Max(0, Math.Min(85, DotTransparencyPercent));
             DotBlurRadius = Math.Max(0, Math.Min(60, DotBlurRadius));
             PluginTransparencyPercent = Math.Max(0, Math.Min(85, PluginTransparencyPercent));

@@ -1,8 +1,10 @@
 # Build and run the standalone native ABI host against the packaged plugin.
 [CmdletBinding()]
 param(
-    [string]$Archive = 'dist/v0.14.0/BetterMonitor-TrafficMonitor-x64.zip',
+    [string]$Archive = 'dist/v0.15.0/BetterMonitor-TrafficMonitor-x64.zip',
     [string]$OutputDirectory = 'target/native-abi',
+    [ValidateSet('Both', 'Enabled', 'Disabled')]
+    [string]$HardwareHover = 'Both',
     [switch]$KeepRunDirectory,
     [switch]$CompileOnly
 )
@@ -64,6 +66,15 @@ if ($CompileOnly) {
     return
 }
 
+if ($HardwareHover -eq 'Both') {
+    foreach ($mode in @('Enabled', 'Disabled')) {
+        $modeTarget = Join-Path $target ("hover-" + $mode.ToLowerInvariant())
+        & $PSCommandPath -Archive $archivePath -OutputDirectory $modeTarget -HardwareHover $mode -KeepRunDirectory:$KeepRunDirectory
+        if ($LASTEXITCODE) { throw "Native hover mode $mode failed with exit code $LASTEXITCODE." }
+    }
+    return
+}
+
 $runRoot = Join-Path $target ('run-' + [Guid]::NewGuid().ToString('N'))
 $runFull = [System.IO.Path]::GetFullPath($runRoot)
 $targetFull = [System.IO.Path]::GetFullPath($target).TrimEnd('\')
@@ -75,6 +86,7 @@ $oldCodexHome = $env:CODEX_HOME
 $oldSettingsDir = $env:BETTERMONITOR_SETTINGS_DIR
 $oldProviders = $env:BETTERMONITOR_PROVIDERS
 $oldInterval = $env:BETTERMONITOR_INTERVAL_MS
+$oldHardwareHover = $env:BETTERMONITOR_TEST_HARDWARE_HOVER
 try {
     New-Item -ItemType Directory -Path $runFull | Out-Null
     $runCreated = $true
@@ -119,6 +131,7 @@ try {
         PluginAgentGap = 4
         PluginFontSizePt = 0
         Animations = $true
+        HardwareHover = ($HardwareHover -eq 'Enabled')
     } | ConvertTo-Json -Depth 8
     New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), $settings, [Text.UTF8Encoding]::new($false))
@@ -127,6 +140,7 @@ try {
     $env:BETTERMONITOR_SETTINGS_DIR = $settingsDir
     $env:BETTERMONITOR_PROVIDERS = 'codex'
     $env:BETTERMONITOR_INTERVAL_MS = '1000'
+    $env:BETTERMONITOR_TEST_HARDWARE_HOVER = if ($HardwareHover -eq 'Enabled') { '1' } else { '0' }
     Write-Output "Running native host against isolated package: $packageDir"
     $bitmap = Join-Path $target 'BetterMonitorNativeRows.bmp'
     & $hostExe $dll '--bitmap' $bitmap '--click-dll' $clickOnlyDll
@@ -136,6 +150,7 @@ try {
     $env:BETTERMONITOR_SETTINGS_DIR = $oldSettingsDir
     $env:BETTERMONITOR_PROVIDERS = $oldProviders
     $env:BETTERMONITOR_INTERVAL_MS = $oldInterval
+    $env:BETTERMONITOR_TEST_HARDWARE_HOVER = $oldHardwareHover
     if ($runCreated -and -not $KeepRunDirectory -and [string]::Equals(
         [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($runRoot)).TrimEnd('\'),
         $targetFull,

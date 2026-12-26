@@ -27,7 +27,7 @@ namespace BetterMonitor
         private static ComboBox Selector(string name)
         {
             var box = new ComboBox { MinWidth = 62, MaxDropDownHeight = 210, VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 7, 0), Padding = new Thickness(5, 3, 5, 3), Foreground = Brushes.Black };
+                Margin = new Thickness(0, 0, 7, 0), Padding = new Thickness(5, 3, 5, 3), Foreground = BrushOf("#F8F8F9") };
             System.Windows.Automation.AutomationProperties.SetName(box, name);
             return box;
         }
@@ -44,7 +44,7 @@ namespace BetterMonitor
         {
             var modes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
             var regular = new RadioButton { Content = "Image, clip or pack", Foreground = Foreground, IsChecked = !_draft.UseSpriteSheet };
-            _sheetMode = new RadioButton { Content = "Sprite sheet", Foreground = Foreground, Margin = new Thickness(16, 0, 0, 0), IsChecked = _draft.UseSpriteSheet };
+            _sheetMode = new RadioButton { Content = "Sprite sheet", Foreground = Foreground, Margin = new Thickness(5, 0, 0, 0), IsChecked = _draft.UseSpriteSheet };
             modes.Children.Add(regular); modes.Children.Add(_sheetMode);
             options.Children.Add(modes);
             options.Children.Add(single);
@@ -65,7 +65,7 @@ namespace BetterMonitor
             sheet.Children.Add(shape);
             sheet.Children.Add(Label("Count rows from the top. Frames play left to right. Choose fewer frames to skip empty cells at the end.", 12, false));
             var grid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-            foreach (int width in new[] { 0, 90, 74, 48 })
+            foreach (int width in new[] { 0, 124, 99, 56 })
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width == 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(width) });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             string[] headings = { "State", "Row", "Frames", "Preview" };
@@ -149,7 +149,7 @@ namespace BetterMonitor
         {
             StopSheet();
             if (_sheetMode.IsChecked != true || _iconToggle.IsChecked != true) return;
-            _sheetStatus.Foreground = BrushOf("#B3B0A7");
+            _sheetStatus.Foreground = BrushOf("#C2C2C6");
             if (String.IsNullOrWhiteSpace(_sheetPath.Text)) {
                 _sheetStatus.Text = "Choose a PNG, JPEG, BMP, GIF or WebP sheet. WebP requires FFmpeg."; return;
             }

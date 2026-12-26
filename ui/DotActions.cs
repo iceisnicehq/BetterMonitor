@@ -16,6 +16,7 @@ namespace BetterMonitor
         {
             if (_disposed || !Open || _inAction || _intent != null || _permissionPending) return;
             if (action == "send" && String.IsNullOrWhiteSpace(_entry.Text)) return;
+            _preloading = false; _hoverWarm.Stop();
             _intent = action; ++_gesture;
             _requestedAt = _lifetime.ElapsedMilliseconds;
             _warm.Stop();

@@ -29,15 +29,27 @@ The bundled TrafficMonitor executable also requires Microsoft's Visual C++ v14 r
 
 If upgrading from standalone BetterMonitor v0.2, exit it using its tray menu. In v0.1, right-click its strip and choose **Exit**. TrafficMonitor starts and stops the new agent helper automatically.
 
+## Settings and hardware
+
+Right-click TrafficMonitor’s tray icon and open **Plug-in Manage → BetterMonitor → Options**. Use **Ctrl + F** to find a setting, or select a page in the sidebar. Changes across pages stay in one draft until you press **Save**. **Cancel** discards that draft. The window uses the Windows 11 Mica backdrop where available and a dark fallback elsewhere.
+
+![BetterMonitor settings with sample taskbar readings](docs/images/windows-settings.png)
+
+Hover over a system reading for current network rates, daily traffic, CPU frequency, RAM used and available sensor readings. TrafficMonitor supplies the counters. Windows supplies total and available physical memory. The panel omits unsupported sensors. It does not need HWiNFO. TrafficMonitor Lite lacks the temperature sensors included in the standard edition.
+
+![Hardware hover panel with illustrative readings](docs/images/hardware-popup.png)
+
+Under **Hardware**, choose whether to show network traffic, temperatures and usage bars. Turn off **Hardware popup** to restore TrafficMonitor’s own tooltip. The native tooltip is also available if fresh hardware data stops arriving. Taskbar clicks, double-click actions and system notifications remain under TrafficMonitor’s control.
+
 ## Taskbar activity
 
 The allowance ring drains from the top down both sides, keeping the last colored segment below the pet. At zero only the neutral track remains. The percentage turns red below your low allowance threshold (15% by default). The activity sweep is independent of the allowance.
 
-While agents run, the count appears beside a small rotating pattern of dots. A dash (–) means idle. A question mark means the count is unavailable. The same indicator appears in **Agent status** and **Active agents**. Turning off **Animate agent activity and popup** keeps the count and removes the spinner. The working GIF timer is independent of the spinner.
+While agents run, the count appears beside a small rotating pattern of dots. A dash (–) means idle. A question mark means the count is unavailable. The same indicator appears in **Agent status** and **Active agents**. Turning off **Animations** keeps the count and removes the spinner. The working GIF timer is independent of the spinner.
 
 ## Codex allowance notifications
 
-Open **Plug-in Manage → BetterMonitor → Options → Codex allowance**. Set **Low allowance threshold** from 1% to 99% remaining. The taskbar percentage turns red below that level. **Notify me at or below this level** is on by default and can be turned off separately.
+Open **Plug-in Manage → BetterMonitor → Options → Usage and alerts**. Set **Low allowance threshold** from 1% to 99% remaining. The taskbar percentage turns red below that level. **Low allowance alert** is on by default and can be turned off separately.
 
 A confirmed reading at or below the threshold triggers one Windows notification for the primary Codex allowance period, including the remaining percentage and local reset time. The helper saves the last notified reset timestamp in `quota-alert-reset.txt` alongside its settings so restarting TrafficMonitor does not repeat the alert. Missing, expired and estimated readings do not trigger alerts.
 
@@ -45,18 +57,18 @@ Click **Test** to send a sample without changing your allowance or consuming the
 
 ## Custom agent icons
 
-Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The taskbar pet uses your local files. The Dot panel can show the animation from your ChatGPT account independently. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
+Open **Plug-in Manage → BetterMonitor → Options → Agent icon**. Browse for an **Idle icon**, check its preview and save. Use a tightly cropped transparent PNG for a personal Dot. The taskbar pet uses your local files. The Dot panel can show the animation from your ChatGPT account independently. Leave **Working icon** blank to use the same image with a breathing glow, or select a different image or clip for active chats.
 
 - Keep your file in a permanent local folder. With **Reload icon when source files change** enabled, replacing it at the same path updates the taskbar automatically. Clear both paths and save to restore the built-in Codex mark.
 - Set size to **0** for automatic sizing. In two-row Agent status, the built-in mark’s ring extends one pixel above and below the text when space allows. Custom pets use a larger ring inside the same slot. TrafficMonitor limits the icon to the available row height. You can hide the quota ring, change animation speed and pick the glow color, intensity and radius. The live **Activity preview** shows the working icon at two sizes with a sample 85% allowance. It reacts before you save and works even when no agent is running. The halo uses up to 4 DIP of available space on either side. Use 4 DIP for both side padding and the icon-to-text gap to see its full width. Set intensity to zero to disable just the glow.
 - **White sweep while agents run** moves a white highlight clockwise around the quota ring. The colored arc still shows the remaining allowance. The sweep signals activity and does not estimate task completion. Hide the ring to keep only the glow.
-- **Animate agent activity and popup** controls motion. **Respect Windows animation settings** is off by default so remote sessions can still animate. Turn it on to honor reduced motion.
+- **Animations** controls motion. **Follow Windows animation settings** is off by default so remote sessions can still animate. Turn it on to honor reduced motion.
 - PNG, JPEG, BMP, GIF and simple filled SVG paths and shapes work directly. For WebP, APNG, MP4, MOV, M4V, AVI, MKV or WebM, install [FFmpeg](https://ffmpeg.org/download.html) on PATH or put ffmpeg.exe beside BetterMonitor.exe. Animated WebP needs the webp_anim demuxer. No FFmpeg binary is bundled.
 - The helper decodes at most six seconds of each clip into 64 × 64 transparent frames at 10 fps. Audio is ignored. Use local files up to 32 MB. TrafficMonitor controls redraw frequency.
 
 ### Pet and ring
 
-Open **Configure icon → Pet and ring**. The live preview shows the selected layout and opacity for your custom icon, GIF or sprite sheet. Transparent backgrounds work best.
+Open **Ring and motion → Pet and ring**. The live preview shows the selected layout and opacity for your custom icon, GIF or sprite sheet. Transparent backgrounds work best.
 
 - **Depth effect** (default) lets the top of the pet overlap the ring and draws the lower arc over the pet. The effect uses the image’s transparency and position, so it works without subject detection.
 - **Ring in front** frames the pet inside the full circle.
@@ -67,7 +79,7 @@ Open **Configure icon → Pet and ring**. The live preview shows the selected la
 
 ### GIF playlists
 
-Under **Configure icon → Image, clip or pack**, add GIFs to the idle and working lists separately. Select multiple files at once. The primary file counts toward the limit of 12 per list. Keep the files in their selected locations.
+Under **Agent icon → Image, clip or pack**, add GIFs to the idle and working lists separately. Select multiple files at once. The primary file counts toward the limit of 12 per list. Keep the files in their selected locations.
 
 Enable **Shuffle** for a random order without repeats until the list is exhausted. Turn it off to play in list order. Each clip finishes before the next begins while the state stays the same. A change between working and idle switches lists immediately, except for packs with a dedicated finished animation.
 
@@ -75,7 +87,7 @@ Choose **Continuous loop** for uninterrupted working animation. Timed replay wai
 
 ### Working animation
 
-Under **Configure icon → Working animation**, choose how your working GIF, clip or sprite row plays. **Timed replay** plays it once when work starts, holds the first idle frame, then repeats after a pause of 1–5 minutes (default 3). The pause starts after the clip finishes. More agents joining an active session do not restart it.
+Under **Ring and motion → Working animation**, choose how your working GIF, clip or sprite row plays. **Timed replay** plays it once when work starts, holds the first idle frame, then repeats after a pause of 1–5 minutes (default 3). The pause starts after the clip finishes. More agents joining an active session do not restart it.
 
 **Once at start** waits for the next session. **Off** holds the idle pose throughout work. **Continuous loop** restores uninterrupted playback. If there is no idle image, the first working frame serves as the resting pose. A static working image stays visible unless you choose Off.
 
@@ -83,7 +95,7 @@ Under **Configure icon → Working animation**, choose how your working GIF, cli
 
 ### Import a single sprite sheet
 
-1. Open **Plug-in Manage → BetterMonitor → Options → Agent icon → Configure icon** and choose **Sprite sheet**.
+1. Open **Plug-in Manage → BetterMonitor → Options → Agent icon** and choose **Sprite sheet**.
 2. Click **Browse** and choose one local PNG, JPEG, BMP, static GIF or static WebP. Only WebP requires FFmpeg. Use an evenly spaced grid with no margins or gutters.
 3. Set **Columns** and **Rows** to the size of the full grid. Each can be 1–60, with up to 600 cells total. The sheet dimensions must divide evenly.
 4. Choose a **Row** for Idle, Working, Waiting, Finished and Error. Row 1 is at the top. Rows can be shared. **Use idle** reuses the idle animation and its frame count.
@@ -144,27 +156,31 @@ TrafficMonitor controls the taskbar window's placement, size and notification ic
 
 ## Talk to your Dot
 
-Click **Agent status**, the quota, or the count. The compact panel opens over the pet. Use **Ctrl + Alt + .** to toggle it when the shortcut is available. Right-click still opens TrafficMonitor’s menu.
+Click **Agent status**, the quota, or the count. Your local GIF stays on the taskbar and provides the starting frame for the animation into Dot. Use **Ctrl + Alt + .** to toggle it when the shortcut is available. Right-click still opens TrafficMonitor’s menu.
 
-1. On first use, select the expand icon and sign in to [ChatGPT Dot](https://chatgpt.com/dots) inside the panel. Select **Back to Dot** if you land on a different page. Your ChatGPT account needs access to [Dots](https://learn.chatgpt.com/docs/dots/channels).
+1. On first use, select the up arrow and sign in to [ChatGPT Dot](https://chatgpt.com/dots) inside the panel. Select **Back to Dot** if you land on a different page. Your ChatGPT account needs access to [Dots](https://learn.chatgpt.com/docs/dots/channels).
 2. Type in the compact panel. Press **Enter** to send or **Shift + Enter** for a new line. Select **+** for attachments or the microphone for dictation. The conversation remains available if a site control changes or if a web draft needs your attention.
-3. Hide the conversation with **Esc**, **×**, or a second click on the taskbar item. Three animated dots show a pending reply. Select the reply preview to reopen the conversation. To keep message text off your desktop, disable **Show reply text above the taskbar**.
+3. Hide the conversation by clicking outside, pressing **Esc**, selecting **×**, or clicking the taskbar item again. Three animated dots show a pending reply. Select the reply preview to reopen the conversation. To keep message text off your desktop, disable **Show reply text**.
 4. Use the phone to start a voice call. Approve microphone access in the panel if prompted. Hiding the panel keeps the call running. The floating call bar shows elapsed time and has mute and hang-up controls. Select the timer to return. **Use the red handset to end the call.** Exiting TrafficMonitor also closes the session.
-5. The chart button keeps the usage view beside Dot when space permits. You can still hover for usage with Dot closed.
+5. Use the up and down arrows to expand or shrink the conversation. The chart button opens **Show statistics** above Dot. Click the Dot menu or outside the panel to dismiss statistics. The panel fits below Dot when a top taskbar leaves no room above.
 
-Open **Plug-in Manage → BetterMonitor → Options → Dot panel** to choose the starting size, avatar, reply privacy, shortcut, transparency and blur. Turn off **Use ChatGPT’s Dot avatar when available** for your local animation in the compact view. The allowance ring and local GIF playlists stay independent of the conversation.
+Open **Plug-in Manage → BetterMonitor → Options → ChatGPT Dot** to choose the starting size, avatar, reply privacy, shortcut, transparency and blur. Turn off **Use ChatGPT’s Dot avatar when available** for your local animation in the compact view. The allowance ring and local GIF playlists stay independent of the conversation.
 
 ### Memory and privacy
 
 The compact view uses WPF. Opening it alone does not load a browser with the default settings. A nonempty draft can start warming the embedded conversation. Calls, attachments, dictation and expanded chat use the signed-in ChatGPT site in a separate, normal-user WebView2 process. There is no API key to configure. The site controls availability, call limits and network access. Changes to its layout or language can affect compact controls and reply detection. If a button is unavailable, expand the conversation and use ChatGPT’s own controls.
 
-An idle, dismissed web session exits after a short grace period. A call, an unfinished reply or an unsent draft can keep resources in use. The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A separate `DotAppearance.json` holds the display name and small idle animation frames for the native view. The plugin does not put chat contents, audio, account links or credentials into the taskbar’s shared memory. Reply previews are transient. To remove the local session and avatar, exit TrafficMonitor and delete those two items only. Leave `settings.json` in place to keep your preferences.
+With **Prepare chat on hover**, pausing over the expand arrow or the avatar inside the compact panel starts loading chat in the background. The taskbar hover strip needs no browser. The first uncached request still depends on the network. A dismissed, idle conversation can resume from memory for **15 seconds** by default. Change **Keep conversation ready** from 5 seconds to 5 minutes. Longer retention trades RAM for faster reopening. A call, an unfinished reply or an unsent draft can keep resources in use. The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A separate `DotAppearance.json` holds the display name and small idle animation frames for the native view. The plugin does not put chat contents, audio, account links or credentials into the taskbar’s shared memory. Reply previews are transient. To remove the local session and avatar, exit TrafficMonitor and delete those two items only. Leave `settings.json` in place to keep your preferences.
 
-## Agent hover
+## Usage strip and full statistics
 
-![Codex popup with sample quota and scrollable active chats](docs/images/codex-popup.png)
+Hover over the pet for a compact, click-through strip to its right on the taskbar. It shows remaining allowance, the reset date and countdown, and the active agent count. Moving away retracts it. Near the end of the taskbar, the strip moves just above the row to stay on screen.
 
-Move onto the usage panel to read and scroll. Move away from both the panel and the item to close it. The quota ring changes from green through amber to red. The working glow, sweep and hover delay are adjustable.
+![Usage strip with sample allowance and agent count](docs/images/usage-strip.png)
+
+Click the pet, then the chart button, for full statistics and the scrollable chat list. You can adjust the working glow, white sweep and hover delay independently.
+
+![Codex statistics with sample quota and scrollable active chats](docs/images/codex-popup.png)
 
 Enable **Frosted glass** in the plugin options. The usage panel and Dot have separate transparency and blur controls. Higher transparency shows more of the desktop. Higher blur softens more detail. The effect uses an in-memory sample of the area behind the window when it opens. The blurred sample stays fixed until dismissal. Dot blends it with the live background and animates the transition. No desktop image is written to disk.
 
@@ -180,7 +196,7 @@ Codex is the default provider. Scroll inside **Active chats** to see longer list
 
 Vorssaint's pinned [CodexReader.swift](https://github.com/vorssaint/vorssaint-utils/blob/fe2010cc7c76bad6fcaab035b37355da989f7553/Sources/Vorssaint/Services/AgentUsage/Harness/CodexReader.swift) uses task start and finish events to track open turns and rate-limit events to update allowance windows.
 
-The ring shows the **remaining** percentage in the primary Codex window. With **Refresh limits through signed-in Codex** enabled, the plugin asks the local Codex app server for account limits when session records are stale. This can contact OpenAI through Codex. Disable it for local logs only. A newer reading takes precedence, including an early reset. When a known deadline passes without fresh data, the panel labels the 100% reading as an estimate until Codex confirms the allowance. Missing quota data appears as dashes. [Codex account limits](https://learn.chatgpt.com/docs/app-server)
+The ring shows the **remaining** percentage in the primary Codex window. With **Refresh Codex limits** enabled, the plugin asks the local Codex app server for account limits when session records are stale. This can contact OpenAI through Codex. Disable it for local logs only. A newer reading takes precedence, including an early reset. When a known deadline passes without fresh data, the panel labels the 100% reading as an estimate until Codex confirms the allowance. Missing quota data appears as dashes. [Codex account limits](https://learn.chatgpt.com/docs/app-server)
 
 **Agents run today** counts distinct Codex chats and subagents with activity since local midnight. Multiple turns in one chat count once. **Used today** tracks changes in the primary allowance, including usage across resets. The daily figures come from local session records. A trailing `+` marks a minimum count and `≈` marks an estimated percentage when records are incomplete.
 
@@ -190,12 +206,12 @@ The host can store its settings beside its executable in a writable portable ins
 
 ## Build on Windows
 
-Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The plugin links its C++ runtime statically. The helper uses the .NET Framework compiler and WPF libraries supplied with Windows. The build downloads the pinned Microsoft.Web.WebView2 SDK from NuGet and checks its SHA-256 before extraction.
+Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Windows SDK. The plugin links its C++ runtime statically. The helper uses the .NET Framework compiler and WPF libraries supplied with Windows. The build renders the BetterMonitor vector mark into ten Windows icon sizes. The build downloads the pinned Microsoft.Web.WebView2 SDK from NuGet and checks its SHA-256 before extraction.
 
 ```powershell
 .\build.ps1 -Test
 .\tools\test-dot.ps1
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.14.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.14.0/BetterMonitor-win-x64.zip
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.0/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.0/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

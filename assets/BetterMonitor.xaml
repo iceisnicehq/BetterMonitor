@@ -1,0 +1,41 @@
+<DrawingImage xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+    <!-- A monitor trace inside an open allowance ring, drawn on a 64-unit grid. -->
+    <DrawingImage.Drawing>
+        <DrawingGroup>
+            <GeometryDrawing Brush="Transparent" Geometry="M0,0 H64 V64 H0 Z" />
+            <GeometryDrawing Geometry="M32,4 A28,28 0 1 0 32,60 A28,28 0 1 0 32,4">
+                <GeometryDrawing.Brush>
+                    <LinearGradientBrush StartPoint="0.05,0" EndPoint="0.95,1">
+                        <GradientStop Offset="0" Color="#105A79" />
+                        <GradientStop Offset="0.6" Color="#103652" />
+                        <GradientStop Offset="1" Color="#172643" />
+                    </LinearGradientBrush>
+                </GeometryDrawing.Brush>
+            </GeometryDrawing>
+            <GeometryDrawing Geometry="M40,5.7 A27.6,27.6 0 1 0 58.2,23.5">
+                <GeometryDrawing.Pen>
+                    <Pen Thickness="6.2" StartLineCap="Round" EndLineCap="Round">
+                        <Pen.Brush>
+                            <LinearGradientBrush StartPoint="0.3,0" EndPoint="0.72,1">
+                                <GradientStop Offset="0" Color="#71F4DB" />
+                                <GradientStop Offset="0.5" Color="#35C9ED" />
+                                <GradientStop Offset="1" Color="#608FFE" />
+                            </LinearGradientBrush>
+                        </Pen.Brush>
+                    </Pen>
+                </GeometryDrawing.Pen>
+            </GeometryDrawing>
+            <GeometryDrawing Geometry="M12,34 H19 L24,23 L30,45 L37,18.5 L42,34 H51">
+                <GeometryDrawing.Pen>
+                    <Pen Thickness="4.3" Brush="#F6FBFF" LineJoin="Round" StartLineCap="Round" EndLineCap="Round" />
+                </GeometryDrawing.Pen>
+            </GeometryDrawing>
+            <GeometryDrawing Brush="#78F2D2">
+                <GeometryDrawing.Geometry>
+                    <EllipseGeometry Center="51.45,12.35" RadiusX="5.55" RadiusY="5.55" />
+                </GeometryDrawing.Geometry>
+                <GeometryDrawing.Pen><Pen Brush="#162D41" Thickness="1.5" /></GeometryDrawing.Pen>
+            </GeometryDrawing>
+        </DrawingGroup>
+    </DrawingImage.Drawing>
+</DrawingImage>
