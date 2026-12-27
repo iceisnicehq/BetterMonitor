@@ -21,11 +21,17 @@ namespace BetterMonitor
             Expires=expires; Target=target; _timing=timing; Tentative=tentative; SourcePost=post;
         }
 
+        internal string ShortDate {
+            get {
+                return Target.HasValue ? Target.Value.ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture)
+                    : Tentative ? "Possible" : "Time TBD";
+            }
+        }
+
         internal string Caption {
             get {
                 if (!Target.HasValue) return Tentative ? "Tibo · reset possible" : "Tibo · reset planned";
-                string time=Target.Value.ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture);
-                return (Tentative ? "Hint · " : "Tibo · ") + _timing + time;
+                return (Tentative ? "Hint · " : "Tibo · ") + _timing + ShortDate;
             }
         }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -82,6 +83,19 @@ internal static class ChatScroll
         var thumb = Descendants<Thumb>(scroll).Single(t => t.IsVisible || t.ActualWidth > 0);
         Require(thumb.ActualWidth <= 8 && thumb.ActualWidth > 0, "The thumb must stay narrow.");
         if (args.Length != 0) Save(view, args[0] + "-top.png");
+        // A public reset belongs with allowance. It must remain accessible
+        // when there are two quota windows and twelve live chats.
+        const BindingFlags flags=BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        var noticeType=typeof(AgentPopover).Assembly.GetType("BetterMonitor.ResetNotice",true);
+        string raw=@"{""updated_at"":""2026-12-27T10:00:00Z"",""official_signal"":{
+            ""signal_type"":""promise"",""url"":""https://x.com/thsottiaux/status/1234567890123456789"",
+            ""at"":""2026-12-27T01:00:00Z"",""summary"":""Tomorrow by 4pm PST""}}";
+        var notice=noticeType.GetMethod("Parse",flags).Invoke(null,new object[]{raw,new DateTimeOffset(2026,12,27,10,0,0,TimeSpan.Zero)});
+        view.ApplyPreferences(new Preferences { ShowResetNews=true });
+        typeof(AgentPopover).GetMethod("SetResetNotice",flags).Invoke(view,new object[]{notice});
+        Layout(view,500);
+        var announcement=Descendants<TextBlock>(view).Single(t=>t.Text.StartsWith("Tibo · by "));
+        if (args.Length != 0) Save(view,args[0]+"-news.png");
         foreach (int height in new[] {500, 380}) {
             if (height == 380) {
                 codex["secondary"] = new Dictionary<string, object> {{"used_pct", 32}, {"window_minutes", 300},
@@ -89,7 +103,7 @@ internal static class ChatScroll
                 view.Update(frame);
             }
             Layout(view, height);
-            var fixedLabels = new[] {quota, header, today, used};
+            var fixedLabels = new[] {quota, header, today, used, announcement};
             var positions = fixedLabels.Select(t => t.TranslatePoint(new Point(), view).Y).ToArray();
             Require(fixedLabels.All(t => t.TranslatePoint(new Point(), view).Y + t.ActualHeight <= height + 1), "A fixed label is clipped.");
             for (int i = 0; i < 12; ++i) {

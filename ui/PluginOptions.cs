@@ -145,7 +145,8 @@ namespace BetterMonitor
             SettingRow(page,"\uE7ED","Test notification","Send a sample alert without changing your allowance.",test);
             Group(page,"Reset announcements");
             _resetNews = Switch(page,"\uE774","Show upcoming Codex resets","Check codex-reset.com every 10 minutes for Tibo’s posts. Your allowance stays separate.",_draft.ShowResetNews);
-            AddResetSource(page);
+            _resetNews.Checked+=delegate { DisplayNews(); };
+            _resetNews.Unchecked+=delegate { DisplayNews(); };
             Group(page,"Account usage");
             _refreshLimits = Switch(page,"\uE72C","Refresh Codex limits","Ask signed-in Codex for an update when local data is stale.",_draft.RefreshCodexLimits);
             _idleUsage = Switch(page,"\uE81C","Include usage from idle providers","Keep providers with recorded usage in the statistics view.",_draft.PluginShowIdleUsage);

@@ -5,7 +5,6 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -20,13 +19,11 @@ namespace BetterMonitor
     // moving stroke and both layers of the current pet share one geometry.
     internal sealed class UsageStrip : Grid
     {
-        internal const int Tail = 94, NewsWidth = 144, MinimumHeight = 36, DepthHeadroom = 3;
+        internal const int Tail = 94, NewsWidth = Tail, MinimumHeight = 36, DepthHeadroom = 3;
         private const double Stroke = 1.5;
         private readonly TextBlock _date, _countdown;
         private readonly Grid _news;
-        private readonly TextBlock _headline, _credit;
-        private Popup _creditPopup;
-        private readonly StackPanel _personal;
+        private readonly TextBlock _headline, _newsDate;
         internal ResetNotice Notice { get; private set; }
         internal int TailWidth { get { return Tail + (Notice==null ? 0 : NewsWidth); } }
         private readonly Border _divider;
@@ -80,18 +77,18 @@ namespace BetterMonitor
                 Background=new SolidColorBrush(Color.FromArgb(52,255,255,255)), Margin=new Thickness(1,7,0,7) };
             _tail.Children.Add(_divider);
             // Align the visible Segoe UI digits with the two native rows.
-            _personal = new StackPanel { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Left,
+            var personal = new StackPanel { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Left,
                 Width=Tail-8, Margin=new Thickness(2,0,0,4) };
-            _personal.Children.Add(_countdown = Line(13,true));
-            _personal.Children.Add(_date = Line(11.5,false));
-            _tail.Children.Add(_personal);
+            personal.Children.Add(_countdown = Line(13,true));
+            personal.Children.Add(_date = Line(11.5,false));
+            _tail.Children.Add(personal);
             _news = new Grid { HorizontalAlignment=HorizontalAlignment.Right, Width=NewsWidth, Visibility=Visibility.Collapsed };
             _news.Children.Add(new Border { Width=1, HorizontalAlignment=HorizontalAlignment.Left,
                 Background=_divider.Background, Margin=new Thickness(0,7,0,7) });
-            var details=new StackPanel { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(3,0,8,3) };
-            _headline=Line(12,true);
-            _credit=CreditLabel();
-            details.Children.Add(_headline); details.Children.Add(_credit);
+            var details=new StackPanel { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(2,0,6,4) };
+            details.Children.Add(_headline=Line(13,true));
+            _headline.Text="Tibo";
+            details.Children.Add(_newsDate=Line(11.5,false));
             _news.Children.Add(details);
             _tail.Children.Add(_news);
             body.Children.Add(_tail);
@@ -111,41 +108,11 @@ namespace BetterMonitor
         internal void SetNotice(ResetNotice notice)
         {
             if (ReferenceEquals(Notice,notice)) return;
-            if (notice==null) ShowCreditLink(false);
             Notice=notice;
             _tail.Width=TailWidth;
             _news.Visibility=notice==null ? Visibility.Collapsed : Visibility.Visible;
-            _headline.Text=notice==null ? "" : notice.Caption;
+            _newsDate.Text=notice==null ? "" : notice.ShortDate;
             _headline.Foreground=notice!=null && notice.Tentative ? Ink(247,205,134) : Ink(142,229,199);
-        }
-
-        private static TextBlock CreditLabel()
-        {
-            var label=Line(11,false);
-            label.HorizontalAlignment=HorizontalAlignment.Center;
-            label.Inlines.Add(ResetLinks.Credit());
-            return label;
-        }
-
-        // Keep the entire layered strip click-through at all times. Only
-        // the attribution gets a link-sized, non-activating input surface
-        // once the animation has finished. The original label animates out.
-        internal void ShowCreditLink(bool show)
-        {
-            if (!show || Notice==null || !_credit.IsVisible) {
-                _credit.Opacity=1;
-                if (_creditPopup!=null) _creditPopup.IsOpen=false;
-                return;
-            }
-            if (_creditPopup==null) {
-                var label=CreditLabel();
-                label.Background=new SolidColorBrush(Color.FromArgb(1,0,0,0));
-                _creditPopup=new Popup { PlacementTarget=_credit, Placement=PlacementMode.Relative,
-                    Child=label, StaysOpen=true, AllowsTransparency=true, Focusable=false };
-                _creditPopup.Opened+=delegate { if (_creditPopup.IsOpen) _credit.Opacity=0; };
-                _creditPopup.Closed+=delegate { _credit.Opacity=1; };
-            }
-            _creditPopup.IsOpen=true;
         }
 
         internal void SetLayout(double width, double height, Rect ring, double headroom = 0)
@@ -361,7 +328,6 @@ namespace BetterMonitor
             if (hardware) _panel.Children.Add(Hardware = new HardwareCard());
             else _panel.Children.Add(Usage = new UsageStrip());
             Content = _panel;
-            if (Usage!=null) IsVisibleChanged+=delegate { if (!IsVisible) Usage.ShowCreditLink(false); };
             SourceInitialized += delegate {
                 var handle = new WindowInteropHelper(this).Handle;
                 SetWindowLong(handle,-20,GetWindowLong(handle,-20) | 0x08000000 | 0x80 | 0x20);
@@ -428,7 +394,6 @@ namespace BetterMonitor
                 if (Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
                 return;
             }
-            if (Usage!=null) Usage.ShowCreditLink(false);
             bool resume = IsVisible && same;
             if (IsVisible && !resume) Hide();
             _position = pos; _ring = ring;
@@ -491,9 +456,6 @@ namespace BetterMonitor
             bool attached = strip && Usage.Attached;
             var fade = Move(attached ? 1 : resume ? Opacity : opening ? 0 : 1,opening || attached ? 1 : 0,
                             opening && !attached && (!strip || Usage.Notice==null) ? ms*2/3 : ms);
-            if (opening && strip && Usage.Notice!=null) fade.Completed+=delegate {
-                if (ticket==_turn && Showing && IsVisible) Usage.ShowCreditLink(true);
-            };
             if (!opening) fade.Completed += delegate {
                 if (ticket != _turn || Showing) return;
                 Hide();
@@ -506,7 +468,6 @@ namespace BetterMonitor
         {
             if (!Showing) return;
             ++_turn; Showing = false;
-            if (Usage!=null) Usage.ShowCreditLink(false);
             Motion(false,true,animate);
         }
 

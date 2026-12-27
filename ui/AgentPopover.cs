@@ -34,6 +34,8 @@ namespace BetterMonitor
         private readonly TextBlock _chatCount, _listHeading;
         private readonly Border _chatsCard, _providersCard, _agentsTodayCard, _quotaCard, _planChip, _emptyCard;
         private readonly StackPanel _secondaryRow;
+        private readonly StackPanel _resetDetails;
+        private ResetNotice _notice;
         private readonly Grid _header;
         private readonly FrostBackdrop _frost;
         internal TranslateTransform ContentMotion { get; private set; }
@@ -119,6 +121,8 @@ namespace BetterMonitor
             _secondaryRow = WindowRow("Weekly", out secondaryLabel, out secondaryShare, out secondaryMeter, out secondaryReset);
             _secondaryLabel = secondaryLabel; _secondaryShare = secondaryShare; _secondaryMeter = secondaryMeter; _secondaryReset = secondaryReset;
             _secondaryRow.Margin = new Thickness(0, 8, 0, 0); quota.Children.Add(_secondaryRow);
+            _resetDetails = new StackPanel { Margin = new Thickness(0,8,0,0), Visibility=Visibility.Collapsed };
+            quota.Children.Add(_resetDetails);
             _quotaCard.Child = quota;
             AddBodyChild(_quotaCard, GridLength.Auto);
 
@@ -167,6 +171,33 @@ namespace BetterMonitor
             Update(null);
         }
 
+        // A live announcement is supplemental. Keep its links inside the
+        // fixed allowance card so the chat list remains the only scroll area.
+        internal bool SetResetNotice(ResetNotice notice)
+        {
+            if (!_codexEnabled || !_preferences.ShowResetNews) notice=null;
+            if (ReferenceEquals(_notice,notice)) return false;
+            _notice=notice;
+            _resetDetails.Children.Clear();
+            _resetDetails.Visibility=notice==null ? Visibility.Collapsed : Visibility.Visible;
+            if (notice==null) return true;
+            _resetDetails.Children.Add(Divider());
+            var summary=T(notice.Caption,notice.Tentative ? Amber : Mint,13,true);
+            summary.Margin=new Thickness(0,6,0,2);
+            _resetDetails.Children.Add(summary);
+            var links=new Grid();
+            var credit=T("", SoftText,12);
+            credit.HorizontalAlignment=HorizontalAlignment.Left;
+            credit.Inlines.Add(ResetLinks.Link(notice,false,SoftText));
+            var post=T("",CodexBlue,12,true);
+            post.HorizontalAlignment=HorizontalAlignment.Right;
+            post.Inlines.Add(ResetLinks.Link(notice,true,CodexBlue));
+            links.Children.Add(credit);
+            links.Children.Add(post);
+            _resetDetails.Children.Add(links);
+            return true;
+        }
+
         private void AddBodyChild(UIElement child, GridLength height)
         {
             _body.RowDefinitions.Add(new RowDefinition { Height = height });
@@ -197,6 +228,7 @@ namespace BetterMonitor
             IDictionary<string, object> codex = Obj(frame, "codex");
             IDictionary<string, object> primary = Obj(codex, "primary"), secondary = Obj(codex, "secondary");
             _codexEnabled = ContainsProvider("codex");
+            if (!_codexEnabled || !_preferences.ShowResetNews) SetResetNotice(null);
             _header.Visibility = _codexEnabled ? Visibility.Visible : Visibility.Collapsed;
             double? remaining = Remaining(primary);
             string plan = StringOr(codex, "plan", "");

@@ -210,14 +210,18 @@ internal static class MonitorViews
         Assert(tail>94 && preview.ActualWidth==76+tail && strip.ActualHeight==36 && date.Text==personal,
             "The third section displaced the personal date, height or quota.");
         var headline=(System.Windows.Controls.TextBlock)Read(strip,"_headline");
-        var credit=(System.Windows.Controls.TextBlock)Read(strip,"_credit");
-        var link=credit.Inlines.FirstInline as System.Windows.Documents.Hyperlink;
-        Assert(headline.Text.StartsWith("Tibo") && link!=null && link.NavigateUri.AbsoluteUri=="https://codex-reset.com/" &&
-               new System.Windows.Documents.TextRange(link.ContentStart,link.ContentEnd).Text.Contains("codex-reset.com"),
-               "Missing label or attribution. Label="+headline.Text+" link="+(link==null ? "none" : link.NavigateUri.AbsoluteUri));
-        double available=headline.ActualWidth;
-        headline.Measure(new SizeD(double.PositiveInfinity,double.PositiveInfinity));
-        Assert(headline.DesiredSize.Width<=available+1 && credit.ActualWidth<available,"The new labels do not fit inside the capsule.");
+        var announcement=(System.Windows.Controls.TextBlock)Read(strip,"_newsDate");
+        var expected=new DateTimeOffset(2026,7,15,21,30,0,TimeSpan.Zero).ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture);
+        Assert(headline.Text=="Tibo" && announcement.Text==expected && tail==188,
+            "The hover must show exactly Tibo and the local date in a second clock-sized column.");
+        Assert(headline.TranslatePoint(new Point(),strip).Y<announcement.TranslatePoint(new Point(),strip).Y &&
+               Math.Abs(announcement.TranslatePoint(new Point(),strip).Y-date.TranslatePoint(new Point(),strip).Y)<.5,
+               "The two reset dates must share a baseline.");
+        foreach (var line in new[]{ headline,announcement }) {
+            double available=line.ActualWidth;
+            line.Measure(new SizeD(double.PositiveInfinity,double.PositiveInfinity));
+            Assert(line.DesiredSize.Width<=available+1,"The compact news column clipped its text.");
+        }
         refresh();
         var newsGrid=(FrameworkElement)Read(strip,"_news");
         var shape=(RectangleGeometry)((System.Windows.Shapes.Path)Read(strip,"_outline")).Data;
@@ -233,7 +237,7 @@ internal static class MonitorViews
         refresh();
         Assert(preview.ActualWidth==170 && newsGrid.Visibility==Visibility.Collapsed && date.Text==personal,
             "Clearing a watch left an empty third section.");
-        Console.WriteLine("Conditional reset section, attribution, independent quota, width, fade and dismissal passed.");
+        Console.WriteLine("Compact Tibo and date rows, independent quota, width, fade and dismissal passed.");
     }
 
     private static void CheckRetention(Assembly app, object face)

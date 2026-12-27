@@ -138,6 +138,8 @@ namespace BetterMonitor
                 WriteConfig();
                 UpdateOptionsPreview();
                 _dot.Poll(_preferences, _access);
+                if (_dot.Usage && _popover.SetResetNotice(CurrentNews) && _shown && _popup.IsVisible)
+                    PositionPopup();
                 if (_lastDotBounds != _dot.Bounds) {
                     _lastDotBounds = _dot.Bounds;
                     if (_dot.Usage && _shown && _popup.IsVisible && _motionTo == 1) {
