@@ -22,7 +22,7 @@ namespace BetterMonitor
         private TextBox _padding, _gap, _font, _delay;
         private readonly CheckBox _animations, _glass, _idleUsage;
         private readonly Slider _transparency, _blur, _dotTransparency, _dotBlur;
-        private readonly CheckBox _refreshLimits, _notifyLowQuota;
+        private readonly CheckBox _refreshLimits, _notifyLowQuota, _resetNews;
         private readonly Slider _lowQuota;
         private readonly CheckBox _dotExpanded, _dotAvatar, _dotShortcut, _dotPreview;
         internal event Action<int> TestQuotaAlert;
@@ -143,6 +143,9 @@ namespace BetterMonitor
             var test = Button("Test",false); test.MinWidth=84;
             test.Click += delegate { var handler=TestQuotaAlert; if (handler!=null) handler((int)_lowQuota.Value); };
             SettingRow(page,"\uE7ED","Test notification","Send a sample alert without changing your allowance.",test);
+            Group(page,"Reset announcements");
+            _resetNews = Switch(page,"\uE774","Show upcoming Codex resets","Check codex-reset.com every 10 minutes for Tibo’s posts. Your allowance stays separate.",_draft.ShowResetNews);
+            AddResetSource(page);
             Group(page,"Account usage");
             _refreshLimits = Switch(page,"\uE72C","Refresh Codex limits","Ask signed-in Codex for an update when local data is stale.",_draft.RefreshCodexLimits);
             _idleUsage = Switch(page,"\uE81C","Include usage from idle providers","Keep providers with recorded usage in the statistics view.",_draft.PluginShowIdleUsage);
@@ -155,6 +158,9 @@ namespace BetterMonitor
             AddProvider(page,"copilot","GitHub Copilot");
             AddProvider(page,"cursor","Cursor");
             AddProvider(page,"opencode","OpenCode");
+            _providers["codex"].Checked+=delegate { DisplayNews(); };
+            _providers["codex"].Unchecked+=delegate { DisplayNews(); };
+            DisplayNews();
             _animations.Checked += delegate { RefreshPreviewMotion(); };
             _animations.Unchecked += delegate { RefreshPreviewMotion(); };
             _followWindows.Checked += delegate { RefreshPreviewMotion(); };
@@ -391,6 +397,7 @@ namespace BetterMonitor
                 _draft.GlowRadius = (int)_glowRadius.Value; _draft.ShowQuotaRing = _quotaRing.IsChecked == true;
                 _draft.FollowWindowsAnimations = _followWindows.IsChecked == true; _draft.IconAutoReload = _autoReload.IsChecked == true;
                 _draft.RefreshCodexLimits = _refreshLimits.IsChecked == true;
+                _draft.ShowResetNews = _resetNews.IsChecked == true;
                 _draft.PluginShowIdleUsage = _idleUsage.IsChecked == true;
                 var selected = new List<string>(); foreach (var item in _providers) if (item.Value.IsChecked == true) selected.Add(item.Key);
                 _draft.Providers = selected.ToArray();

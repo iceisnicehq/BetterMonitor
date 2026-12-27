@@ -92,6 +92,8 @@ namespace BetterMonitor
         public bool HardwareBars { get; set; }
         public bool PluginGlass { get; set; }
         public bool RefreshCodexLimits { get; set; }
+        // Public tracker access is independent of the signed-in Codex quota reader.
+        public bool ShowResetNews { get; set; }
         public int PluginTransparencyPercent { get; set; }
         public int PluginBlurRadius { get; set; }
         public bool PluginShowIdleUsage { get; set; }
@@ -168,7 +170,7 @@ namespace BetterMonitor
                 PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
                 DotTransparencyPercent = DotTransparencyPercent, DotBlurRadius = DotBlurRadius,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
-                RefreshCodexLimits = RefreshCodexLimits,
+                RefreshCodexLimits = RefreshCodexLimits, ShowResetNews = ShowResetNews,
                 ShowNetwork = ShowNetwork, ShowCpu = ShowCpu, ShowRam = ShowRam, ShowGpu = ShowGpu,
                 ShowDisk = ShowDisk, ShowAgents = ShowAgents, ShowGraph = ShowGraph, ShowCost = ShowCost,
                 StripScalePercent = StripScalePercent,

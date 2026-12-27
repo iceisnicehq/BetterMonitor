@@ -43,6 +43,14 @@ namespace BetterMonitor
         private Preferences _preferences;
         private PluginOptions _options;
         private readonly DotChannel _dot = new DotChannel();
+        private readonly ResetFeed _resetFeed;
+        private volatile ResetNotice _resetNews;
+        private ResetNotice CurrentNews {
+            get {
+                var notice=_resetNews;
+                return notice!=null && notice.Expires>DateTimeOffset.UtcNow ? notice : null;
+            }
+        }
         private HwndSource _shortcut;
         private bool _shortcutSet, _wasPinned;
         private System.Drawing.Rectangle _lastDotBounds;
@@ -99,6 +107,9 @@ namespace BetterMonitor
                     if (!_disposed) MessageBox.Show("The Dot panel could not start. Check that Explorer is running and that the full plugin package is installed.", "BetterMonitor");
                 }));
             };
+            _resetFeed = new ResetFeed(delegate(string json) {
+                _resetNews=ResetNotice.Parse(json,DateTimeOffset.UtcNow);
+            });
             SetShortcut(); ConfigureNativeGlass();
             ApplyConfig(); StartEngine(); _poll.Start();
         }
@@ -172,7 +183,7 @@ namespace BetterMonitor
                 bool warm = _dotHoverDwell.Update(warmHover,_transitionClock.ElapsedMilliseconds);
                 if (clicks == _clickCounter) _dot.SetTaskbarHover(warm,_preferences);
                 if (_dot.Open) PublishTaskbarAreas(hostWindow);
-                RouteHover(hostWindow,overHost,clientCursor,_anchor);
+                RouteHover(hostWindow,overHost,clientCursor,_anchor,cursor);
                 PublishPanelState();
                 if (clicks != _clickCounter) {
                     // The host already hit-tested the click. The pointer can have
@@ -214,15 +225,26 @@ namespace BetterMonitor
             return ring;
         }
 
-        private void RouteHover(IntPtr host, bool onHost, POINT client, PopupRect item)
+        private void RouteHover(IntPtr host, bool onHost, POINT client, PopupRect item, POINT screenPoint)
         {
+            bool readingNews=false;
+            if (_hoverKind==1 && _strip!=null && _strip.Showing) {
+                var previous=_strip.Usage.Notice;
+                if (previous!=null) {
+                    var current=CurrentNews;
+                    if (current==null) { HideHover(); return; }
+                    if (!ReferenceEquals(current,previous)) _strip.Usage.SetNotice(current);
+                }
+                readingNews=host!=IntPtr.Zero && !_dot.Open && !_pointerItem &&
+                    _strip.OverNewsTail(screenPoint.X,screenPoint.Y);
+            }
             RECT full = new RECT();
-            bool hardware = !_pointerItem && onHost && _preferences.HardwareHover &&
+            bool hardware = !readingNews && !_pointerItem && onHost && _preferences.HardwareHover &&
                 HardwareSample.Fresh(_access,GetTickCount()) && GetClientRect(host,out full) &&
                 client.X >= full.Left && client.X < full.Right && client.Y >= full.Top && client.Y < full.Bottom;
             if (!_pointerItem) _ignorePet = false;
-            int next = _pointerItem && !_ignorePet ? 1 : hardware ? 2 : 0;
-            SuppressNativeTooltip(host,_pointerItem || hardware,onHost);
+            int next = readingNews || (_pointerItem && !_ignorePet) ? 1 : hardware ? 2 : 0;
+            SuppressNativeTooltip(host,_pointerItem || readingNews || hardware,onHost);
             if (_hoverKind != next) {
                 HideHover();
                 _hoverKind = next; _hoverSince = _transitionClock.ElapsedMilliseconds;
@@ -235,7 +257,12 @@ namespace BetterMonitor
                     _strip = new HoverWindow(false);
                     _strip.IsVisibleChanged += delegate { if (!_disposed) PublishPanelState(); };
                 }
-                if (!_strip.Showing) RefreshLimitsIfDue();
+                if (!_strip.Showing) {
+                    RefreshLimitsIfDue();
+                    // Snapshot the notice for this expansion. A poll completing
+                    // mid-animation must not move the target under the cursor.
+                    _strip.Usage.SetNotice(CurrentNews);
+                }
                 if (!_strip.Showing || _transitionClock.ElapsedMilliseconds >= _nextStripRefresh) {
                     _nextStripRefresh = _transitionClock.ElapsedMilliseconds + 500;
                     long reset; int remaining = Remaining(out reset);
@@ -554,6 +581,7 @@ namespace BetterMonitor
             _nextOptionsPreview = _transitionClock.ElapsedMilliseconds + 1000;
             var hardware = HardwareSample.Fresh(_access,GetTickCount()) ? HardwareSample.Read(_access,0) : null;
             long reset; int remaining = Remaining(out reset);
+            _options.ShowResetNotice(CurrentNews);
             _options.LiveReadings(hardware,remaining,reset,ActiveCount(),EstimatedReset(),_icons == null ? null : _icons.CurrentPixels);
         }
 
@@ -608,6 +636,9 @@ namespace BetterMonitor
 
         private void ApplyConfig()
         {
+            bool news=_preferences.ShowResetNews && Array.IndexOf(_preferences.Providers,"codex")>=0;
+            _resetFeed.SetEnabled(news);
+            if (!news) _resetNews=null;
             HardwareSample.SetCompactTray(_access,_preferences.CompactTrayTip);
             WriteConfig();
             if (_shown) ShowPopup(true);
@@ -845,6 +876,7 @@ namespace BetterMonitor
         {
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
             if (_poll != null) _poll.Stop();
+            if (_resetFeed != null) _resetFeed.Dispose();
             PublishPanelState();
             StopTransition();
             if (_strip != null) _strip.Close(); if (_hardware != null) _hardware.Close();

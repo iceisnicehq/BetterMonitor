@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.6'
+    [string]$OutputDirectory = 'dist/v0.15.7'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +68,13 @@ try {
         if ($LASTEXITCODE) { throw 'Settings and alert test build failed.' }
         & $check
         if ($LASTEXITCODE) { throw 'Settings or alert check failed.' }
+        foreach ($component in 'ResetFeed','ResetNotice') {
+            $newsCheck = Join-Path $out ($component+'Test.exe')
+            & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$newsCheck" /r:System.Web.Extensions.dll "ui\$component.cs" "tests\${component}Test.cs"
+            if ($LASTEXITCODE) { throw "$component test build failed." }
+            & $newsCheck
+            if ($LASTEXITCODE) { throw "$component checks failed." }
+        }
         $dotCheck = Join-Path $out 'DotBoundsAndNavigationTest.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$dotCheck" "/reference:$ui" /reference:System.Drawing.dll tests\DotBoundsAndNavigation.cs
         if ($LASTEXITCODE) { throw 'Dot test build failed.' }
@@ -85,6 +92,11 @@ try {
         if ($LASTEXITCODE) { throw 'Monitor surface test build failed.' }
         & $views $ui
         if ($LASTEXITCODE) { throw 'Monitor surface tests failed.' }
+        $hoverCheck = Join-Path $out 'ResetHoverTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$hoverCheck" @wpfReferences tests\ResetHoverTest.cs
+        if ($LASTEXITCODE) { throw 'Reset link test build failed.' }
+        & $hoverCheck $ui
+        if ($LASTEXITCODE) { throw 'Reset link checks failed.' }
         $caption = Join-Path $out 'SettingsCaption.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$caption" @wpfReferences tests\SettingsCaption.cs
         if ($LASTEXITCODE) { throw 'Settings caption test build failed.' }
@@ -137,7 +149,7 @@ try {
         Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt','assets/LICENSE-Normalization.txt' -Destination $package
         $imageDirectory = Join-Path $package 'docs/images'
         [void][IO.Directory]::CreateDirectory($imageDirectory)
-        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png' -Destination $imageDirectory
+        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png','docs/images/usage-news.png' -Destination $imageDirectory
 
         Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force
     } finally {

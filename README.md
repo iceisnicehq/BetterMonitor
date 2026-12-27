@@ -192,11 +192,23 @@ The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A sep
 
 ## Reset time and full statistics
 
-Hover over **Agent status** and the quota ring stretches around your pet, percentage and agent count. Only the reset information slides out to the right. The countdown uses **days:hours:minutes**, so **06:12:12** means 6 days, 12 hours and 12 minutes. The date uses an English month and your local time. If there is no room at the end of the taskbar, the reset appears above or below the item.
+Hover over **Agent status** and the quota ring stretches around your pet, percentage and agent count. Your personal reset clock slides out to the right. The countdown uses **days:hours:minutes**, so **06:12:12** means 6 days, 12 hours and 12 minutes. The date uses an English month and your local time. If there is no room at the end of the taskbar, the reset appears above or below the item.
 
-The colored edge drains from right to left as you use your allowance. While agents run, the whole outline pulses. Your GIF keeps playing from its current frame. In **Depth effect** mode the pet peeks over the top and the lower edge stays inside the pill. Move away to shrink it back into the ring. The hover stays click-through.
+The colored edge drains from right to left as you use your allowance. While agents run, the whole outline pulses. Your GIF keeps playing from its current frame. In **Depth effect** mode the pet peeks over the top and the lower edge stays inside the pill. Move away to shrink it back into the ring. The readings stay click-through.
 
 ![Expanded quota ring with the reset clock and sample readings](docs/images/usage-strip.png)
+
+### Upcoming Codex resets
+
+Enable **Plug-in Manage → BetterMonitor → Options → Usage and alerts → Show upcoming Codex resets** and save. This optional feature requires the **Codex** provider. During an active watch, the pill adds a third section with Tibo’s announcement. The link underneath opens the tracker. Choose **View post** in settings to read the original on X.
+
+![Example of a personal countdown alongside a public reset deadline](docs/images/usage-news.png)
+
+Data: [codex-reset.com](https://codex-reset.com/). The example pairs a public announcement with sample personal readings. A **by** time means a deadline, **~** marks an approximate time, and a hint is tentative. Dates use the PC’s local time zone. A notice never changes the personal percentage, countdown or alerts. When no current post qualifies, the pill returns to its usual width.
+
+With the switch on, the companion checks the [public forecast](https://codex-reset.com/developers) at startup and every ten minutes in the background. It uses no browser, API key, account details, cookies, chat text or usage data for this request. The tracker sees the connection IP address and a BetterMonitor version identifier. The source may delay the next check if it rate-limits requests. If the feed is unreachable or stale, the personal countdown keeps working.
+
+### Full statistics
 
 Click the pet, then the chart button, for full statistics and the scrollable chat list. You can adjust the working glow, white sweep and hover delay independently.
 
@@ -234,10 +246,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.6/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.6/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.6/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.6/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.6/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.7/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.7/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.7/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.7/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.7/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

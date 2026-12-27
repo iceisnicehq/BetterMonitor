@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -19,9 +20,15 @@ namespace BetterMonitor
     // moving stroke and both layers of the current pet share one geometry.
     internal sealed class UsageStrip : Grid
     {
-        internal const int Tail = 94, MinimumHeight = 36, DepthHeadroom = 3;
+        internal const int Tail = 94, NewsWidth = 144, MinimumHeight = 36, DepthHeadroom = 3;
         private const double Stroke = 1.5;
         private readonly TextBlock _date, _countdown;
+        private readonly Grid _news;
+        private readonly TextBlock _headline, _credit;
+        private Popup _creditPopup;
+        private readonly StackPanel _personal;
+        internal ResetNotice Notice { get; private set; }
+        internal int TailWidth { get { return Tail + (Notice==null ? 0 : NewsWidth); } }
         private readonly Border _divider;
         private readonly Grid _tail, _ink = new Grid();
         private readonly Border _backPet = new Border(), _frontPet = new Border();
@@ -73,10 +80,20 @@ namespace BetterMonitor
                 Background=new SolidColorBrush(Color.FromArgb(52,255,255,255)), Margin=new Thickness(1,7,0,7) };
             _tail.Children.Add(_divider);
             // Align the visible Segoe UI digits with the two native rows.
-            var reset = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin=new Thickness(2,0,6,4) };
-            reset.Children.Add(_countdown = Line(13,true));
-            reset.Children.Add(_date = Line(11.5,false));
-            _tail.Children.Add(reset);
+            _personal = new StackPanel { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Left,
+                Width=Tail-8, Margin=new Thickness(2,0,0,4) };
+            _personal.Children.Add(_countdown = Line(13,true));
+            _personal.Children.Add(_date = Line(11.5,false));
+            _tail.Children.Add(_personal);
+            _news = new Grid { HorizontalAlignment=HorizontalAlignment.Right, Width=NewsWidth, Visibility=Visibility.Collapsed };
+            _news.Children.Add(new Border { Width=1, HorizontalAlignment=HorizontalAlignment.Left,
+                Background=_divider.Background, Margin=new Thickness(0,7,0,7) });
+            var details=new StackPanel { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(3,0,8,3) };
+            _headline=Line(12,true);
+            _credit=CreditLabel();
+            details.Children.Add(_headline); details.Children.Add(_credit);
+            _news.Children.Add(details);
+            _tail.Children.Add(_news);
             body.Children.Add(_tail);
             Children.Add(body);
             _ink.Children.Add(new System.Windows.Shapes.Path { Data=_shape, StrokeThickness=Stroke,
@@ -89,6 +106,46 @@ namespace BetterMonitor
             Children.Add(_bloom); Children.Add(_ink); Children.Add(_frontPet); Children.Add(_call);
             IsVisibleChanged += delegate { Pulse(); };
             SetLayout(Tail,MinimumHeight,Rect.Empty);
+        }
+
+        internal void SetNotice(ResetNotice notice)
+        {
+            if (ReferenceEquals(Notice,notice)) return;
+            if (notice==null) ShowCreditLink(false);
+            Notice=notice;
+            _tail.Width=TailWidth;
+            _news.Visibility=notice==null ? Visibility.Collapsed : Visibility.Visible;
+            _headline.Text=notice==null ? "" : notice.Caption;
+            _headline.Foreground=notice!=null && notice.Tentative ? Ink(247,205,134) : Ink(142,229,199);
+        }
+
+        private static TextBlock CreditLabel()
+        {
+            var label=Line(11,false);
+            label.HorizontalAlignment=HorizontalAlignment.Center;
+            label.Inlines.Add(ResetLinks.Credit());
+            return label;
+        }
+
+        // Keep the entire layered strip click-through at all times. Only
+        // the attribution gets a link-sized, non-activating input surface
+        // once the animation has finished. The original label animates out.
+        internal void ShowCreditLink(bool show)
+        {
+            if (!show || Notice==null || !_credit.IsVisible) {
+                _credit.Opacity=1;
+                if (_creditPopup!=null) _creditPopup.IsOpen=false;
+                return;
+            }
+            if (_creditPopup==null) {
+                var label=CreditLabel();
+                label.Background=new SolidColorBrush(Color.FromArgb(1,0,0,0));
+                _creditPopup=new Popup { PlacementTarget=_credit, Placement=PlacementMode.Relative,
+                    Child=label, StaysOpen=true, AllowsTransparency=true, Focusable=false };
+                _creditPopup.Opened+=delegate { if (_creditPopup.IsOpen) _credit.Opacity=0; };
+                _creditPopup.Closed+=delegate { _credit.Opacity=1; };
+            }
+            _creditPopup.IsOpen=true;
         }
 
         internal void SetLayout(double width, double height, Rect ring, double headroom = 0)
@@ -108,7 +165,7 @@ namespace BetterMonitor
             // Keep the native readings live, even at zero transparency.
             // Only the new area behind the reset date needs a glass backdrop.
             if (Attached) {
-                double seam = Math.Max(0,width-Tail);
+                double seam = Math.Max(0,width-TailWidth);
                 var mask = new LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(1,0) };
                 mask.GradientStops.Add(new GradientStop(Colors.Transparent,seam/width));
                 mask.GradientStops.Add(new GradientStop(Colors.White,(seam+5)/width));
@@ -174,6 +231,15 @@ namespace BetterMonitor
             _shape.Rect=milliseconds>0 ? from : target;
             _shape.RadiusX=_shape.Rect.Height/2;
             if (HasPet) _portrait.Viewport=milliseconds>0 ? imageFrom : imageTo;
+            if (Notice!=null) {
+                double opacity=opening && !resume ? 0 : _news.Opacity;
+                _news.BeginAnimation(OpacityProperty,null);
+                _news.Opacity=milliseconds>0 ? opacity : opening ? 1 : 0;
+                if (milliseconds>0)
+                    _news.BeginAnimation(OpacityProperty,new DoubleAnimation(opacity,opening ? 1 : 0,
+                        TimeSpan.FromMilliseconds(milliseconds*(opening ? .55 : .4))) {
+                        BeginTime=TimeSpan.FromMilliseconds(opening && !resume ? milliseconds*.35 : 0) });
+            }
             if (milliseconds <= 0) return;
             var ease = new CubicEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut };
             var duration = TimeSpan.FromMilliseconds(milliseconds);
@@ -295,6 +361,7 @@ namespace BetterMonitor
             if (hardware) _panel.Children.Add(Hardware = new HardwareCard());
             else _panel.Children.Add(Usage = new UsageStrip());
             Content = _panel;
+            if (Usage!=null) IsVisibleChanged+=delegate { if (!IsVisible) Usage.ShowCreditLink(false); };
             SourceInitialized += delegate {
                 var handle = new WindowInteropHelper(this).Handle;
                 SetWindowLong(handle,-20,GetWindowLong(handle,-20) | 0x08000000 | 0x80 | 0x20);
@@ -303,7 +370,12 @@ namespace BetterMonitor
 
         internal static Rectangle StripBounds(Rectangle item, Rectangle ring, Rectangle screen, Rectangle work, double scale)
         {
-            int tail = Math.Min(screen.Width,(int)Math.Round(UsageStrip.Tail*scale));
+            return StripPlacement(item,ring,screen,work,scale,UsageStrip.Tail);
+        }
+
+        internal static Rectangle StripPlacement(Rectangle item, Rectangle ring, Rectangle screen, Rectangle work, double scale, int tailWidth)
+        {
+            int tail = Math.Min(screen.Width,(int)Math.Round(tailWidth*scale));
             int gap = Math.Max(2,(int)Math.Round(5*scale));
             int min = (int)Math.Round(UsageStrip.MinimumHeight*scale);
             int h = Math.Max(min,Math.Min(item.Height+(int)Math.Round(4*scale),(int)Math.Round(48*scale)));
@@ -343,7 +415,8 @@ namespace BetterMonitor
                 pos = PluginHost.ComputePopupBounds(item.Left,item.Top,item.Right,item.Bottom,work,w,h,gap);
                 if (!dot.IsEmpty && pos.IntersectsWith(dot)) pos = PluginHost.SideBounds(pos,dot,work,gap);
             } else {
-                pos = StripBounds(item,ring,screen,work,scale);
+                if (Usage.Notice!=null && screen.Width<Math.Round(Usage.TailWidth*scale)) Usage.SetNotice(null);
+                pos = StripPlacement(item,ring,screen,work,scale,Usage.TailWidth);
                 if (p.PetLayout == PetLayer.Depth && pixels != null && !ring.IsEmpty && pos.Contains(ring)) {
                     var body = pos;
                     pos = WithPetHeadroom(body,screen.Top,scale);
@@ -355,6 +428,7 @@ namespace BetterMonitor
                 if (Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
                 return;
             }
+            if (Usage!=null) Usage.ShowCreditLink(false);
             bool resume = IsVisible && same;
             if (IsVisible && !resume) Hide();
             _position = pos; _ring = ring;
@@ -383,6 +457,15 @@ namespace BetterMonitor
             SetWindowPos(hwnd,new IntPtr(-1),pos.Left,pos.Top,pos.Width,pos.Height,0x0250);
         }
 
+        internal bool OverNewsTail(int x,int y)
+        {
+            if (!Showing || !IsVisible || Usage==null || Usage.Notice==null) return false;
+            var local=Usage.PointFromScreen(new Point(x,y));
+            // Span the small gap when the capsule has to sit above the tray.
+            return local.X>=Usage.ActualWidth-Usage.TailWidth-6 && local.X<Usage.ActualWidth &&
+                local.Y>=-6 && local.Y<Usage.ActualHeight+6;
+        }
+
         private static DoubleAnimation Move(double from,double to,int milliseconds)
         {
             return new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(milliseconds)) {
@@ -407,7 +490,10 @@ namespace BetterMonitor
             // solid while it changes shape and hand it back at the last frame.
             bool attached = strip && Usage.Attached;
             var fade = Move(attached ? 1 : resume ? Opacity : opening ? 0 : 1,opening || attached ? 1 : 0,
-                            opening && !attached ? ms*2/3 : ms);
+                            opening && !attached && (!strip || Usage.Notice==null) ? ms*2/3 : ms);
+            if (opening && strip && Usage.Notice!=null) fade.Completed+=delegate {
+                if (ticket==_turn && Showing && IsVisible) Usage.ShowCreditLink(true);
+            };
             if (!opening) fade.Completed += delegate {
                 if (ticket != _turn || Showing) return;
                 Hide();
@@ -420,6 +506,7 @@ namespace BetterMonitor
         {
             if (!Showing) return;
             ++_turn; Showing = false;
+            if (Usage!=null) Usage.ShowCreditLink(false);
             Motion(false,true,animate);
         }
 

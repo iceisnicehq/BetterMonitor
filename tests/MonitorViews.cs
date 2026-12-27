@@ -189,6 +189,53 @@ internal static class MonitorViews
         }
     }
 
+    private static void CheckResetNews(Assembly app,FrameworkElement preview,ImageSource mark,string folder)
+    {
+        Type news=app.GetType("BetterMonitor.ResetNotice",true);
+        const string signal=@"{""updated_at"":""2026-07-14T11:00:00Z"",""official_signal"":{
+            ""signal_type"":""promise"",""url"":""https://x.com/thsottiaux/status/1234567890123456789"",
+            ""at"":""2026-07-14T10:00:00Z"",""summary"":""Tomorrow by 2:30pm PDT""}}";
+        object watch=Call(news,null,"Parse",signal,new DateTimeOffset(2026,7,14,11,0,0,TimeSpan.Zero));
+        Assert(watch!=null,"Missing synthetic schedule.");
+        long due=DateTimeOffset.UtcNow.AddDays(4).ToUnixTimeSeconds();
+        var layer=Enum.Parse(app.GetType("BetterMonitor.PetLayer"),"Depth");
+        var strip=(FrameworkElement)Read(preview,"_strip");
+        var date=(System.Windows.Controls.TextBlock)Read(strip,"_date");
+        Action refresh=delegate { Call(preview.GetType(),preview,"Refresh",74,due,2,false,false,15,true,mark,null,layer,68,4); Layout(preview); };
+        refresh();
+        string personal=date.Text;
+        Call(preview.GetType(),preview,"SetNotice",watch);
+        refresh();
+        int tail=(int)strip.GetType().GetProperty("TailWidth",All).GetValue(strip,null);
+        Assert(tail>94 && preview.ActualWidth==76+tail && strip.ActualHeight==36 && date.Text==personal,
+            "The third section displaced the personal date, height or quota.");
+        var headline=(System.Windows.Controls.TextBlock)Read(strip,"_headline");
+        var credit=(System.Windows.Controls.TextBlock)Read(strip,"_credit");
+        var link=credit.Inlines.FirstInline as System.Windows.Documents.Hyperlink;
+        Assert(headline.Text.StartsWith("Tibo") && link!=null && link.NavigateUri.AbsoluteUri=="https://codex-reset.com/" &&
+               new System.Windows.Documents.TextRange(link.ContentStart,link.ContentEnd).Text.Contains("codex-reset.com"),
+               "Missing label or attribution. Label="+headline.Text+" link="+(link==null ? "none" : link.NavigateUri.AbsoluteUri));
+        double available=headline.ActualWidth;
+        headline.Measure(new SizeD(double.PositiveInfinity,double.PositiveInfinity));
+        Assert(headline.DesiredSize.Width<=available+1 && credit.ActualWidth<available,"The new labels do not fit inside the capsule.");
+        refresh();
+        var newsGrid=(FrameworkElement)Read(strip,"_news");
+        var shape=(RectangleGeometry)((System.Windows.Shapes.Path)Read(strip,"_outline")).Data;
+        Assert(shape.Rect.Width>preview.ActualWidth-2,"The animated outline did not extend to the announcement.");
+        var pos=date.TranslatePoint(new Point(),preview);
+        Assert(pos.X>75 && pos.X+date.ActualWidth<175,"The user's personal date moved into another section.");
+        Render(preview,folder,"usage-news");
+        Call(strip.GetType(),strip,"Morph",true,false,235);
+        Assert(newsGrid.Opacity==0,"The new label flashed on the first frame.");
+        Call(strip.GetType(),strip,"Morph",true,true,0);
+        Assert(newsGrid.Opacity==1,"Reduced motion must immediately reveal news.");
+        Call(preview.GetType(),preview,"SetNotice",new object[]{null});
+        refresh();
+        Assert(preview.ActualWidth==170 && newsGrid.Visibility==Visibility.Collapsed && date.Text==personal,
+            "Clearing a watch left an empty third section.");
+        Console.WriteLine("Conditional reset section, attribution, independent quota, width, fade and dismissal passed.");
+    }
+
     private static void CheckRetention(Assembly app, object face)
     {
         var gateType=app.GetType("BetterMonitor.DotHoverDwell",true);
@@ -310,6 +357,17 @@ internal static class MonitorViews
             var sections=(System.Collections.IList)Read(win,"_sections");
             Assert(sections.Count>=7,"Missing settings page.");
             var query=(System.Windows.Controls.TextBox)Read(win,"_search");
+            query.Text="upcoming Codex resets";
+            Assert(Read(win,"_firstResult")!=null,"Settings search missed the reset news switch.");
+            query.Text="";
+            var toggleNews=(System.Windows.Controls.CheckBox)Read(win,"_resetNews");
+            Assert(!toggleNews.IsChecked.GetValueOrDefault(),"Public reset news must be opt-in.");
+            var providers=(System.Collections.IDictionary)Read(win,"_providers");
+            var codex=(System.Windows.Controls.CheckBox)providers["codex"];
+            codex.IsChecked=false;
+            Assert(!toggleNews.IsEnabled,"News should pause while Codex is disabled.");
+            codex.IsChecked=true;
+            Assert(toggleNews.IsEnabled,"Reset news switch stayed disabled after enabling Codex.");
             query.Text="compact tray";
             Assert(Read(win,"_firstResult")!=null,"Settings search missed the tray toggle.");
             var tray=(System.Windows.Controls.CheckBox)Read(win,"_compactTrayTip");
@@ -466,6 +524,7 @@ internal static class MonitorViews
         Call(preview.GetType(),preview,"Refresh",74,DateTimeOffset.UtcNow.AddDays(3).AddHours(1).ToUnixTimeSeconds(),1,false,false,15,true,mark,null,
              Enum.Parse(app.GetType("BetterMonitor.PetLayer"),"Depth"),68,4);
         Layout(preview); Render(preview,folder,"usage-strip");
+        CheckResetNews(app,preview,mark,folder);
         var hover=app.GetType("BetterMonitor.HoverWindow",true);
         var host=app.GetType("BetterMonitor.PluginHost",true);
         foreach(double scale in new[]{1d,1.25,1.5,2d}) {
@@ -479,6 +538,13 @@ internal static class MonitorViews
             Assert(screen.Contains(rect) && rect.Contains(native) && rect.Left>=item.Left &&
                    rect.Right==item.Right+(int)Math.Round(94*scale) && rect.Top<=item.Top && rect.Bottom>=item.Bottom,
                    "The capsule must start at the pet and append only reset details.");
+            int extended=94+(int)strip.GetType().GetField("NewsWidth",All).GetRawConstantValue();
+            var newsBounds=(RectI)Call(hover,null,"StripPlacement",item,native,screen,work,scale,extended);
+            Assert(newsBounds.Contains(native) && newsBounds.Left==rect.Left && newsBounds.Height==rect.Height &&
+                   newsBounds.Right==item.Right+(int)Math.Round(extended*scale),"News shifted the pet or failed to scale.");
+            var edgeNews=(RectI)Call(hover,null,"StripPlacement",new RectI(-80,955,68,35),new RectI(-77,958,28,28),screen,work,scale,extended);
+            Assert(screen.Contains(edgeNews) && edgeNews.Bottom<=955 && edgeNews.Width==(int)Math.Round(extended*scale),
+                "The announcement must stay readable above the tray near a screen edge.");
             var depth=(RectI)Call(hover,null,"WithPetHeadroom",rect,screen.Top,scale);
             Assert(depth.Bottom==rect.Bottom && depth.Left==rect.Left && depth.Right==rect.Right &&
                    rect.Top-depth.Top==(int)Math.Round(3*scale),"Pet headroom must extend only the top of the window.");

@@ -16,4 +16,6 @@ The BetterMonitor helper redistributes Microsoft.Web.WebView2 1.0.3650.58, inclu
 
 [ChatGPT Dot Orb](https://github.com/canyrtcn/chatgpt-dot-orb) informed the design of the embedded conversation and call controls. Copyright (c) 2026 canyrtcn / ChatGPT Dot Orb Contributors. [Upstream MIT license](https://github.com/canyrtcn/chatgpt-dot-orb/blob/main/LICENSE). BetterMonitor implements its own WPF and WebView2 integration. ChatGPT and Dot are provided by OpenAI.
 
+The optional Codex reset announcement display uses the public [Codex Reset API](https://codex-reset.com/developers). Data: [codex-reset.com](https://codex-reset.com/). BetterMonitor converts supplied times to the local time zone, identifies unambiguous deadlines in the linked public post when needed, and labels tentative information separately. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 [CodeNotch](https://github.com/vinzdg/codenotch) inspired the allowance indicator. [Vorssaint Utils](https://github.com/vorssaint/vorssaint-utils) informed the provider integrations and agent dashboard. [ClaudeUsageTray](https://github.com/jcyrio/ClaudeUsageTray) documented Windows Claude Desktop history locations. BetterMonitor is an independent project.
