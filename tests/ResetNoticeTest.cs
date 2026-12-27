@@ -37,7 +37,7 @@ internal static class ResetNoticeTest
         var expected=new DateTimeOffset(2026,12,28,0,0,0,TimeSpan.Zero);
         Require(notice!=null && notice.Target==expected && !notice.Tentative,"Use the Pacific day of the source post, not the UTC or poll date.");
         Require(notice.SourcePost==Post && notice.Expires>Now && notice.Expires<=Now.AddMinutes(20),"Bad link or expiration.");
-        Require(notice.Caption=="Tibo · by "+expected.ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture),
+        Require(notice.Timing=="By "+expected.ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture),
             "The deadline must use the local clock with an English month.");
         var doc=(IDictionary<string,object>)Json.DeserializeObject(watch);
         var alert=(IDictionary<string,object>)doc["latest_alert"];
@@ -52,10 +52,10 @@ internal static class ResetNoticeTest
         var window=new {start_at="2026-12-27T13:00:00Z",end_at="2026-12-27T20:00:00Z",target_kind="at",
             target_at="2026-12-27T15:00:00+02:00",time_zone="UTC",label="display this nowhere"};
         var dated=ResetNotice.Parse(Sample(future,window),Now);
-        Require(dated!=null && dated.Target==Now.AddHours(3) && !dated.Caption.Contains("by ") && !dated.Caption.Contains("nowhere"),
+        Require(dated!=null && dated.Target==Now.AddHours(3) && dated.Timing==dated.ShortDate && !dated.Timing.Contains("nowhere"),
             "The structured target takes priority over post wording.");
         var hint=ResetNotice.Parse(Sample("Stay tuned",null,"active","hint"),Now);
-        Require(hint!=null && hint.Tentative && hint.Target==null && hint.Caption.Contains("possible"),"A hint was presented as a scheduled time.");
+        Require(hint!=null && hint.Tentative && hint.Target==null && hint.Timing=="Time TBD","A hint was presented as a scheduled time.");
         var noTarget=ResetNotice.Parse(Sample("Soon",new {start_at="2026-12-27T12:00:00Z",end_at="2026-12-27T19:00:00Z"}),Now);
         Require(noTarget!=null && noTarget.Target==null,"The end of the observation window is not the promised time.");
         foreach (var phrase in new[]{"Tomorrow at 5pm", "Tomorrow or tonight by 5pm PST",

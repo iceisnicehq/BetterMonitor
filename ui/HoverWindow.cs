@@ -23,7 +23,7 @@ namespace BetterMonitor
         private const double Stroke = 1.5;
         private readonly TextBlock _date, _countdown;
         private readonly Grid _news;
-        private readonly TextBlock _headline, _newsDate;
+        private readonly TextBlock _newsCountdown, _newsDate;
         internal ResetNotice Notice { get; private set; }
         internal int TailWidth { get { return Tail + (Notice==null ? 0 : NewsWidth); } }
         private readonly Border _divider;
@@ -86,8 +86,7 @@ namespace BetterMonitor
             _news.Children.Add(new Border { Width=1, HorizontalAlignment=HorizontalAlignment.Left,
                 Background=_divider.Background, Margin=new Thickness(0,7,0,7) });
             var details=new StackPanel { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(2,0,6,4) };
-            details.Children.Add(_headline=Line(13,true));
-            _headline.Text="Tibo";
+            details.Children.Add(_newsCountdown=Line(13,true));
             details.Children.Add(_newsDate=Line(11.5,false));
             _news.Children.Add(details);
             _tail.Children.Add(_news);
@@ -112,7 +111,8 @@ namespace BetterMonitor
             _tail.Width=TailWidth;
             _news.Visibility=notice==null ? Visibility.Collapsed : Visibility.Visible;
             _newsDate.Text=notice==null ? "" : notice.ShortDate;
-            _headline.Foreground=notice!=null && notice.Tentative ? Ink(247,205,134) : Ink(142,229,199);
+            _newsCountdown.Foreground=notice!=null && notice.Tentative ? Ink(247,205,134) : Ink(142,229,199);
+            UpdateNewsClock(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }
 
         internal void SetLayout(double width, double height, Rect ring, double headroom = 0)
@@ -280,6 +280,12 @@ namespace BetterMonitor
             return String.Format(CultureInfo.InvariantCulture,"{0:00}:{1:00}:{2:00}",minutes/1440,minutes/60%24,minutes%60);
         }
 
+        private void UpdateNewsClock(long now)
+        {
+            _newsCountdown.Text=Notice==null ? "" : Notice.Target.HasValue ?
+                Clock(Notice.Target.Value.ToUnixTimeSeconds(),now) : Notice.Tentative ? "Possible" : "Expected";
+        }
+
         internal void Refresh(int left, long reset, int count, bool estimated, bool animate)
         {
             Animate = animate;
@@ -291,8 +297,10 @@ namespace BetterMonitor
                 // The whole pill breathes. Only the sharp quota stroke drains.
                 SetLevel(smooth);
             }
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (Notice!=null) UpdateNewsClock(now);
             if (reset > 0 && reset < 253402300800L) {
-                _countdown.Text = Clock(reset,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                _countdown.Text = Clock(reset,now);
                 _date.Text = AgentPopover.ResetDate(reset);
             } else {
                 _countdown.Text = estimated ? "Estimated" : "Reset";

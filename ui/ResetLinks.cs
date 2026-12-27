@@ -17,7 +17,7 @@ namespace BetterMonitor
         internal static Hyperlink Link(ResetNotice notice, bool post, Brush color)
         {
             string target=post ? notice.SourcePost : Tracker;
-            var link=new Hyperlink(new Run(post ? "View post" : "Data: codex-reset.com")) {
+            var link=new Hyperlink(new Run(post ? "Tibo’s post" : "Data: codex-reset.com")) {
                 NavigateUri=new Uri(target), TextDecorations=null, Cursor=Cursors.Hand, Foreground=color
             };
             AutomationProperties.SetName(link,post ? "Open Tibo’s post on X" : "Open Codex Reset, the source of reset announcements");

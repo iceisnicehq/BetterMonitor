@@ -94,7 +94,8 @@ internal static class ChatScroll
         view.ApplyPreferences(new Preferences { ShowResetNews=true });
         typeof(AgentPopover).GetMethod("SetResetNotice",flags).Invoke(view,new object[]{notice});
         Layout(view,500);
-        var announcement=Descendants<TextBlock>(view).Single(t=>t.Text.StartsWith("Tibo · by "));
+        var announcement=Descendants<TextBlock>(view).Single(t=>t.Text.StartsWith("By "));
+        Require(Descendants<TextBlock>(view).Any(t=>t.Text=="Expected reset"),"Missing separate reset heading.");
         if (args.Length != 0) Save(view,args[0]+"-news.png");
         foreach (int height in new[] {500, 380}) {
             if (height == 380) {

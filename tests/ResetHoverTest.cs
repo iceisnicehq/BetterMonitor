@@ -46,7 +46,8 @@ internal static class ResetHoverTest
             Require((bool)Call(host,"OverNewsTail",(int)point.X,(int)point.Y) &&
                 !(bool)Call(host,"OverNewsTail",(int)pet.X,(int)pet.Y),"Date and pet hover bounds overlap.");
             await Task.Delay(130);
-            Require(date.Text=="Possible" && !date.IsHitTestVisible && !(date.Inlines.FirstInline is Hyperlink),
+            Require(((TextBlock)Read(strip,"_newsCountdown")).Text=="Possible" && date.Text=="Time TBD" &&
+                !date.IsHitTestVisible && !(date.Inlines.FirstInline is Hyperlink),
                 "Undated hints must stay brief and click-through.");
             Call(host,"Dismiss",false);
             Require(!(bool)Call(host,"OverNewsTail",(int)point.X,(int)point.Y),"Dismiss left an active hover zone.");
@@ -61,10 +62,12 @@ internal static class ResetHoverTest
             stats.Measure(new Size(368,380)); stats.Arrange(new Rect(stats.DesiredSize));stats.UpdateLayout();
             Require(section.Visibility==Visibility.Visible && section.ActualHeight>0 && section.ActualHeight<58,
                 "The announcement must fit inside the fixed allowance card.");
-            var links=(Grid)section.Children[2];
-            string[] urls={"https://codex-reset.com/","https://x.com/thsottiaux/status/1234567890123456789"};
+            var links=(Grid)section.Children[1];
+            Require(((TextBlock)links.Children[0]).Text=="Possible reset" && ((TextBlock)links.Children[1]).Text=="Time TBD" &&
+                Grid.GetRow(links.Children[1])==1,"Statistics must put the timing under the heading.");
+            string[] urls={"https://x.com/thsottiaux/status/1234567890123456789","https://codex-reset.com/"};
             for(int i=0;i<urls.Length;i++){
-                var text=(TextBlock)links.Children[i];
+                var text=(TextBlock)links.Children[i+2];
                 var link=text.Inlines.FirstInline as Hyperlink;
                 Require(link!=null && link.NavigateUri.AbsoluteUri==urls[i] && text.IsHitTestVisible && text.ActualWidth>0,
                     "Statistics needs a working tracker link and an original post link.");

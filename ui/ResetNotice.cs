@@ -24,14 +24,14 @@ namespace BetterMonitor
         internal string ShortDate {
             get {
                 return Target.HasValue ? Target.Value.ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture)
-                    : Tentative ? "Possible" : "Time TBD";
+                    : "Time TBD";
             }
         }
 
-        internal string Caption {
+        internal string Timing {
             get {
-                if (!Target.HasValue) return Tentative ? "Tibo · reset possible" : "Tibo · reset planned";
-                return (Tentative ? "Hint · " : "Tibo · ") + _timing + ShortDate;
+                if (!Target.HasValue) return ShortDate;
+                return (_timing=="by " ? "By " : _timing=="~" ? "Around " : "") + ShortDate;
             }
         }
 

@@ -200,11 +200,11 @@ The colored edge drains from right to left as you use your allowance. While agen
 
 ### Upcoming Codex resets
 
-Enable **Plug-in Manage → BetterMonitor → Options → Usage and alerts → Show upcoming Codex resets** and save. This optional feature requires the **Codex** provider. During an active watch, the pill shows **Tibo** above the local date and time. The whole pill stays click-through. When a post gives no time, the second line reads **Possible** or **Time TBD**.
+Enable **Plug-in Manage → BetterMonitor → Options → Usage and alerts → Show upcoming Codex resets** and save. This optional feature requires the **Codex** provider. During an active watch, a second countdown appears to the right of your personal clock. Both show **days:hours:minutes** above a local date and time. The whole pill stays click-through. If no deadline is known, the extra section shows **Expected** or **Possible** above **Time TBD**.
 
 ![Example of a personal countdown alongside a public reset deadline](docs/images/usage-news.png)
 
-Data: [codex-reset.com](https://codex-reset.com/). The example pairs a public announcement with sample personal readings. Click the pet, then **Show statistics**, to see the announcement under **Allowance**. Select the credit to visit the tracker or **View post** to read the original on X. A **by** time means a deadline, **~** marks an approximate time, and a hint is tentative. Dates use the PC’s local time zone. A notice never changes the personal percentage, countdown or alerts. When no current post qualifies, the pill returns to its usual width.
+Data: [codex-reset.com](https://codex-reset.com/). The example pairs a public announcement with sample personal readings. Click the pet, then **Show statistics**, to see the announcement under **Allowance**. Select the credit to visit the tracker or **Tibo’s post** to read the original on X. A **By** time means a deadline, **Around** marks an approximate time, and a hint is tentative. Dates use the PC’s local time zone. A notice never changes the personal percentage, countdown or alerts. When no current post qualifies, the pill returns to its usual width.
 
 With the switch on, the companion checks the [public forecast](https://codex-reset.com/developers) at startup and every ten minutes in the background. It uses no browser, API key, account details, cookies, chat text or usage data for this request. The tracker sees the connection IP address and a BetterMonitor version identifier. The source may delay the next check if it rate-limits requests. If the feed is unreachable or stale, the personal countdown keeps working.
 

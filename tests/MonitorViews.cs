@@ -209,11 +209,22 @@ internal static class MonitorViews
         int tail=(int)strip.GetType().GetProperty("TailWidth",All).GetValue(strip,null);
         Assert(tail>94 && preview.ActualWidth==76+tail && strip.ActualHeight==36 && date.Text==personal,
             "The third section displaced the personal date, height or quota.");
-        var headline=(System.Windows.Controls.TextBlock)Read(strip,"_headline");
+        var headline=(System.Windows.Controls.TextBlock)Read(strip,"_newsCountdown");
         var announcement=(System.Windows.Controls.TextBlock)Read(strip,"_newsDate");
-        var expected=new DateTimeOffset(2026,7,15,21,30,0,TimeSpan.Zero).ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture);
-        Assert(headline.Text=="Tibo" && announcement.Text==expected && tail==188,
-            "The hover must show exactly Tibo and the local date in a second clock-sized column.");
+        var target=new DateTimeOffset(2026,7,15,21,30,0,TimeSpan.Zero);
+        var expected=target.ToLocalTime().ToString("MMM d, HH:mm",CultureInfo.InvariantCulture);
+        var ownClock=(System.Windows.Controls.TextBlock)Read(strip,"_countdown");
+        string personalBefore=ownClock.Text;
+        long sampleNow=target.AddDays(-1).AddHours(-3).AddMinutes(-4).ToUnixTimeSeconds();
+        Call(strip.GetType(),strip,"UpdateNewsClock",sampleNow);
+        Assert(headline.Text=="01:03:04" && announcement.Text==expected && tail==188,
+            "The extra reset must have its own countdown above the local date.");
+        Call(strip.GetType(),strip,"UpdateNewsClock",sampleNow+60);
+        Assert(headline.Text=="01:03:03" && announcement.Text==expected && ownClock.Text==personalBefore,
+            "The extra reset clock did not tick independently from the account clock.");
+        Call(strip.GetType(),strip,"UpdateNewsClock",target.ToUnixTimeSeconds()+1);
+        Assert(headline.Text=="00:00:00","A past target produced a negative timer.");
+        Call(strip.GetType(),strip,"UpdateNewsClock",sampleNow);
         Assert(headline.TranslatePoint(new Point(),strip).Y<announcement.TranslatePoint(new Point(),strip).Y &&
                Math.Abs(announcement.TranslatePoint(new Point(),strip).Y-date.TranslatePoint(new Point(),strip).Y)<.5,
                "The two reset dates must share a baseline.");
@@ -237,7 +248,7 @@ internal static class MonitorViews
         refresh();
         Assert(preview.ActualWidth==170 && newsGrid.Visibility==Visibility.Collapsed && date.Text==personal,
             "Clearing a watch left an empty third section.");
-        Console.WriteLine("Compact Tibo and date rows, independent quota, width, fade and dismissal passed.");
+        Console.WriteLine("Independent reset clocks, aligned dates, width, fade and dismissal passed.");
     }
 
     private static void CheckRetention(Assembly app, object face)
