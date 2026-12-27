@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.5'
+    [string]$OutputDirectory = 'dist/v0.15.6'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,6 +85,11 @@ try {
         if ($LASTEXITCODE) { throw 'Monitor surface test build failed.' }
         & $views $ui
         if ($LASTEXITCODE) { throw 'Monitor surface tests failed.' }
+        $caption = Join-Path $out 'SettingsCaption.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$caption" @wpfReferences tests\SettingsCaption.cs
+        if ($LASTEXITCODE) { throw 'Settings caption test build failed.' }
+        & $caption $ui
+        if ($LASTEXITCODE) { throw 'Settings caption test failed.' }
         $recovery = Join-Path $out 'EngineRecovery.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$recovery" tests\EngineRecovery.cs
         if ($LASTEXITCODE) { throw 'Collector recovery test build failed.' }

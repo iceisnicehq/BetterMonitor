@@ -63,6 +63,7 @@ namespace BetterMonitor
         private PopupRect _anchor;
         private readonly TaskbarTargets _targets = new TaskbarTargets();
         private TaskbarTarget _hoverTarget;
+        private readonly DotHoverDwell _dotHoverDwell = new DotHoverDwell();
 
         private PluginHost(string name, int pid, string logoGeometry)
         {
@@ -166,6 +167,10 @@ namespace BetterMonitor
                     _anchor = screen;
                     _anchorDpi = GetDpiForWindow(hostWindow); if (_anchorDpi == 0) _anchorDpi = 96;
                 }
+                bool warmHover = _preferences.DotWarmOnHover && !_preferences.DotAlwaysReady &&
+                    _pointerItem && !_ignorePet && !_dot.Open && !_dot.Calling && clicks == _clickCounter;
+                bool warm = _dotHoverDwell.Update(warmHover,_transitionClock.ElapsedMilliseconds);
+                if (clicks == _clickCounter) _dot.SetTaskbarHover(warm,_preferences);
                 if (_dot.Open) PublishTaskbarAreas(hostWindow);
                 RouteHover(hostWindow,overHost,clientCursor,_anchor);
                 PublishPanelState();
@@ -887,5 +892,30 @@ namespace BetterMonitor
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+    }
+
+    // Deterministic host-side gate: Update(true, t) becomes true only after
+    // 200 ms; Update(false, t) immediately rearms it for the next pointer entry.
+    internal sealed class DotHoverDwell
+    {
+        private const long DwellMilliseconds = 200;
+        private bool _hovering, _qualified;
+        private long _enteredAt;
+
+        internal bool Update(bool hovering, long nowMilliseconds)
+        {
+            if (!hovering) {
+                _hovering = false;
+                _qualified = false;
+                return false;
+            }
+            if (!_hovering) {
+                _hovering = true;
+                _enteredAt = nowMilliseconds;
+            }
+            if (!_qualified && nowMilliseconds - _enteredAt >= DwellMilliseconds)
+                _qualified = true;
+            return _qualified;
+        }
     }
 }

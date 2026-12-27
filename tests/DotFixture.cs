@@ -6,6 +6,7 @@ using System.Text;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -109,6 +110,77 @@ internal static class DotFixture
         }
     }
 
+    private static async Task TestReadingMemory(CoreWebView2Environment env)
+    {
+        // Use a second control. WebView2 recommends a single memory policy
+        // per controller, and the first one tested actual suspension.
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var app = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BetterMonitor.exe"));
+        var type = app.GetType("BetterMonitor.DotPanel",true);
+        var panel = (Window)Activator.CreateInstance(type,all,null,new object[]{null},null);
+        Action<string,object> set = (key,value) => type.GetField(key,all).SetValue(panel,value);
+        Action<string,object> property = (key,value) => type.GetProperty(key,all).SetValue(panel,value,null);
+        Action<bool> update = idle => type.GetMethod("UpdateReadingMemory",all).Invoke(panel,new object[]{idle});
+        Action<bool,string> require = (condition,description) => {
+            if (!condition) throw new InvalidOperationException(description);
+        };
+        var view = new WebView2CompositionControl();
+        try {
+            var host = (System.Windows.Controls.Grid)type.GetField("_body",all).GetValue(panel);
+            host.Children.Add(view);
+            set("_web",view);
+            panel.Topmost=false; panel.ShowActivated=false; panel.ShowInTaskbar=false;
+            panel.WindowStartupLocation=WindowStartupLocation.Manual; panel.Left=-18000; panel.Top=-18000;
+            panel.Width=420; panel.Height=500; panel.Show();
+            await view.EnsureCoreWebView2Async(env);
+            var core=view.CoreWebView2;
+            var arrived = new TaskCompletionSource<bool>();
+            core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e) { arrived.TrySetResult(e.IsSuccess); };
+            core.NavigateToString("<!DOCTYPE html><body>Offline reading test</body>");
+            require(await arrived.Task,"Reading fixture did not load.");
+            type.GetMethod("ConfigureMemory",all).Invoke(panel,new object[]{core});
+            set("_loaded",true); set("_ready",true); property("Open",true); set("_expanded",true);
+            Func<bool> normal = () => core.MemoryUsageTargetLevel==CoreWebView2MemoryUsageTargetLevel.Normal;
+            Func<bool> low = () => core.MemoryUsageTargetLevel==CoreWebView2MemoryUsageTargetLevel.Low;
+            Action age = () => set("_lastInteraction",-16000L);
+            update(true); require(normal(),"A fresh conversation started throttled.");
+            foreach(string field in new[]{"_waiting","_starting","_recording","_navigating","_showSite","_inAction"}) {
+                set(field,true); age(); update(true);
+                require(normal(),"Memory saver interrupted "+field); set(field,false);
+            }
+            var audio = (System.Collections.Generic.List<Action<bool>>)type.GetField("_pendingAudio",all).GetValue(panel);
+            audio.Add(delegate { }); age(); update(true); require(normal(),"Pending microphone permission was throttled.");
+            audio.Clear();
+            property("Calling",true); age(); update(true); require(normal(),"Voice call was throttled.");
+            property("Calling",false); age(); update(false); require(normal(),"A non-idle browser was throttled.");
+            property("ReduceIdleMemory",false); age(); update(true); require(normal(),"Ignored saver setting.");
+            property("ReduceIdleMemory",true); age(); update(true);
+            require(low() && !core.IsSuspended && view.IsVisible,"A reader needs a live, low-memory document.");
+            panel.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,120) { RoutedEvent=Mouse.PreviewMouseWheelEvent });
+            require(normal(),"Scroll did not restore normal memory immediately.");
+            age(); update(true); require(low(),"Reading mode did not rearm.");
+            panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(panel),Environment.TickCount,Key.Down) {
+                RoutedEvent=Keyboard.PreviewKeyDownEvent
+            });
+            require(normal(),"Keyboard input did not restore normal memory immediately.");
+            age(); update(true);
+            panel.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left) {
+                RoutedEvent=Mouse.PreviewMouseDownEvent
+            });
+            require(normal(),"Click did not restore normal memory immediately.");
+            age(); update(true); update(false); require(normal(),"New page activity did not release the memory hint.");
+            property("Open",false); panel.Hide();
+            await (Task)type.GetMethod("SuspendIdle",all).Invoke(panel,null);
+            require(low() && !core.IsSuspended && !view.IsVisible,"Hidden timed cache mixed memory APIs.");
+            set("_hiddenAt",-20000L);
+            require(!(bool)type.GetProperty("CanRetire",all).GetValue(panel,null),
+                "A live Low document cannot expire from a stale draft check.");
+            type.GetMethod("SetTaskbarHover",all).Invoke(panel,new object[]{true});
+            require(normal() && !panel.IsVisible,"A returning hover must quietly warm the retained page.");
+            Console.WriteLine("WebView2 reading mode, voice and draft guards, keyboard, click, scroll and hidden hover reactivation passed.");
+        } finally { ((IDisposable)panel).Dispose(); }
+    }
+
     private static async Task Test(string source, string profile)
     {
         var env = await CoreWebView2Environment.CreateAsync(null,profile,
@@ -126,6 +198,8 @@ internal static class DotFixture
         if (!await arrived.Task) throw new Exception("Fixture navigation failed.");
         await Check(source.Replace("https://chatgpt.com","https://dot.fixture.test"));
         await Check("window.bm=window.__betterMonitorDot; bm('inspect').idle && !bm('inspect').answered");
+        await Check("ed.textContent='late draft'; !bm('inspect').idle");
+        await Check("ed.textContent=''; ed.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true})); !bm('inspect').inputSinceLastCheck && bm('inspect').idle");
         await Check("window.nowMs=Date.now(); Date.now=()=>window.nowMs; typeof Date.now()==='number'");
         await Check("window.mic=composer.querySelector('[aria-label=Dictate]'); mic.setAttribute('aria-label','Stop dictation'); ed.hidden=true; bm('inspect').recording");
         await Check("mic.setAttribute('aria-label','Dictate'); ed.hidden=false; !bm('inspect').recording");
@@ -162,6 +236,7 @@ internal static class DotFixture
         await Check("bm('mute') && bm('inspect').muted && bm('unmute') && !bm('inspect').muted");
         await Check("bm('end') && bm('inspect').start && !bm('inspect').end");
         await TestRetention();
+        await TestReadingMemory(env);
         await Check("history.pushState({},'', '/other'); !bm('start') && !bm('inspect') && calls===1");
         Console.WriteLine("Offline Dot fixture passed: drafts, attachments, no duplicate send, route changes, reply watch identity, same-length revisions, busy and empty stability reset, separate activity rows, privacy, call, mute, unmute and end.");
     }
@@ -178,7 +253,7 @@ internal static class DotFixture
             WindowStartupLocation=WindowStartupLocation.Manual, ShowInTaskbar=false, ShowActivated=false };
         window.Loaded += async delegate {
             try { await Test(source,profile); code = 0; }
-            catch(Exception e) { Console.Error.WriteLine(e.Message); }
+            catch(Exception e) { Console.Error.WriteLine(e); }
             finally { _view.Dispose(); window.Close(); }
         };
         app.Run(window);

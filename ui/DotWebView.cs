@@ -47,6 +47,7 @@ namespace BetterMonitor
             public bool avatar { get; set; }
             public bool modal { get; set; }
             public bool idle { get; set; }
+            public bool inputSinceLastCheck { get; set; }
             public bool login { get; set; }
             public bool waiting { get; set; }
             public bool interrupted { get; set; }
@@ -61,7 +62,7 @@ namespace BetterMonitor
             get {
                 if (Open || IsVisible || !NoPendingWork || _reply != null || _entry.Text.Length != 0) return false;
                 if (_loaded && !_error && !_retirable) return false;
-                if (_alwaysReady && _ready && !_error && !_showSite && _sleeping) return false;
+                if ((_alwaysReady || _taskbarHover) && _ready && !_error && !_showSite && _sleeping) return false;
                 long keep = _loaded && !_error && !_showSite ? KeepReadySeconds*1000L : 2500L;
                 return _lifetime.ElapsedMilliseconds - _hiddenAt >= keep;
             }
@@ -107,8 +108,7 @@ namespace BetterMonitor
                 using (var reader = new StreamReader(stream)) _bridge = reader.ReadToEnd();
                 _web = new WebView2CompositionControl { DefaultBackgroundColor = System.Drawing.Color.Transparent };
                 _body.Children.Add(_web);
-                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                            "BetterMonitor", "DotWebView");
+                string folder = DotProtocol.ProfilePath;
                 view = _web;
                 // The profile is dedicated to this normal-user Dot process.
                 var options = new CoreWebView2EnvironmentOptions { ExclusiveUserDataFolderAccess = true };
@@ -118,6 +118,7 @@ namespace BetterMonitor
                 if (_disposed || _web != view) return;
                 FinishBootstrap();
                 var core = view.CoreWebView2;
+                ConfigureMemory(core);
                 core.Settings.IsWebMessageEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.AreDevToolsEnabled = false;
@@ -195,6 +196,8 @@ namespace BetterMonitor
                 Notice("Finish voice before leaving this conversation.");
                 return;
             }
+            if (_sleeping) ResumeSurface();
+            RecordDotActivity();
             if (_ready) CancelIntent();
             if (_waiting) Reply("Open Dot to check the conversation.");
             ResetVoice();
@@ -345,7 +348,10 @@ namespace BetterMonitor
                 var surface = raw == null ? null : _json.Deserialize<Surface>(raw);
                 // A failed suspension can leave the live page interactive.
                 // Never expire it using an outdated "idle" observation.
-                if (surface == null || !surface.idle) _retirable = false;
+                if (surface == null || !surface.idle || surface.inputSinceLastCheck) {
+                    _retirable = false;
+                    RecordDotActivity();
+                }
                 if (surface == null || (!surface.ready && !surface.recording && !surface.end && !_starting && !Calling)) {
                     if (LostRecordingControls(now)) return;
                     if (age > 10000 || (surface != null && surface.login)) PresentPage("chatgpt.com");
@@ -353,7 +359,7 @@ namespace BetterMonitor
                     return;
                 }
                 _ready = surface.ready;
-                if (_ready && _firstReadyAt == 0) _firstReadyAt = now;
+                if (_ready && _firstReadyAt == 0) { _firstReadyAt = now; RecordDotActivity(); }
                 _showSite = false;
                 ObserveVoice(surface);
                 if (surface.modal && Open && !_expanded && _intent != null) {
@@ -366,6 +372,7 @@ namespace BetterMonitor
                     if (_disposed || nav != _navigation) return;
                 } else if (surface.interrupted || (_waiting && now - _waitingSince > 180000))
                     Reply("Open Dot to check the conversation.");
+                UpdateReadingMemory(surface.idle);
                 if (_intent != null && (Open || _intent == "send") && !_inAction && !_permissionPending) {
                     await FulfillIntent();
                     return; // A user action invalidates this snapshot, especially its idle flag.
@@ -410,7 +417,9 @@ namespace BetterMonitor
             _retirable = _sleeping = false;
             try {
                 if (_web != null) {
-                    if (_web.CoreWebView2 != null && _web.CoreWebView2.IsSuspended) _web.CoreWebView2.Resume();
+                    RecordDotActivity();
+                    if (!_memoryTargets && _web.CoreWebView2 != null && _web.CoreWebView2.IsSuspended)
+                        _web.CoreWebView2.Resume();
                     _web.Visibility = Visibility.Visible;
                 }
             } catch { FailSurface("Couldn’t resume ChatGPT. Retry to reconnect."); }
@@ -421,7 +430,8 @@ namespace BetterMonitor
         {
             ++_navigation; ++_idleRevision;
             _firstReadyAt = 0;
-            _domReady = false;
+            _domReady = _memoryTargets = _lowTarget = _unopenedHover = false;
+            _controllerReadingMode = null;
             FinishBootstrap();
             _inspectTimer.Stop();
             // No future inspection can complete a reply on this surface.

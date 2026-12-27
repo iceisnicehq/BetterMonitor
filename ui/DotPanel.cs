@@ -178,6 +178,7 @@ namespace BetterMonitor
                 if (!_disposed) { e.Cancel = true; Dismiss(); }
             };
             InstallInteraction();
+            InstallActivityTracking();
         }
 
         internal void Configure(bool motion, int tint, int blur, bool avatar)
@@ -234,6 +235,7 @@ namespace BetterMonitor
         {
             if (_expanded == large) return;
             _expanded = large;
+            if (large) RecordDotActivity();
             _lastUse = _lifetime.ElapsedMilliseconds;
             _body.IsHitTestVisible = large;
             _compact.IsHitTestVisible = !large;
@@ -361,6 +363,16 @@ namespace BetterMonitor
             target.BeginAnimation(prop, anim);
         }
 
+        private void PrepareForOpen(bool showThread)
+        {
+            _unopenedHover = _preloading = false;
+            if (!_loaded) return;
+            if (showThread || !_sleeping) ResumeSurface();
+            // The hover may be several seconds old. Start the compact grace
+            // period at the click so the page stays responsive for expansion.
+            _lastUse = _lifetime.ElapsedMilliseconds;
+        }
+
         internal void Toggle(Rectangle anchor, int dpi, bool expanded)
         {
             if (Open) { Dismiss(); return; }
@@ -373,12 +385,10 @@ namespace BetterMonitor
             _origin = anchor;
             if (PetX > anchor.Left && PetX < anchor.Right) _origin = new Rectangle(PetX,anchor.Y,1,anchor.Height);
             _dpi = Math.Max(0.75, Math.Min(6, dpi / 96.0));
-            _preloading = false;
             bool showThread = expanded || _showSite || _permissionPending || Dictating || _reply != null || _waiting;
             _reply = null;
             bool reversing = IsVisible;
-            if (_loaded && (showThread || !_sleeping)) ResumeSurface();
-            if (_sleeping) _lastUse = _lifetime.ElapsedMilliseconds;
+            PrepareForOpen(showThread);
             if (_expanded && !showThread) ShowConversation(false);
             Open = true; ++_generation; UpdateBubble();
             _openedAt = _lifetime.ElapsedMilliseconds;
@@ -412,7 +422,10 @@ namespace BetterMonitor
             Open = false;
             _warm.Stop(); _hoverWarm.Stop(); _outside.Stop(); _avatarClock.Stop();
             if (_intent != "send") CancelIntent();
-            if (_sleeping && NoPendingWork && _entry.Text.Length != 0) ReleaseSurface();
+            if (_sleeping && NoPendingWork && _entry.Text.Length != 0) {
+                if (_memoryTargets) ResumeSurface(); // Recheck the live web draft after hiding.
+                else ReleaseSurface();
+            }
             if (ShowUsage) ToggleUsage();
             int ticket = ++_generation;
             MovePet(false);

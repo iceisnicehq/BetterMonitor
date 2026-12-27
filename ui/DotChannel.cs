@@ -21,7 +21,13 @@ namespace BetterMonitor
         internal const int StatsOffset = CenterOffset + 4;
         internal const int ItemOffset = StatsOffset + 24;
         internal const int AlwaysReadyOffset = ItemOffset + TaskbarTargets.Count * 16;
-        internal const int RequestBytes = AlwaysReadyOffset + 4;
+        internal const int TaskbarHoverOffset = AlwaysReadyOffset + 4;
+        internal const int IdleSaverOffset = TaskbarHoverOffset + 4;
+        internal const int RequestBytes = IdleSaverOffset + 4;
+        internal static string ProfilePath {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                      "BetterMonitor", "DotWebView"); }
+        }
         internal const int ReplyBytes = 64;
         internal static string Name(string token) { return @"Local\BetterMonitor.Dot." + token; }
         internal static bool Elevated()
@@ -52,13 +58,37 @@ namespace BetterMonitor
         private MemoryMappedViewAccessor _out, _in;
         private readonly byte[] _image = new byte[16384];
         private int _imageId, _request, _lastReply, _sequence;
-        private bool _needsFrame, _prepared;
+        private bool _needsFrame, _prepared, _taskbarHover, _canWarm;
         private readonly Stopwatch _age = new Stopwatch();
         internal bool Open { get; private set; }
         internal bool Usage { get; private set; }
         internal bool Calling { get; private set; }
         internal Rectangle Bounds { get; private set; }
         internal event Action LaunchFailed;
+
+        // Start on the qualifying tick. A failed launch waits for a new
+        // physical hover. Keep an overlapping click warm until acknowledged.
+        internal void SetTaskbarHover(bool hovering, Preferences prefs)
+        {
+            if (hovering == _taskbarHover) return;
+            if (!hovering && _canWarm && _out != null && _request != 0 &&
+                (_in == null || _in.ReadInt32(28) != _request)) return;
+            _taskbarHover = hovering;
+            // Do not create a browser profile for someone who only checks usage.
+            _canWarm = hovering && prefs.DotWarmOnHover && !prefs.DotAlwaysReady &&
+                Directory.Exists(DotProtocol.ProfilePath);
+            if (_out != null) _out.Write(DotProtocol.TaskbarHoverOffset, _canWarm ? 1 : 0);
+            else if (_canWarm) Prepare(prefs);
+        }
+
+        private void Prepare(Preferences prefs)
+        {
+            try {
+                CreateChannel();
+                Publish(prefs, null);
+                StartPanel();
+            } catch (Exception ex) { Fail(ex); }
+        }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr LoadLibraryEx(string path, IntPtr reserved, uint flags);
@@ -99,6 +129,7 @@ namespace BetterMonitor
             _commands = MemoryMappedFile.CreateNew(DotProtocol.Name(_token), DotProtocol.RequestBytes);
             _out = _commands.CreateViewAccessor();
             _out.Write(0, DotProtocol.Header);
+            _out.Write(DotProtocol.TaskbarHoverOffset, _canWarm ? 1 : 0);
             _age.Restart();
         }
 
@@ -139,6 +170,7 @@ namespace BetterMonitor
             _out.Write(DotProtocol.StatsOffset+16,prefs.DotWarmOnHover ? 1 : 0);
             _out.Write(DotProtocol.StatsOffset+20,prefs.DotKeepReadySeconds);
             _out.Write(DotProtocol.AlwaysReadyOffset,prefs.DotAlwaysReady ? 1 : 0);
+            _out.Write(DotProtocol.IdleSaverOffset,prefs.DotIdleSaver ? 1 : 0);
             if (!_needsFrame || source == null || source.Capacity < IconPublisher.MapSize) return;
             int id = source.ReadInt32(124);
             if ((id & 1) != 0 || id == _imageId) return;
@@ -156,19 +188,10 @@ namespace BetterMonitor
 
         internal void Poll(Preferences prefs, MemoryMappedViewAccessor source)
         {
-            // One silent attempt per opt-in. A failed sign-in, offline page or
-            // unavailable runtime must never create a background launch loop.
             if (!prefs.DotAlwaysReady) _prepared = false;
             if (prefs.DotAlwaysReady && !_prepared) {
                 _prepared = true;
-                if (_out == null) {
-                    try {
-                        CreateChannel();
-                        Publish(prefs, source);
-                        StartPanel();
-                    } catch (Exception ex) { Fail(ex); }
-                    return;
-                }
+                if (_out == null) { Prepare(prefs); return; }
             }
             if (_out == null) return;
             try {
@@ -189,7 +212,8 @@ namespace BetterMonitor
                     int state = _in.ReadInt32(8);
                     // Only retire in response to the last acknowledged toggle.
                     // A click racing the idle timeout must open a new panel.
-                    if ((state & 8) != 0 && _in.ReadInt32(28) == _request) { Dispose(); return; }
+                    if ((state & 8) != 0 && _in.ReadInt32(28) == _request &&
+                        (_in.ReadInt32(32) != 0) == _canWarm) { Dispose(); return; }
                     _needsFrame = (state & 16) != 0;
                     Open = (state & 1) != 0;
                     Usage = Open && (state & 2) != 0;
@@ -272,6 +296,9 @@ namespace BetterMonitor
             }
             _panel.WarmOnHover = _in.ReadInt32(stats+16) != 0;
             _panel.KeepReadySeconds = Math.Max(5,Math.Min(300,_in.ReadInt32(stats+20)));
+            _panel.ReduceIdleMemory = _in.ReadInt32(DotProtocol.IdleSaverOffset) != 0;
+            bool hover = _in.ReadInt32(DotProtocol.TaskbarHoverOffset) != 0;
+            _panel.SetTaskbarHover(hover && _panel.WarmOnHover);
             int request = _in.ReadInt32(8);
             _panel.ApplyRetention(_in.ReadInt32(DotProtocol.AlwaysReadyOffset) != 0, request == _handled);
             int image = _in.ReadInt32(52);
@@ -293,6 +320,7 @@ namespace BetterMonitor
             _out.Write(8, (_panel.Open ? 1 : 0) | (_panel.ShowUsage ? 2 : 0) | (_panel.Calling ? 4 : 0) |
                           (_panel.CanRetire ? 8 : 0) | (_panel.NeedsFrame ? 16 : 0) | (_panel.FloatingBounds.IsEmpty ? 0 : 32));
             _out.Write(28, _handled);
+            _out.Write(32, hover ? 1 : 0);
             _out.Write(4, ++_beat);
         }
 

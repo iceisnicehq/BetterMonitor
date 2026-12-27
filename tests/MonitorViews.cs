@@ -152,8 +152,51 @@ internal static class MonitorViews
         Assert(errors.Count==0,String.Join(" ",errors));
     }
 
+    // Exercise the real protocol without starting a browser or touching a
+    // profile. The read/write status map stands in for the slower panel.
+    private static void CheckHoverChannel(Assembly app)
+    {
+        Type protocol=app.GetType("BetterMonitor.DotProtocol",true);
+        Type type=app.GetType("BetterMonitor.DotChannel",true);
+        object prefs=Activator.CreateInstance(app.GetType("BetterMonitor.Preferences",true),true);
+        Func<string,int> offset=name=>(int)protocol.GetField(name,All).GetRawConstantValue();
+        using (var channel=(IDisposable)Activator.CreateInstance(type,true))
+        using (var status=MemoryMappedFile.CreateNew(null,64))
+        using (var reply=status.CreateViewAccessor()) {
+            Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(channel,value);
+            set("_taskbarHover",true); set("_canWarm",true);
+            Call(type,channel,"CreateChannel");
+            set("_in",reply); set("_request",1);
+            reply.Write(4,1);
+            var view=(MemoryMappedViewAccessor)Read(channel,"_out");
+            Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(offset("IdleSaverOffset"))==1 && view.ReadInt32(offset("AlwaysReadyOffset"))==0,
+                "The memory options did not reach the controller.");
+            prefs.GetType().GetProperty("DotIdleSaver").SetValue(prefs,false,null);
+            Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(offset("IdleSaverOffset"))==0,"A live change of the reading preference was lost.");
+            Call(type,channel,"SetTaskbarHover",false,prefs);
+            Assert(view.ReadInt32(offset("TaskbarHoverOffset"))==1,"A click during startup lost its hover.");
+            reply.Write(28,1);
+            Call(type,channel,"SetTaskbarHover",false,prefs);
+            Assert(view.ReadInt32(offset("TaskbarHoverOffset"))==0,"A completed click held the hover indefinitely.");
+            reply.Write(8,8); reply.Write(32,1);
+            Call(type,channel,"Poll",prefs,null);
+            Assert(Read(channel,"_out")!=null,"A stale timeout closed a new hover.");
+            reply.Write(32,0);
+            Call(type,channel,"Poll",prefs,null);
+            Assert(Read(channel,"_out")==null,"An acknowledged timeout failed to release the channel.");
+        }
+    }
+
     private static void CheckRetention(Assembly app, object face)
     {
+        var gateType=app.GetType("BetterMonitor.DotHoverDwell",true);
+        var gate=Activator.CreateInstance(gateType,true);
+        Func<bool,long,bool> dwell=(over,time)=>(bool)Call(gateType,gate,"Update",over,time);
+        Assert(!dwell(true,50) && !dwell(true,249) && !dwell(false,250),"A fly-by started Dot.");
+        Assert(!dwell(true,260) && !dwell(true,459) && dwell(true,460) && dwell(true,560),"Hover gate did not wait for a continuous 200 ms.");
+        Assert(!dwell(false,561) && !dwell(true,562),"Leaving the taskbar did not reset the dwell gate.");
         var type=app.GetType("BetterMonitor.DotPanel",true);
         using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
             Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(dot,value);
@@ -166,6 +209,42 @@ internal static class MonitorViews
             Assert((bool)Read(dot,"_preloadPending"),"An opt-in during a toggle must wait for the pending request.");
             Call(type,dot,"ApplyRetention",false,true);
             Assert(!(bool)Read(dot,"_preloadPending") && Read(dot,"_web")==null,"Cancelling a deferred preload opened a browser.");
+            Call(type,dot,"SetTaskbarHover",true);
+            Call(type,dot,"ApplyRetention",false,false);
+            Assert((bool)Read(dot,"_preloadPending") && Read(dot,"_web")==null,"An incoming click lost the preload race.");
+            Call(type,dot,"SetTaskbarHover",false);
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(!(bool)Read(dot,"_preloadPending") && Read(dot,"_web")==null,"A cancelled hover still opened a browser.");
+            set("_waiting",true);
+            Call(type,dot,"SetTaskbarHover",true);
+            Assert(!(bool)Read(dot,"_preloadPending"),"A pending reply was interrupted by a hover.");
+            Call(type,dot,"SetTaskbarHover",false);
+            set("_waiting",false);
+            set("_loaded",true); set("_ready",true); set("_sleeping",true); set("_retirable",true);
+            Call(type,dot,"SetTaskbarHover",true);
+            set("_hiddenAt",-20000L);
+            Assert(!flag("CanRetire") && !(bool)Read(dot,"_preloadPending"),"A parked page expired or reloaded while hovering.");
+            Call(type,dot,"SetTaskbarHover",false);
+            Assert(!flag("CanRetire"),"The timed grace period must begin on exit.");
+            set("_hiddenAt",-20000L);
+            Assert(flag("CanRetire"),"Hover kept an idle chat indefinitely.");
+            set("_unopenedHover",true); set("_lastUse",-20000L);
+            Call(type,dot,"PrepareForOpen",false);
+            Assert(!(bool)Read(dot,"_unopenedHover") && (long)Read(dot,"_lastUse")>=0 && (bool)Read(dot,"_sleeping"),
+                "Opening the compact panel did not refresh its grace period or woke a parked page.");
+            set("_unopenedHover",true); set("_retirable",false); set("_sleeping",false);
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(!(bool)Read(dot,"_loaded") && !(bool)Read(dot,"_unopenedHover"),"An untouched preload with no idle signal stayed alive.");
+            // A change of controller policy waits for an idle page. Switching
+            // back to timed mode here must not launch a replacement browser.
+            set("_alwaysReady",true); set("_controllerReadingMode",false);
+            set("_loaded",true); set("_ready",true); set("_sleeping",true); set("_retirable",true);
+            set("_waiting",true);
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert((bool)Read(dot,"_loaded") && flag("ChangeController"),"Changing policy interrupted a reply.");
+            set("_waiting",false);
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(!(bool)Read(dot,"_loaded") && !flag("ChangeController"),"A suspended controller did not adopt timed mode when idle.");
             type.GetProperty("Open",All).SetValue(dot,true,null);
             set("_domReady",true); set("_navigating",true);
             foreach(string intent in new[]{"send","dictate","start","attach",null}) {
@@ -251,15 +330,17 @@ internal static class MonitorViews
             var toggle=(System.Windows.Controls.CheckBox)Read(win,"_dotWarm");
             toggle.ApplyTemplate();
             Assert(toggle.Template.FindName("SwitchThumb",toggle)!=null,"Settings switch template failed to load.");
+            var saver=(System.Windows.Controls.CheckBox)Read(win,"_dotIdleSaver");
+            Assert(saver.IsChecked==true && saver.IsEnabled,"Reading memory saver should be on in timed mode.");
             var alwaysReady=(System.Windows.Controls.CheckBox)Read(win,"_dotAlwaysReady");
             var keepReady=(System.Windows.Controls.ComboBox)Read(win,"_keepReady");
             keepReady.SelectedIndex=3;
             Assert(!alwaysReady.IsChecked.GetValueOrDefault() && keepReady.IsEnabled,"Always ready should default off with the timeout enabled.");
             alwaysReady.IsChecked=true;
-            Assert(!keepReady.IsEnabled && keepReady.SelectedIndex==3,"Always ready should disable the timeout without changing its selection.");
+            Assert(!saver.IsEnabled && !keepReady.IsEnabled && keepReady.SelectedIndex==3,"Always ready should disable the timeout without changing its selection.");
             Assert(toggle.IsEnabled && toggle.IsChecked==true,"Hover preparation should remain independent of always ready.");
             alwaysReady.IsChecked=false;
-            Assert(keepReady.IsEnabled && keepReady.SelectedIndex==3,"Turning always ready off should restore the saved timeout selection.");
+            Assert(saver.IsEnabled && saver.IsChecked==true && keepReady.IsEnabled && keepReady.SelectedIndex==3,"Turning always ready off should restore the saved timeout selection.");
         } finally { win.Close(); }
         Console.WriteLine("Dot avatar separation, click-away, statistics dismissal, settings search, page navigation and always ready timeout behavior passed.");
     }
@@ -270,6 +351,7 @@ internal static class MonitorViews
         var app=Assembly.LoadFrom(args[0]);
         string folder=args.Length>1 ? args[1] : null;
         CheckTaskbarItems(app);
+        CheckHoverChannel(app);
         var limits=app.GetType("BetterMonitor.CodexLimits",true);
         var window=new System.Collections.Generic.Dictionary<string,object> {
             {"usedPercent",20},{"windowDurationMins",300},{"resetsAt",1900000000L}

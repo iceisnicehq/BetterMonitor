@@ -15,20 +15,68 @@ namespace BetterMonitor
         private int _idleRevision;
         private long _firstReadyAt;
 
-        // Only a deliberate opt-in can start the browser before the first click.
-        // Never repeat a failed preload on every companion heartbeat.
+        private bool _taskbarHover, _unopenedHover;
+        private bool CacheExpired {
+            get {
+                return !_alwaysReady && !_taskbarHover &&
+                    _lifetime.ElapsedMilliseconds - (Open ? _lastUse : _hiddenAt) >= KeepReadySeconds*1000L;
+            }
+        }
+
+        internal void SetTaskbarHover(bool hovering)
+        {
+            if (_taskbarHover == hovering) return;
+            _taskbarHover = hovering;
+            if (Open || _alwaysReady || _disposed) return;
+            _hiddenAt = _lifetime.ElapsedMilliseconds;
+            bool prepare = hovering && !_error && NoPendingWork && _entry.Text.Length == 0 && _reply == null;
+            _preloadPending = prepare && !_loaded;
+            if (prepare && _sleeping && _ready && _web != null) {
+                ResumeSurface();
+                Inspect();
+            }
+        }
+
+        // A hover may overlap a click. A pending toggle always gets the first
+        // chance to decide whether it needs the compact or the full surface.
         internal void ApplyRetention(bool alwaysReady, bool canPrepare)
         {
             if (_disposed) return;
             if (_alwaysReady != alwaysReady) {
                 _alwaysReady = alwaysReady;
-                _preloadPending = alwaysReady;
+                _preloadPending = alwaysReady || (_taskbarHover && !Open);
                 if (!alwaysReady && _bootstrap) ReleaseSurface();
+            }
+            // An untouched hover must also expire on a slow connection or a
+            // restored site draft. No click has handed this page to the user.
+            if (_unopenedHover && !Open && CacheExpired && canPrepare &&
+                NoPendingWork && _entry.Text.Length == 0 && _reply == null) {
+                ReleaseSurface();
+                return;
+            }
+            if (ChangeController && !_sleeping && _lowTarget) RecordDotActivity();
+            if (canPrepare && (CacheExpired || ChangeController) && CanSleep) {
+                if (_memoryTargets && _sleeping && !_retirable) {
+                    // Low leaves scripts running. Recheck once at expiry, since
+                    // a web draft or attachment can arrive after the initial park.
+                    _sleeping = false;
+                    ++_idleRevision;
+                    _inspectTimer.Start();
+                    Inspect();
+                    return;
+                }
+                if (ChangeController && _retirable && _entry.Text.Length == 0 && _reply == null) {
+                    // Replace only an idle controller. A live call or draft must
+                    // never be reloaded just because a preference has changed.
+                    ReleaseSurface();
+                    _preloadPending = _alwaysReady || _taskbarHover;
+                }
             }
             if (_loaded || _error) _preloadPending = false;
             if (_preloadPending && canPrepare && NoPendingWork && _entry.Text.Length == 0) {
                 if (!Open && !IsVisible) {
                     _preloadPending = false;
+                    _unopenedHover = !_alwaysReady;
                     PreloadConversation();
                 } else if (Open && !_expanded) {
                     _preloadPending = false;
@@ -37,8 +85,8 @@ namespace BetterMonitor
                 }
             }
 
-            if (!_alwaysReady && Open && !_expanded && _retirable && NoPendingWork &&
-                _entry.Text.Length == 0 && _lifetime.ElapsedMilliseconds - _lastUse >= KeepReadySeconds*1000L)
+            if (canPrepare && CacheExpired && Open && !_expanded && _retirable && NoPendingWork &&
+                _entry.Text.Length == 0)
                 ReleaseSurface();
         }
 
@@ -49,10 +97,20 @@ namespace BetterMonitor
             }
         }
 
+        // A click is likely while the pointer is over the pet. Give the
+        // ready page four seconds before reducing its working set, even if
+        // the cursor stays parked on the taskbar for hours.
+        private bool WarmingForClick {
+            get {
+                return _taskbarHover && !Open && !_alwaysReady &&
+                    _lifetime.ElapsedMilliseconds - Math.Max(_hiddenAt, _firstReadyAt) < 4000;
+            }
+        }
+
         private bool CanSleep {
             get {
                 return !_disposed && _loaded && _ready && !_error && !_navigating && !_showSite &&
-                    NoPendingWork && ((!Open && !IsVisible) || (Open && !_expanded && _entry.Text.Length == 0));
+                    NoPendingWork && !WarmingForClick && ((!Open && !IsVisible) || (Open && !_expanded && _entry.Text.Length == 0));
             }
         }
 
@@ -87,20 +145,23 @@ namespace BetterMonitor
             // Opacity alone leaves a compact conversation visible to the browser.
             // Keep it hidden when the native composer is reopened by itself.
             view.Visibility = Visibility.Hidden;
-            bool suspended = false;
-            try { suspended = await core.TrySuspendAsync(); }
-            catch (Exception ex) { System.Diagnostics.Trace.WriteLine("Dot suspend unavailable. " + ex.GetType().Name); }
+            bool parked = false;
+            try {
+                if (_memoryTargets) parked = SetLowTarget(true);
+                else parked = await core.TrySuspendAsync() && !_disposed && view == _web && core.IsSuspended;
+            } catch (Exception ex) { System.Diagnostics.Trace.WriteLine("Dot suspend unavailable. " + ex.GetType().Name); }
             if (_disposed || view != _web) return;
             if (ticket != _idleRevision || !CanSleep) {
                 ResumeSurface();
                 return;
             }
-            // Even when suspension is unavailable, an idle page may time out.
-            _retirable = true;
+            // Only a suspended document stays unchanged indefinitely. A
+            // controller in Low mode needs a fresh idle observation at expiry.
+            _retirable = !_memoryTargets || CacheExpired || ChangeController;
             // A native draft stays in WPF. Once the site itself is known idle,
             // keep the draft without holding an unnecessary browser process.
             if (!Open && _entry.Text.Length != 0) { ReleaseSurface(); return; }
-            if (!suspended || !core.IsSuspended) {
+            if (!parked) {
                 _inspectTimer.Interval = TimeSpan.FromSeconds(2);
                 return;
             }
@@ -116,8 +177,9 @@ namespace BetterMonitor
             if (ticket != _idleRevision || !_sleeping || !CanSleep || _web == null) return;
             try {
                 var core = _web.CoreWebView2;
-                if (core != null && core.IsSuspended && !core.IsDocumentPlayingAudio)
-                    DotWorkingSet.Release(core);
+                if (core == null || core.IsDocumentPlayingAudio || _web.Visibility != Visibility.Hidden) return;
+                if (_memoryTargets ? _lowTarget && core.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Low
+                                   : core.IsSuspended) DotWorkingSet.Release(core);
             } catch (Exception ex) {
                 // Memory hints are optional. A runtime update or exiting process
                 // must not interrupt chat.
@@ -126,8 +188,8 @@ namespace BetterMonitor
         }
     }
 
-    // One pass over this private Dot WebView2 environment after a successful
-    // suspension. Windows decides which pages to reclaim. This does not lower
+    // One pass over this private Dot WebView2 environment after it goes
+    // idle and hidden. Windows decides which pages to reclaim. This does not lower
     // commit, impose a memory limit or touch another app's WebView2 runtime.
     internal static class DotWorkingSet
     {

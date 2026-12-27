@@ -48,7 +48,7 @@ namespace BetterMonitor
         private bool PreviewMotionEnabled { get { return PreviewMotionPolicy.ShouldAnimate(_animations.IsChecked == true, _followWindows.IsChecked == true, SystemParameters.ClientAreaAnimation); } }
 
         private static readonly int[] KeepTimes = { 5,15,30,60,300 };
-        private CheckBox _dotWarm, _dotAlwaysReady, _compactTrayTip, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
+        private CheckBox _dotWarm, _dotIdleSaver, _dotAlwaysReady, _compactTrayTip, _hardwareHover, _hardwareTraffic, _hardwareTemperatures, _hardwareBars;
         private ComboBox _keepReady;
         public PluginOptions(Preferences current, Action<Preferences> save)
         {
@@ -109,17 +109,18 @@ namespace BetterMonitor
             _dotPreview = Switch(page,"\uE8F2","Show reply text","Preview new replies above the taskbar after you close Dot.",_draft.DotReplyPreview);
             _dotShortcut = Switch(page,"\uE765","Keyboard shortcut","Press Ctrl + Alt + . to show or hide Dot.",_draft.DotShortcut);
             Group(page,"Conversation loading");
-            _dotWarm = Switch(page,"\uE7C3","Prepare chat on hover","Start loading while the pointer is over the avatar or expand arrow.",_draft.DotWarmOnHover);
-            _dotAlwaysReady = Switch(page,"\uE823","Always ready","Preload chat at startup and keep it in memory while hidden. Uses extra RAM.",_draft.DotAlwaysReady);
+            _dotWarm = Switch(page,"\uE962","Prepare chat on hover","Pause over the taskbar pet, Dot avatar or expand arrow to preload chat.",_draft.DotWarmOnHover);
+            _dotIdleSaver = Switch(page,"\uE8BE","Reduce memory while reading","After 15 seconds without input, use less memory until you type, click or scroll.",_draft.DotIdleSaver);
+            _dotAlwaysReady = Switch(page,"\uE72C","Always ready","Preload chat at startup and keep it in memory while hidden. Uses extra RAM.",_draft.DotAlwaysReady);
             _keepReady = Selector("Keep conversation ready");
             _keepReady.Width=150;
             _keepReady.ItemsSource = new[] { "5 seconds","15 seconds","30 seconds","1 minute","5 minutes" };
             int index=Array.IndexOf(KeepTimes,_draft.DotKeepReadySeconds);
             _keepReady.SelectedIndex = index < 0 ? 1 : index;
             SettingRow(page,"\uE823","Keep conversation ready","Shorter times release memory sooner. Calls and pending replies stay active.",_keepReady);
-            _keepReady.IsEnabled = !_draft.DotAlwaysReady;
-            _dotAlwaysReady.Checked += delegate { _keepReady.IsEnabled = false; };
-            _dotAlwaysReady.Unchecked += delegate { _keepReady.IsEnabled = true; };
+            _dotIdleSaver.IsEnabled = _keepReady.IsEnabled = !_draft.DotAlwaysReady;
+            _dotAlwaysReady.Checked += delegate { _dotIdleSaver.IsEnabled = _keepReady.IsEnabled = false; };
+            _dotAlwaysReady.Unchecked += delegate { _dotIdleSaver.IsEnabled = _keepReady.IsEnabled = true; };
             Group(page,"Dot appearance");
             var dotGlass = new StackPanel { IsEnabled=_draft.PluginGlass }; page.Children.Add(dotGlass);
             _dotTransparency = SliderRow(dotGlass,"\uE790","Dot transparency",_draft.DotTransparencyPercent,85,"%");
@@ -354,6 +355,7 @@ namespace BetterMonitor
                 _draft.HardwareTemperatures = _hardwareTemperatures.IsChecked == true;
                 _draft.HardwareBars = _hardwareBars.IsChecked == true;
                 _draft.DotWarmOnHover = _dotWarm.IsChecked == true;
+                _draft.DotIdleSaver = _dotIdleSaver.IsChecked == true;
                 _draft.DotAlwaysReady = _dotAlwaysReady.IsChecked == true;
                 if (!_draft.DotAlwaysReady) _draft.DotKeepReadySeconds = KeepTimes[Math.Max(0,_keepReady.SelectedIndex)];
                 _draft.DotExpanded = _dotExpanded.IsChecked == true;

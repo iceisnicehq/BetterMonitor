@@ -81,9 +81,12 @@ namespace BetterMonitor
 
         private void ConsiderWarming(object sender, MouseEventArgs e)
         {
-            if (Open && !_expanded && WarmOnHover && (!_loaded || _sleeping)) {
-                _hoverWarm.Stop(); _hoverWarm.Start();
+            if (!Open || _expanded || !WarmOnHover) return;
+            if (_loaded && !_sleeping) {
+                _lastUse = _lifetime.ElapsedMilliseconds;
+                return;
             }
+            _hoverWarm.Stop(); _hoverWarm.Start();
         }
 
         private void PrepareFlight()

@@ -127,7 +127,13 @@
       last:known.length ? known[known.length-1].dataset.messageId : null
     };
   }
+  // Some browser input bypasses WPF. Report a single bit, never keys or text.
+  let interacted = false;
+  const activity = e => { if (e.isTrusted && trusted()) interacted = true; };
+  for (const event of ['pointerdown', 'wheel', 'beforeinput'])
+    document.addEventListener(event, activity, {capture:true, passive:true});
   document.addEventListener('keydown', e => {
+    activity(e);
     if (trusted() && e.isTrusted && !e.isComposing && e.key === 'Enter' && !e.shiftKey && !e.repeat &&
         e.target.closest('[data-dot-composer]') && enabled(inComposer(e.target.closest('[data-dot-composer]'),'send'))) arm();
   },true);
@@ -207,12 +213,14 @@
     if (action === 'inspect') {
       document.documentElement.toggleAttribute('data-bm-dot', ready || !!buttons.end);
       if (ready && text?.avatar) sample(face);
+      const inputSinceLastCheck = interacted;
+      interacted = false;
       return {
         ...replyState(!!text?.preview), ready, start:!!buttons.start, end:!!buttons.end, muted:!!buttons.unmute,
         mute:!!(buttons.mute || buttons.unmute),
         // The text box can be replaced by recording controls while dictating.
         recording:[...document.querySelectorAll('[data-dot-composer]')].some(dictating),
-        modal:hasModal(), idle:ready && canRest(input, buttons),
+        modal:hasModal(), idle:ready && canRest(input, buttons), inputSinceLastCheck,
         avatar:!!appearance,
         login:!!document.querySelector('[data-testid=login-button],a[href*="/auth/login"]')
       };

@@ -60,6 +60,27 @@ namespace BetterMonitor
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int length);
 
+        // A captionless window otherwise maximizes across the taskbar. These
+        // four fields use physical pixels relative to the window's monitor.
+        // Leave the tracking sizes to WPF so MinWidth and MinHeight still work.
+        private static IntPtr BoundToWorkArea(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
+        {
+            const int WM_GETMINMAXINFO = 0x0024;
+            if (message == WM_GETMINMAXINFO && lParam != IntPtr.Zero) {
+                var screen = System.Windows.Forms.Screen.FromHandle(hwnd);
+                var work = screen.WorkingArea;
+                var bounds = screen.Bounds;
+                if (work.Width > 0 && work.Height > 0) {
+                    // MINMAXINFO starts with ptReserved, ptMaxSize, ptMaxPosition.
+                    Marshal.WriteInt32(lParam,8,work.Width);
+                    Marshal.WriteInt32(lParam,12,work.Height);
+                    Marshal.WriteInt32(lParam,16,work.Left - bounds.Left);
+                    Marshal.WriteInt32(lParam,20,work.Top - bounds.Top);
+                }
+            }
+            return IntPtr.Zero;
+        }
+
         private void ConfigureBackdrop()
         {
             if (SystemParameters.HighContrast) return;
@@ -131,6 +152,9 @@ namespace BetterMonitor
             Width = Math.Min(1016,SystemParameters.WorkArea.Width);
             Height = Math.Min(738,SystemParameters.WorkArea.Height);
             MinWidth = Math.Min(630,Width); MinHeight = Math.Min(495,Height);
+            // The glass frame also shows the native caption under translucent WPF
+            // controls. UseAeroCaptionButtons only affects hit testing.
+            WindowStyle = WindowStyle.None;
             WindowStartupLocation = WindowStartupLocation.CenterScreen; ResizeMode = ResizeMode.CanResize;
             Background = BrushOf("#202124"); Foreground = BrushOf("#F6F6F7");
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
@@ -182,11 +206,15 @@ namespace BetterMonitor
             foreach (var b in new[] {_saveButton,cancel}) { DockPanel.SetDock(b,Dock.Right); footer.Children.Add(b); }
             var bottom = new Border { Child=footer,BorderBrush=BrushOf("#10FFFFFF"),BorderThickness=new Thickness(0,1,0,0) };
             Grid.SetRow(bottom,2); Grid.SetColumn(bottom,1); _root.Children.Add(bottom);
-            SourceInitialized += delegate { ConfigureBackdrop(); };
+            SourceInitialized += delegate {
+                var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+                if (source != null) source.AddHook(BoundToWorkArea);
+                ConfigureBackdrop();
+            };
             SizeChanged += delegate { FitRail(); };
             StateChanged += delegate {
                 bool full = WindowState == WindowState.Maximized;
-                _root.Margin = full ? new Thickness(SystemParameters.ResizeFrameVerticalBorderWidth+4) : new Thickness(0);
+                _root.Margin = full ? new Thickness(4) : new Thickness(0);
                 _maxButton.Content = Symbol(full ? "\uE923" : "\uE922",10.5,Brushes.White);
                 _maxButton.ToolTip = full ? "Restore" : "Maximize";
                 AutomationProperties.SetName(_maxButton,(string)_maxButton.ToolTip);

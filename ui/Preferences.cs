@@ -52,6 +52,7 @@ namespace BetterMonitor
         public bool LockPosition { get; set; }
         public bool HoverDetails { get; set; }
         public bool DotWarmOnHover { get; set; }
+        public bool DotIdleSaver { get; set; }
         public bool DotAlwaysReady { get; set; }
         public int DotKeepReadySeconds { get; set; }
         public bool DotExpanded { get; set; }
@@ -118,7 +119,7 @@ namespace BetterMonitor
         public Preferences()
         {
             CompactTrayTip = HardwareHover = HardwareTraffic = HardwareTemperatures = HardwareBars = true;
-            DotWarmOnHover = true; DotAlwaysReady = false; DotKeepReadySeconds = 15;
+            DotWarmOnHover = true; DotIdleSaver = true; DotAlwaysReady = false; DotKeepReadySeconds = 15;
             DotUseAvatar = true; DotShortcut = true; DotReplyPreview = true;
             LockPosition = true; HoverDetails = false; Animations = true; PluginGlass = true;
             Sheet = new SpriteLayout();
@@ -149,7 +150,7 @@ namespace BetterMonitor
         public Preferences Clone()
         {
             return new Preferences {
-                DotWarmOnHover = DotWarmOnHover, DotAlwaysReady = DotAlwaysReady, DotKeepReadySeconds = DotKeepReadySeconds,
+                DotWarmOnHover = DotWarmOnHover, DotIdleSaver = DotIdleSaver, DotAlwaysReady = DotAlwaysReady, DotKeepReadySeconds = DotKeepReadySeconds,
                 DotExpanded = DotExpanded, DotUseAvatar = DotUseAvatar, DotShortcut = DotShortcut, DotReplyPreview = DotReplyPreview,
                 ShowStrip = ShowStrip, LockPosition = LockPosition, HoverDetails = HoverDetails, Animations = Animations,
                 UseSpriteSheet = UseSpriteSheet, Sheet = (Sheet ?? new SpriteLayout()).Clone(),

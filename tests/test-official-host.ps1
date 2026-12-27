@@ -43,6 +43,8 @@ $records = @(
 [IO.File]::WriteAllLines($log, $lines, [Text.UTF8Encoding]::new($false))
 $env:CODEX_HOME=$profile
 $env:BETTERMONITOR_SETTINGS_DIR=Join-Path $area 'settings-fixture'
+[void][IO.Directory]::CreateDirectory($env:BETTERMONITOR_SETTINGS_DIR)
+[IO.File]::WriteAllText((Join-Path $env:BETTERMONITOR_SETTINGS_DIR 'settings.json'), '{"DotWarmOnHover":false}', [Text.UTF8Encoding]::new($false))
 $env:BETTERMONITOR_PROVIDERS='codex'
 $process = Start-Process (Join-Path $app 'TrafficMonitor.exe') -WorkingDirectory $app -PassThru
 $bridge=$null
