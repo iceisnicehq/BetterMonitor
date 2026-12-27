@@ -194,7 +194,7 @@ The browser profile is local to `%LOCALAPPDATA%\BetterMonitor\DotWebView`. A sep
 
 Hover over **Agent status** and the quota ring stretches around your pet, percentage and agent count. Your personal reset clock slides out to the right. The countdown uses **days:hours:minutes**, so **06:12:12** means 6 days, 12 hours and 12 minutes. The date uses an English month and your local time. If there is no room at the end of the taskbar, the reset appears above or below the item.
 
-The colored edge drains from right to left as you use your allowance. While agents run, the whole outline pulses. Your GIF keeps playing from its current frame. In **Depth effect** mode the pet peeks over the top and the lower edge stays inside the pill. Move away to shrink it back into the ring. The readings stay click-through.
+The colored edge drains from right to left as you use your allowance. While agents run, the whole outline pulses. Your GIF keeps playing from its current frame. In **Depth effect** mode the pet peeks over the top and the lower edge stays inside the pill. Move away to shrink it back into the ring. The readings stay click-through. If Windows raises the taskbar over the pill, BetterMonitor restores the pill on the next hover check without taking focus. TrafficMonitor draws the pet whenever the pill cannot take over.
 
 ![Expanded quota ring with the reset clock and sample readings](docs/images/usage-strip.png)
 
@@ -246,10 +246,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.8/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.8/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.8/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.8/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.8/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.9/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.9/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.9/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.9/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.9/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

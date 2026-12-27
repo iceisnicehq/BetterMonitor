@@ -186,7 +186,7 @@ namespace BetterMonitor
                 if (clicks == _clickCounter) _dot.SetTaskbarHover(warm,_preferences);
                 if (_dot.Open) PublishTaskbarAreas(hostWindow);
                 RouteHover(hostWindow,overHost,clientCursor,_anchor,cursor);
-                PublishPanelState();
+                PublishPanelState(shellRoot);
                 if (clicks != _clickCounter) {
                     // The host already hit-tested the click. The pointer can have
                     // left the taskbar by the time this polling tick runs.
@@ -197,12 +197,12 @@ namespace BetterMonitor
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion stopped: " + ex.Message); Dispose(); _app.Shutdown(); }
         }
 
-        private void PublishPanelState()
+        private void PublishPanelState(IntPtr shellRoot=default(IntPtr))
         {
             // Publish the handoff only once the visible layer has its frame.
             // Keep it through the last frame of the closing animation.
             int flags = _disposed ? 0 : (_dot.Open ? 1 : 0) | (_dot.Calling ? 2 : 0);
-            if (!_disposed && _strip != null && _strip.IsVisible && _strip.Usage.Attached)
+            if (!_disposed && _strip != null && _strip.EnsureTaskbarLayer(_taskbarWindow,shellRoot))
                 flags |= (_strip.Usage.HasPet ? 12 : 4) | (_quotaOnly ? 16 : 0);
             int previous = _access.ReadInt32(56);
             if (previous == flags) return;
@@ -257,7 +257,9 @@ namespace BetterMonitor
             if (next == 1) {
                 if (_strip == null) {
                     _strip = new HoverWindow(false);
-                    _strip.IsVisibleChanged += delegate { if (!_disposed) PublishPanelState(); };
+                    // Show raises this event before the final native placement.
+                    // Acquire only after Present completes, release immediately on hide.
+                    _strip.IsVisibleChanged += delegate { if (!_disposed && !_strip.IsVisible) PublishPanelState(); };
                 }
                 if (!_strip.Showing) {
                     RefreshLimitsIfDue();

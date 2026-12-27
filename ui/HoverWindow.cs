@@ -321,6 +321,11 @@ namespace BetterMonitor
         private readonly Grid _panel;
         private int _turn;
         private Rectangle _position, _ring;
+        private IntPtr _handle;
+        private long _retryAfter;
+        private static readonly IntPtr TopmostWindow=new IntPtr(-1);
+        private const uint PlaceWithoutActivation=0x0010 | 0x0040 | 0x0200; // NOACTIVATE | SHOWWINDOW | NOOWNERZORDER
+        private const uint Root=2, PreviousWindow=3; // GA_ROOT, GW_HWNDPREV
         internal bool Showing { get; private set; }
 
         internal HoverWindow(bool hardware)
@@ -337,8 +342,8 @@ namespace BetterMonitor
             else _panel.Children.Add(Usage = new UsageStrip());
             Content = _panel;
             SourceInitialized += delegate {
-                var handle = new WindowInteropHelper(this).Handle;
-                SetWindowLong(handle,-20,GetWindowLong(handle,-20) | 0x08000000 | 0x80 | 0x20);
+                _handle = new WindowInteropHelper(this).Handle;
+                SetWindowLong(_handle,-20,GetWindowLong(_handle,-20) | 0x08000000 | 0x80 | 0x20);
             };
         }
 
@@ -398,7 +403,7 @@ namespace BetterMonitor
                 }
             }
             bool same = pos == _position && ring == _ring;
-            if (same && Showing) {
+            if (same && Showing && IsVisible) {
                 if (Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
                 return;
             }
@@ -409,7 +414,7 @@ namespace BetterMonitor
             Left = pos.Left/scale; Top = pos.Top/scale;
             _panel.RenderTransformOrigin = Hardware == null ? new Point(0,.5) :
                 new Point(Math.Max(0,Math.Min(1,(item.Left + item.Width*.5-pos.Left)/pos.Width)), pos.Top < item.Top ? 1 : 0);
-            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            new WindowInteropHelper(this).EnsureHandle();
             if (!resume) {
                 var bitmap = glass ? FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height) : null;
                 if (Hardware != null) Hardware.Backdrop(p,bitmap,animate);
@@ -427,7 +432,53 @@ namespace BetterMonitor
             ++_turn; Showing = true;
             Motion(true,resume,animate);
             if (!IsVisible) Show();
-            SetWindowPos(hwnd,new IntPtr(-1),pos.Left,pos.Top,pos.Width,pos.Height,0x0250);
+            _retryAfter=0;
+            Place();
+        }
+
+        private bool Place()
+        {
+            return SetWindowPos(_handle,TopmostWindow,_position.Left,_position.Top,
+                _position.Width,_position.Height,PlaceWithoutActivation);
+        }
+
+        // Explorer can move its topmost taskbar above another topmost window
+        // without changing either window's visibility, position or size.
+        // Check before every native handoff, even on the steady hover path.
+        internal bool EnsureTaskbarLayer(IntPtr host,IntPtr shell)
+        {
+            if (!IsVisible || Usage==null || !Usage.Attached || host==IntPtr.Zero || !IsWindowVisible(host))
+                return false;
+            IntPtr root=GetAncestor(host,Root);
+            if (root==IntPtr.Zero || root==_handle || IsIconic(root)) return false;
+            if (CoversRing(root,shell)) { _retryAfter=0; return true; }
+            // Never reopen a closing layer. A failed repair hands the pet
+            // straight back to TrafficMonitor while the next attempt waits.
+            long now=System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!Showing || now<_retryAfter) return false;
+            if (Place() && CoversRing(root,shell)) return true;
+            _retryAfter=now+System.Diagnostics.Stopwatch.Frequency/4;
+            return false;
+        }
+
+        private bool CoversRing(IntPtr root,IntPtr shell)
+        {
+            NativeRect actual;
+            if (!IsWindowVisible(_handle) || IsIconic(_handle) || (GetWindowLong(_handle,-20)&8)==0 ||
+                !GetWindowRect(_handle,out actual) ||
+                Math.Abs(actual.Left-_position.Left)>1 || Math.Abs(actual.Top-_position.Top)>1 ||
+                Math.Abs(actual.Right-_position.Right)>1 || Math.Abs(actual.Bottom-_position.Bottom)>1) return false;
+
+            // WindowFromPoint intentionally sees through this click-through
+            // window. Compare against the actual host's top-level ancestor.
+            // Ignore unrelated topmost windows and bound the walk if an HWND
+            // disappears or the order changes while we inspect it.
+            IntPtr above=GetWindow(_handle,PreviousWindow);
+            for (int i=0;above!=IntPtr.Zero && i<128;++i) {
+                if (above==root || above==shell) return false;
+                above=GetWindow(above,PreviousWindow);
+            }
+            return above==IntPtr.Zero;
         }
 
         internal bool OverNewsTail(int x,int y)
@@ -479,6 +530,12 @@ namespace BetterMonitor
             Motion(false,true,animate);
         }
 
+        [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out NativeRect rect);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint command);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd,int index);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd,int index,int value);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);

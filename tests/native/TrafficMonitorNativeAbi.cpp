@@ -255,6 +255,15 @@ bool window_has_expected_size(const wchar_t* title, int minWidthDip, int maxWidt
 }
 bool hardware_has_expected_size() { return window_has_expected_size(kHardwareTitle, 330, 390, 290, 350); }
 
+bool usage_above_host() {
+    HWND usage = companion_window(kUsageTitle);
+    if (!usage || !IsWindowVisible(usage)) return false;
+    HWND above = GetWindow(g_hostWindow, GW_HWNDPREV);
+    for (int i = 0; above && i < 128; ++i, above = GetWindow(above, GW_HWNDPREV))
+        if (above == usage) return true;
+    return false;
+}
+
 bool usage_has_expected_capsule_geometry(HWND host, HWND usage) {
     RECT rect{};
     POINT itemStart{g_test.agentLeft, g_test.agentTop};
@@ -731,6 +740,19 @@ int run(const wchar_t* dllPath, const wchar_t* bitmapPath, const wchar_t* clickD
     if (popup_visible()) fail(L"The full agent statistics window appeared during simple hover.");
     if (!native_tooltip_hidden()) fail(L"The native tooltip stayed visible while the agent usage strip was open.");
     if (pointer_over_usage()) fail(L"The usage strip intercepted the pointer during simple hover.");
+    // Simulate Explorer raising its taskbar after the strip was shown.
+    // The cursor stays on the same item, so no fresh mouse entry can help.
+    if (!wait_until(usage_above_host, 1500)) fail(L"Usage opened behind the taskbar.");
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (!SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER))
+            fail(L"Failed to raise the taskbar fixture.");
+        if (!wait_until(usage_above_host, 1500) || usage != companion_window(kUsageTitle))
+            fail(L"A stationary hover stayed behind the taskbar or recreated the pill.");
+        if (GetForegroundWindow() == usage || pointer_over_usage())
+            fail(L"Layer repair took focus or intercepted a taskbar click.");
+    }
+    std::wprintf(L"Stationary hover recovered from three taskbar raises.\n");
     move_to_neighbor(window);
     if (!wait_until(usage_hidden, 6000)) {
         dump_hover_state(L"usage-dismiss");

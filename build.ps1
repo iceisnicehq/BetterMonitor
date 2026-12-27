@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.8'
+    [string]$OutputDirectory = 'dist/v0.15.9'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,6 +97,11 @@ try {
         if ($LASTEXITCODE) { throw 'Reset link test build failed.' }
         & $hoverCheck $ui
         if ($LASTEXITCODE) { throw 'Reset link checks failed.' }
+        $layerCheck = Join-Path $out 'TaskbarLayerTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$layerCheck" @wpfReferences tests\TaskbarLayer.cs
+        if ($LASTEXITCODE) { throw 'Taskbar layer test build failed.' }
+        & $layerCheck $ui
+        if ($LASTEXITCODE) { throw 'Taskbar layer checks failed.' }
         $caption = Join-Path $out 'SettingsCaption.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$caption" @wpfReferences tests\SettingsCaption.cs
         if ($LASTEXITCODE) { throw 'Settings caption test build failed.' }
