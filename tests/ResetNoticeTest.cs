@@ -2,6 +2,7 @@
 // account data. All deadlines use an explicit clock for reproducibility.
 using System;
 using System.Globalization;
+using System.IO;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
 using BetterMonitor;
@@ -28,9 +29,62 @@ internal static class ResetNoticeTest
         });
     }
 
+    private static void CheckAnnouncements()
+    {
+        const string deadline="2026-12-27T18:59:59.999Z";
+        var response=Sample("Tomorrow",new { end_at=deadline, target_at=deadline, target_kind="deadline" },
+                            "active","dated_commitment");
+        var first=ResetNotice.Parse(response,Now);
+        Require(first!=null && first.AnnouncementTitle=="Reset by","A deadline was announced as an exact reset.");
+        string directory=Path.Combine(Path.GetTempPath(),"BetterMonitor-news-"+Guid.NewGuid().ToString("N"));
+        var gate=new ResetAnnouncements(directory);
+        Require(gate.Pending(first,Now) && !gate.Pending(first,first.Expires),"Never start a stale announcement.");
+        Require(!gate.Pending(null,Now) && !gate.Pending(ResetNotice.Parse(Sample("Soon"),Now),Now) &&
+            !gate.Pending(ResetNotice.Parse(response.Replace("dated_commitment","hint"),Now),Now) &&
+            !gate.Pending(ResetNotice.Parse(response.Replace("dated_commitment","tease"),Now),Now),
+            "Empty, untimed, or tentative signals must not interrupt the user.");
+        var preview=ResetNotice.Preview(Now);
+        gate.Acknowledge(preview);
+        Require(!Directory.Exists(directory) && !gate.Pending(preview,Now),"A sample reached the real alert state.");
+        gate.Presented(first);
+        string withdrawn=Json.Serialize(new {updated_at=Now.ToString("o"),official_signal=(object)null});
+        foreach (string failure in new[]{null,"<html>Gateway error</html>","{","[]","{}",
+            withdrawn.Replace("10:00:00","09:10:00")})
+            Require(Object.ReferenceEquals(ResetNotice.Refresh(failure,Now,first),first),
+                "A failed refresh withdrew a valid announcement.");
+        Require(ResetNotice.Refresh(withdrawn,Now,first)==null &&
+            ResetNotice.Refresh(response.Replace("active","expired"),Now,first)==null,
+            "An ended or withdrawn watch stayed on screen.");
+        Require(gate.Pending(first,first.Expires.AddMinutes(1)) && !gate.Pending(first,first.Target.Value),
+            "A failed refresh dismissed a visible alert or the deadline didn't end it.");
+        Require(new ResetAnnouncements(directory).Pending(first,Now),"Showing an alert is not acknowledgment.");
+        try {
+            gate.Acknowledge(first);
+            var nextPoll=ResetNotice.Parse(response.Replace("1234567890123456789","1234567890123456790")
+                .Replace("09:59:48.616Z","10:09:48.616Z"),Now.AddMinutes(10));
+            Require(nextPoll!=null && !gate.Pending(nextPoll,Now.AddMinutes(10)) &&
+                !new ResetAnnouncements(directory).Pending(nextPoll,Now.AddMinutes(10)),
+                "Repeat fetches, reposts and restarts must stay quiet after dismissal.");
+            var corrected=ResetNotice.Parse(response.Replace("18:59","17:59").Replace("deadline","at"),Now);
+            Require(gate.Pending(corrected,Now) && corrected.AnnouncementTitle=="Reset at","A revised time should be announced.");
+            Require(ResetNotice.Parse(response.Replace("deadline","estimate"),Now).AnnouncementTitle=="Reset around",
+                "An approximate target was announced as an exact time.");
+            var doc=(IDictionary<string,object>)Json.DeserializeObject(response);
+            doc["latest_alert"]=null;
+            Require(gate.Pending(ResetNotice.Parse(Json.Serialize(doc).Replace("18:59","17:59"),Now),Now),
+                "A dated commitment was dropped while waiting for the matching tracker alert.");
+        } finally {
+            if (Directory.Exists(directory)) {
+                File.Delete(Path.Combine(directory,"reset-announcement.txt")); Directory.Delete(directory);
+            }
+        }
+        Console.WriteLine("Announcement timing, refresh, retraction, correction, preview and restart checks passed.");
+    }
+
     private static void Main()
     {
         System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.GetCultureInfo("ru-RU");
+        CheckAnnouncements();
         const string future="The last one is done. Tomorrow another reset is coming. It lands by 4pm PST.";
         var watch=Sample(future);
         var notice=ResetNotice.Parse(watch,Now);

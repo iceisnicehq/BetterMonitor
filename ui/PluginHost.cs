@@ -45,6 +45,10 @@ namespace BetterMonitor
         private readonly DotChannel _dot = new DotChannel();
         private readonly ResetFeed _resetFeed;
         private volatile ResetNotice _resetNews;
+        private ResetAnnouncements _announcements;
+        private ResetPill _resetPill;
+        private ResetNotice _previewReset;
+        private long _nextPillLayout;
         private ResetNotice CurrentNews {
             get {
                 var notice=_resetNews;
@@ -108,7 +112,7 @@ namespace BetterMonitor
                 }));
             };
             _resetFeed = new ResetFeed(delegate(string json) {
-                _resetNews=ResetNotice.Parse(json,DateTimeOffset.UtcNow);
+                _resetNews=ResetNotice.Refresh(json,DateTimeOffset.UtcNow,_resetNews);
             });
             SetShortcut(); ConfigureNativeGlass();
             ApplyConfig(); StartEngine(); _poll.Start();
@@ -186,6 +190,7 @@ namespace BetterMonitor
                 if (clicks == _clickCounter) _dot.SetTaskbarHover(warm,_preferences);
                 if (_dot.Open) PublishTaskbarAreas(hostWindow);
                 RouteHover(hostWindow,overHost,clientCursor,_anchor,cursor);
+                UpdateResetPill(cursor,clicks!=_clickCounter);
                 PublishPanelState(shellRoot);
                 if (clicks != _clickCounter) {
                     // The host already hit-tested the click. The pointer can have
@@ -262,6 +267,12 @@ namespace BetterMonitor
                     _strip.IsVisibleChanged += delegate { if (!_disposed && !_strip.IsVisible) PublishPanelState(); };
                 }
                 if (!_strip.Showing) {
+                    // With a short hover delay the strip may open before the
+                    // pill's dwell completes. Keep it out of the glass capture.
+                    if (_pointerItem && _resetPill!=null && _resetPill.IsVisible) {
+                        AcknowledgeReset();
+                        _resetPill.Dismiss(false);
+                    }
                     RefreshLimitsIfDue();
                     // Snapshot the notice for this expansion. A poll completing
                     // mid-animation must not move the target under the cursor.
@@ -283,6 +294,7 @@ namespace BetterMonitor
                 if (sample != null) _hardware.Hardware.Refresh(sample,_preferences,AnimationsEnabled);
                 if (!GetWindowRect(host,out full)) return;
                 var space = System.Drawing.Rectangle.FromLTRB(full.Left,full.Top,full.Right,full.Bottom);
+                if (_resetPill!=null && _resetPill.IsVisible) _resetPill.Dismiss(false);
                 _hardware.Present(space,_dot.Bounds,dpi,_preferences,_glassEnabled,AnimationsEnabled);
             }
         }
@@ -305,14 +317,10 @@ namespace BetterMonitor
             }
         }
 
-        private void ToggleDot(bool click)
+        private void ResolveTaskbar()
         {
-            if (_disposed) return;
-            _ignorePet = _pointerItem; HideHover();
-            IntPtr reported = click ? new IntPtr(_access.ReadInt64(88)) : IntPtr.Zero;
-            if (IsValidTaskbar(reported)) _taskbarWindow = reported;
             if (!IsValidTaskbar(_taskbarWindow)) {
-                // A shortcut can be the first interaction, before any hover.
+                // A shortcut or announcement can precede the very first hover.
                 EnumWindows(delegate(IntPtr window, IntPtr unused) {
                     if (IsValidTaskbar(window)) _taskbarWindow = window;
                     else {
@@ -325,6 +333,79 @@ namespace BetterMonitor
                     return !IsValidTaskbar(_taskbarWindow);
                 }, IntPtr.Zero);
             }
+        }
+
+        private void AcknowledgeReset()
+        {
+            if (_resetPill==null || _resetPill.Notice==null) return;
+            var shown=_resetPill.Notice;
+            if (shown==_previewReset) _previewReset=null;
+            else if (_announcements!=null) _announcements.Acknowledge(shown);
+            _resetPill.Dismiss(AnimationsEnabled);
+        }
+
+        private void UpdateResetPill(POINT cursor,bool clicked)
+        {
+            var notice=_previewReset ?? (_preferences.NotifyResetAnnouncements ? _resetNews : null);
+            bool showing=_resetPill!=null && _resetPill.Notice!=null;
+            bool preview=_previewReset!=null;
+            if (notice==null && !showing) return;
+            if (notice!=null && !preview) {
+                if (_announcements==null) _announcements=new ResetAnnouncements(Preferences.SettingsDirectory);
+                if (!_announcements.Pending(notice,DateTimeOffset.UtcNow)) notice=null;
+            }
+            if (clicked && showing) AcknowledgeReset();
+            if (notice==null || clicked || _dot.Open || _dot.Calling || !_dot.Bounds.IsEmpty ||
+                (!preview && _options!=null && _options.IsVisible) || (_hardware!=null && _hardware.IsVisible) ||
+                (!showing && _strip!=null && _strip.IsVisible)) {
+                if (showing) _resetPill.Dismiss(AnimationsEnabled);
+                return;
+            }
+
+            var point=new System.Drawing.Point(cursor.X,cursor.Y);
+            long now=_transitionClock.ElapsedMilliseconds;
+            if (showing) _resetPill.CheckHover(point,_pointerItem,now);
+            if ((showing && _resetPill.Notice==null) || now<_nextPillLayout || (!showing && _pointerItem)) return;
+            _nextPillLayout=now+500;
+
+            // Wait for a real, visible taskbar item. The shortcut's cursor
+            // fallback would put a notification over the user's current work.
+            var target=_targets.Anchor(false);
+            int state;
+            const int acceptsNotifications=5;
+            if ((!preview && SHQueryUserNotificationState(out state)==0 && state!=acceptsNotifications) ||
+                !target.Valid || (!target.Fresh && (!showing || target.Age>5000))) {
+                if (showing) _resetPill.Dismiss(false);
+                return;
+            }
+            ResolveTaskbar();
+            var bounds=ToScreen(target.Bounds,_taskbarWindow);
+            int center=target.CenterX>target.Bounds.Left && target.CenterX<target.Bounds.Right
+                ? bounds.Left+target.CenterX-target.Bounds.Left : (bounds.Left+bounds.Right)/2;
+            var pet=new System.Drawing.Rectangle(center,bounds.Top,1,bounds.Bottom-bounds.Top);
+            var screen=System.Windows.Forms.Screen.FromRectangle(pet);
+            if (pet.Height<=0 || !screen.Bounds.Contains(center,pet.Top+pet.Height/2)) {
+                if (showing) _resetPill.Dismiss(false);
+                return;
+            }
+            uint dpi=GetDpiForWindow(_taskbarWindow);
+            if (_resetPill==null) {
+                _resetPill=new ResetPill();
+                _resetPill.Acknowledged+=AcknowledgeReset;
+            }
+            if (_resetPill.Present(notice,pet,screen.WorkingArea,dpi==0 ? 1 : dpi/96.0,point,
+                                   _preferences,_glassEnabled,AnimationsEnabled) && !preview)
+                _announcements.Presented(notice);
+        }
+
+        private void ToggleDot(bool click)
+        {
+            if (_disposed) return;
+            _ignorePet = _pointerItem; HideHover();
+            if (_resetPill!=null && _resetPill.IsVisible) _resetPill.Dismiss(false);
+            IntPtr reported = click ? new IntPtr(_access.ReadInt64(88)) : IntPtr.Zero;
+            if (IsValidTaskbar(reported)) _taskbarWindow = reported;
+            ResolveTaskbar();
             int center = Int32.MinValue;
             _targets.Refresh(_access,GetTickCount());
             var target = _targets.Anchor(click);
@@ -605,7 +686,14 @@ namespace BetterMonitor
             if (_options == null || !_options.IsLoaded) {
                 _options = new PluginOptions(_preferences, ApplyPreferences);
                 _options.TestQuotaAlert += _quotaAlerts.Test;
-                _options.Closed += delegate { _options = null; };
+                _options.PreviewResetPill += delegate {
+                    _previewReset=ResetNotice.Preview(DateTimeOffset.Now);
+                    _nextPillLayout=0;
+                };
+                _options.Closed += delegate {
+                    if (_previewReset!=null && _resetPill!=null) _resetPill.Dismiss(false);
+                    _previewReset=null; _options=null;
+                };
             }
             // The request comes from another process. Windows may deny foreground
             // activation, leaving this window behind the plugin manager.
@@ -881,6 +969,7 @@ namespace BetterMonitor
             if (_disposed) return; _disposed = true; AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
             if (_poll != null) _poll.Stop();
             if (_resetFeed != null) _resetFeed.Dispose();
+            if (_resetPill != null) _resetPill.Close();
             PublishPanelState();
             StopTransition();
             if (_strip != null) _strip.Close(); if (_hardware != null) _hardware.Close();
@@ -893,6 +982,7 @@ namespace BetterMonitor
             if (_access != null) _access.Dispose(); if (_mapping != null) _mapping.Dispose(); if (_parent != null) _parent.Dispose();
         }
 
+        [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
         [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         private struct PopupRect { public int Left, Top, Right, Bottom; public bool Contains(int x, int y) { return x >= Left && x < Right && y >= Top && y < Bottom; } }

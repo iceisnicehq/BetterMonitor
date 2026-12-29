@@ -22,10 +22,11 @@ namespace BetterMonitor
         private TextBox _padding, _gap, _font, _delay;
         private readonly CheckBox _animations, _glass, _idleUsage;
         private readonly Slider _transparency, _blur, _dotTransparency, _dotBlur;
-        private readonly CheckBox _refreshLimits, _notifyLowQuota, _resetNews;
+        private readonly CheckBox _refreshLimits, _notifyLowQuota, _resetNews, _resetPill;
         private readonly Slider _lowQuota;
         private readonly CheckBox _dotExpanded, _dotAvatar, _dotShortcut, _dotPreview;
         internal event Action<int> TestQuotaAlert;
+        internal event Action PreviewResetPill;
         private TextBox _iconPath, _workingIconPath, _glowColor, _iconSize;
         private Slider _glowIntensity, _glowRadius, _iconSpeed;
         private ComboBox _petLayout;
@@ -147,6 +148,11 @@ namespace BetterMonitor
             _resetNews = Switch(page,"\uE774","Show upcoming Codex resets","Check codex-reset.com every 10 minutes for Tibo’s posts. Your allowance stays separate.",_draft.ShowResetNews);
             _resetNews.Checked+=delegate { DisplayNews(); };
             _resetNews.Unchecked+=delegate { DisplayNews(); };
+            _resetPill = Switch(page,"\uE7E7","Reset announcement pill","Show the local reset time above your pet until you hover or click.",_draft.NotifyResetAnnouncements);
+            var previewResetPill = Button("Preview",false); previewResetPill.MinWidth=84;
+            System.Windows.Automation.AutomationProperties.SetAutomationId(previewResetPill,"ResetAnnouncementPillPreviewButton");
+            previewResetPill.Click += delegate { var handler=PreviewResetPill; if (handler!=null) handler(); };
+            SettingRow(page,"\uE890","Preview announcement","Try the pill with a sample time. This leaves real announcements unread.",previewResetPill);
             Group(page,"Account usage");
             _refreshLimits = Switch(page,"\uE72C","Refresh Codex limits","Ask signed-in Codex for an update when local data is stale.",_draft.RefreshCodexLimits);
             _idleUsage = Switch(page,"\uE81C","Include usage from idle providers","Keep providers with recorded usage in the statistics view.",_draft.PluginShowIdleUsage);
@@ -399,6 +405,7 @@ namespace BetterMonitor
                 _draft.FollowWindowsAnimations = _followWindows.IsChecked == true; _draft.IconAutoReload = _autoReload.IsChecked == true;
                 _draft.RefreshCodexLimits = _refreshLimits.IsChecked == true;
                 _draft.ShowResetNews = _resetNews.IsChecked == true;
+                _draft.NotifyResetAnnouncements = _resetPill.IsChecked == true;
                 _draft.PluginShowIdleUsage = _idleUsage.IsChecked == true;
                 var selected = new List<string>(); foreach (var item in _providers) if (item.Value.IsChecked == true) selected.Add(item.Key);
                 _draft.Providers = selected.ToArray();

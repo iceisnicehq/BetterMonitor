@@ -6,19 +6,29 @@ using System.Web.Script.Serialization;
 
 namespace BetterMonitor
 {
-    // An announcement is separate from signed-in account limits. Nothing in
-    // this object can change a balance, start a quota timer or raise an alert.
+    // Public announcements never change the signed-in account's allowance or alerts.
     internal sealed class ResetNotice
     {
-        internal readonly DateTimeOffset Expires;
+        // Expires limits freshness for new displays. ValidUntil ends the actual watch.
+        internal readonly DateTimeOffset Expires, ValidUntil;
         internal readonly DateTimeOffset? Target;
         internal readonly string SourcePost;
         internal readonly bool Tentative;
         private readonly string _timing;
 
-        private ResetNotice(DateTimeOffset expires, DateTimeOffset? target, string timing, bool tentative, string post)
+        private ResetNotice(DateTimeOffset expires, DateTimeOffset validUntil, DateTimeOffset? target, string timing, bool tentative, string post)
         {
-            Expires=expires; Target=target; _timing=timing; Tentative=tentative; SourcePost=post;
+            Expires=expires; ValidUntil=validUntil; Target=target; _timing=timing; Tentative=tentative; SourcePost=post;
+        }
+
+        internal static ResetNotice Preview(DateTimeOffset now)
+        {
+            var sample=now.AddHours(1);
+            return new ResetNotice(sample,sample,sample,"",false,null);
+        }
+
+        internal string AnnouncementTitle {
+            get { return _timing=="by " ? "Reset by" : _timing=="~" ? "Reset around" : "Reset at"; }
         }
 
         internal string ShortDate {
@@ -62,22 +72,32 @@ namespace BetterMonitor
 
         internal static ResetNotice Parse(string json, DateTimeOffset now)
         {
-            if (String.IsNullOrEmpty(json) || json.Length>131072) return null;
-            try {
-                object doc=new JavaScriptSerializer { MaxJsonLength=131072, RecursionLimit=24 }.DeserializeObject(json);
-                return Read(doc,now);
-            } catch (ArgumentException) { return null; }
-              catch (InvalidOperationException) { return null; }
-              catch (FormatException) { return null; }
-              catch (OverflowException) { return null; }
-              catch (RegexMatchTimeoutException) { return null; }
+            return Refresh(json,now,null);
         }
 
-        private static ResetNotice Read(object doc, DateTimeOffset now)
+        // A proxy error or stale cached response cannot withdraw a watch.
+        // An explicitly empty, fresh official_signal can.
+        internal static ResetNotice Refresh(string json,DateTimeOffset now,ResetNotice previous)
         {
-            DateTimeOffset updated,posted,last;
-            if (!Timestamp(Text(doc,"updated_at"),out updated) || updated>now.AddMinutes(5) ||
-                updated<=now.AddMinutes(-30)) return null;
+            if (String.IsNullOrEmpty(json) || json.Length>131072) return previous;
+            try {
+                var doc=new JavaScriptSerializer { MaxJsonLength=131072, RecursionLimit=24 }.DeserializeObject(json)
+                    as IDictionary<string,object>;
+                DateTimeOffset updated;
+                if (doc==null || !doc.ContainsKey("official_signal") ||
+                    !Timestamp(Text(doc,"updated_at"),out updated) || updated>now.AddMinutes(5) ||
+                    updated<=now.AddMinutes(-30)) return previous;
+                return Read(doc,now,updated);
+            } catch (ArgumentException) { return previous; }
+              catch (InvalidOperationException) { return previous; }
+              catch (FormatException) { return previous; }
+              catch (OverflowException) { return previous; }
+              catch (RegexMatchTimeoutException) { return previous; }
+        }
+
+        private static ResetNotice Read(object doc,DateTimeOffset now,DateTimeOffset updated)
+        {
+            DateTimeOffset posted,last;
             object alert=Field(doc,"latest_alert");
             object signal=Field(doc,"official_signal");
             // latest_alert persists after the watch has ended. The historical
@@ -98,8 +118,9 @@ namespace BetterMonitor
             DateTimeOffset superseded;
             if (!same && Timestamp(Text(alert,"source_at"),out superseded) && superseded>=posted) return null;
             string type=Text(signal,"signal_type");
-            bool tentative=type=="hint" || type=="tease" || (!same && type!="promise");
-            if (!same && type!="promise" && type!="hint" && type!="tease") return null;
+            bool commitment=type=="promise" || type=="dated_commitment";
+            bool tentative=type=="hint" || type=="tease";
+            if (!same && !commitment && !tentative) return null;
             object window=Field(same ? alert : signal,"window");
             if (window==null && same) window=Field(signal,"window");
             DateTimeOffset? target=null;
@@ -124,8 +145,8 @@ namespace BetterMonitor
                 if (window==null || target.Value<end) end=target.Value;
             }
             if (end<=now) return null;
-            end=Earlier(end, Earlier(now.AddMinutes(20), updated.AddMinutes(30)));
-            return new ResetNotice(end,target,timing,tentative,post);
+            var expires=Earlier(end, Earlier(now.AddMinutes(20), updated.AddMinutes(30)));
+            return new ResetNotice(expires,end,target,timing,tentative,post);
         }
 
         private static DateTimeOffset Earlier(DateTimeOffset a,DateTimeOffset b) { return a<b ? a : b; }

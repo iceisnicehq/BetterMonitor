@@ -200,7 +200,17 @@ The colored edge drains from right to left as you use your allowance. While agen
 
 ### Upcoming Codex resets
 
-Enable **Plug-in Manage → BetterMonitor → Options → Usage and alerts → Show upcoming Codex resets** and save. This optional feature requires the **Codex** provider. During an active watch, a second countdown appears to the right of your personal clock. Both show **days:hours:minutes** above a local date and time. The whole pill stays click-through. If no deadline is known, the extra section shows **Expected** or **Possible** above **Time TBD**.
+Enable **Plug-in Manage → BetterMonitor → Options → Usage and alerts → Show upcoming Codex resets** and save. This optional feature requires the **Codex** provider.
+
+**Reset announcement pill** is on by default once you enable the feed. A new scheduled reset expands a small pill above your pet. It shows the local time on the second line. **Reset at** gives an exact time, **Reset by** a deadline and **Reset around** an estimate. Untimed posts and tentative hints stay in the hover view.
+
+![Example of a two-line reset announcement with a sample local time](docs/images/reset-announcement.png)
+
+Hover over or click the pill to dismiss it. Hovering over your pet also dismisses it, and clicking the pet still opens Dot. Acknowledgment survives a restart. BetterMonitor saves only the last dismissed UTC minute in `reset-announcement.txt` beside your settings. A corrected time can appear again. A withdrawn or expired announcement clears automatically.
+
+Use **Preview announcement → Preview** to try a sample time offline. The preview leaves real announcements unread. Turn off **Reset announcement pill** to keep just the hover view and statistics.
+
+During an active watch, a second countdown appears to the right of your personal clock. Both show **days:hours:minutes** above a local date and time. The hover strip stays click-through. If no deadline is known, the extra section shows **Expected** or **Possible** above **Time TBD**.
 
 ![Example of a personal countdown alongside a public reset deadline](docs/images/usage-news.png)
 
@@ -246,10 +256,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and a Window
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.9/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.9/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.9/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.9/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.9/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.10/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.10/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.10/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.10/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.10/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

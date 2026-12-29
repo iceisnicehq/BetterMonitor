@@ -68,6 +68,7 @@ internal static class PreferencesAndAlerts
         Require(fresh.Placement == "tray" && !fresh.ShowStrip, "New settings should start in the tray.");
         Require(!fresh.DotExpanded && fresh.DotUseAvatar && fresh.DotShortcut && fresh.DotReplyPreview && fresh.DotBlurRadius == 44 && fresh.DotTransparencyPercent == 26, "Unexpected default Dot options.");
         Require(!fresh.ShowResetNews, "The public reset service must be opt-in.");
+        Require(fresh.NotifyResetAnnouncements, "The reset announcement pill should be on by default.");
         Require(fresh.DotWarmOnHover && fresh.DotIdleSaver && !fresh.DotAlwaysReady && fresh.DotKeepReadySeconds == 15, "Unexpected Dot session defaults.");
         Require(fresh.CompactTrayTip, "Compact tray tooltip should default on.");
         Require(fresh.HardwareHover && fresh.HardwareTraffic && fresh.HardwareTemperatures && fresh.HardwareBars, "Unexpected hardware defaults.");
@@ -90,6 +91,7 @@ internal static class PreferencesAndAlerts
         fresh.Placement = "floating";
         fresh.DotExpanded = true; fresh.DotUseAvatar = false; fresh.DotShortcut = false; fresh.DotReplyPreview = false;
         fresh.ShowResetNews = true;
+        fresh.NotifyResetAnnouncements = false;
         fresh.CompactTrayTip = false;
         fresh.HardwareHover = fresh.HardwareBars = fresh.HardwareTemperatures = fresh.HardwareTraffic = false;
         fresh.DotWarmOnHover = false; fresh.DotIdleSaver = false; fresh.DotAlwaysReady = true; fresh.DotKeepReadySeconds = 300;
@@ -116,6 +118,7 @@ internal static class PreferencesAndAlerts
         Require(!saved.Clone().PluginGlass && saved.Clone().PluginShowIdleUsage, "Popup preferences did not survive loading and cloning.");
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.ShowResetNews && saved.Clone().ShowResetNews, "The reset feed switch did not persist.");
+        Require(!saved.NotifyResetAnnouncements && !saved.Clone().NotifyResetAnnouncements, "The reset announcement pill setting did not persist and clone.");
         Require(!saved.CompactTrayTip && !saved.Clone().CompactTrayTip, "Tray tooltip option did not persist.");
         Require(!saved.HardwareHover && !saved.HardwareBars && !saved.HardwareTemperatures && !saved.HardwareTraffic, "Hardware controls did not persist.");
         Require(!saved.DotWarmOnHover && !saved.DotIdleSaver && saved.DotAlwaysReady && saved.DotKeepReadySeconds==300, "Conversation loading did not persist.");
@@ -143,6 +146,7 @@ internal static class PreferencesAndAlerts
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
         Require(!migrated.ShowResetNews, "Legacy installations must not start contacting a third-party feed.");
+        Require(migrated.NotifyResetAnnouncements, "Legacy settings should receive the reset announcement pill default.");
         Require(migrated.CompactTrayTip && migrated.HardwareHover && migrated.HardwareTemperatures && migrated.DotWarmOnHover && migrated.DotIdleSaver && !migrated.DotAlwaysReady && migrated.DotKeepReadySeconds==15, "Legacy settings should pick up conversation loading defaults.");
         Require(!migrated.DotExpanded && migrated.DotUseAvatar && migrated.DotShortcut && migrated.DotReplyPreview && migrated.DotBlurRadius == 44 && migrated.DotTransparencyPercent == 26, "Missing Dot option defaults were not applied to legacy settings.");
         Require(migrated.LowQuotaPercent == 15 && migrated.NotifyLowQuota, "Missing default quota warning.");
@@ -157,6 +161,8 @@ internal static class PreferencesAndAlerts
         Require(migrated.IconSize == 64 && migrated.IconSpeed == 25 && migrated.IconPath == "icon.png", "Icon size, speed or path bounds were not applied.");
         migrated.IconSize = 0; migrated.Validate();
         Require(migrated.IconSize == 0, "Automatic icon sizing was lost.");
+        File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"NotifyResetAnnouncements\":false}");
+        Require(!Preferences.Load().NotifyResetAnnouncements, "An explicit off value should survive legacy loading.");
     }
 
     private static void CheckQuotaAlerts()

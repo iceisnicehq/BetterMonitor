@@ -49,6 +49,7 @@ namespace BetterMonitor
             CheckBox codex;
             bool available=!_providers.TryGetValue("codex",out codex) || codex.IsChecked==true;
             _resetNews.IsEnabled=available;
+            _resetPill.IsEnabled=available && _resetNews.IsChecked==true;
             _stripDemo.SetNotice(available && _resetNews.IsChecked==true ? _notice : null);
         }
     }

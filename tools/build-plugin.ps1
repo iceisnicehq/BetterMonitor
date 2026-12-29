@@ -1,7 +1,7 @@
 # Compile and validate the TrafficMonitor x64 plugin using the installed MSVC.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'dist/v0.15.9',
+    [string]$OutputDirectory = 'dist/v0.15.10',
     [switch]$Temperatures,
     [switch]$Test
 )

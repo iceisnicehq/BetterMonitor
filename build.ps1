@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.9'
+    [string]$OutputDirectory = 'dist/v0.15.10'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,7 +70,9 @@ try {
         if ($LASTEXITCODE) { throw 'Settings or alert check failed.' }
         foreach ($component in 'ResetFeed','ResetNotice') {
             $newsCheck = Join-Path $out ($component+'Test.exe')
-            & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$newsCheck" /r:System.Web.Extensions.dll "ui\$component.cs" "tests\${component}Test.cs"
+            $newsSources = @("ui\$component.cs","tests\${component}Test.cs")
+            if ($component -eq 'ResetNotice') { $newsSources += 'ui\ResetAnnouncements.cs' }
+            & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$newsCheck" /r:System.Web.Extensions.dll @newsSources
             if ($LASTEXITCODE) { throw "$component test build failed." }
             & $newsCheck
             if ($LASTEXITCODE) { throw "$component checks failed." }
@@ -97,6 +99,11 @@ try {
         if ($LASTEXITCODE) { throw 'Reset link test build failed.' }
         & $hoverCheck $ui
         if ($LASTEXITCODE) { throw 'Reset link checks failed.' }
+        $pillCheck = Join-Path $out 'ResetPillTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$pillCheck" @wpfReferences tests\ResetPillTest.cs
+        if ($LASTEXITCODE) { throw 'Reset announcement test build failed.' }
+        & $pillCheck $ui
+        if ($LASTEXITCODE) { throw 'Reset announcement checks failed.' }
         $layerCheck = Join-Path $out 'TaskbarLayerTest.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$layerCheck" @wpfReferences tests\TaskbarLayer.cs
         if ($LASTEXITCODE) { throw 'Taskbar layer test build failed.' }
@@ -154,7 +161,7 @@ try {
         Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt','assets/LICENSE-Normalization.txt' -Destination $package
         $imageDirectory = Join-Path $package 'docs/images'
         [void][IO.Directory]::CreateDirectory($imageDirectory)
-        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png','docs/images/usage-news.png' -Destination $imageDirectory
+        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png','docs/images/usage-news.png','docs/images/reset-announcement.png' -Destination $imageDirectory
 
         Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force
     } finally {
