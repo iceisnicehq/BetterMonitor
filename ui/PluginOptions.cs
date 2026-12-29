@@ -75,7 +75,7 @@ namespace BetterMonitor
             display.Children.Add(explanation);
             Surface(page,display,true);
             Group(page,"Appearance");
-            _glass = Switch(page,"\uE91B","Frosted glass","Use a blurred background for Dot, usage and hardware.",_draft.PluginGlass);
+            _glass = Switch(page,"\uE91B","Frosted glass","Fade from black to glass with a refractive edge on Dot, usage and hardware.",_draft.PluginGlass);
             _animations = Switch(page,"\uE768","Animations","Animate the taskbar pet, transitions and live meters.",_draft.Animations);
             _followWindows = Switch(page,"\uE7F8","Follow Windows animation settings","Pause motion when Windows animations are off.",_draft.FollowWindowsAnimations);
             _delay = NumberRow(page,"\uE823","Hover delay","How long to wait before showing a taskbar popup.",_draft.HoverDelayMs,5000,"ms");

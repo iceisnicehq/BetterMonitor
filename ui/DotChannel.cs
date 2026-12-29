@@ -64,6 +64,7 @@ namespace BetterMonitor
         internal bool Usage { get; private set; }
         internal bool Calling { get; private set; }
         internal Rectangle Bounds { get; private set; }
+        internal bool GlassAllowed=true;
         internal event Action LaunchFailed;
 
         // Start on the qualifying tick. A failed launch waits for a new
@@ -162,7 +163,7 @@ namespace BetterMonitor
         {
             _out.Write(4, ++_sequence);
             _out.Write(32, prefs.Animations && (!prefs.FollowWindowsAnimations || SystemParameters.ClientAreaAnimation) ? 1 : 0);
-            _out.Write(36, prefs.PluginGlass && !SystemParameters.HighContrast ? prefs.DotTransparencyPercent : 0);
+            _out.Write(36, GlassAllowed && prefs.PluginGlass && !SystemParameters.HighContrast ? prefs.DotTransparencyPercent : 0);
             _out.Write(40, prefs.DotBlurRadius);
             _out.Write(44, prefs.DotUseAvatar ? 1 : 0);
             _out.Write(48, prefs.DotExpanded ? 1 : 0);

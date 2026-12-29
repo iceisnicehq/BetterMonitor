@@ -75,6 +75,7 @@ namespace BetterMonitor
             _floatFrost = new FrostBackdrop(true);
             _floatMask = new RectangleGeometry { RadiusX = 21, RadiusY = 21 };
             _floatCard.Clip = _floatMask;
+            _floatFrost.Track(_floatMask);
             _float = new Window {
                 Title = "BetterMonitor Dot activity", WindowStyle = WindowStyle.None, ShowInTaskbar = false,
                 AllowsTransparency = true, ResizeMode = ResizeMode.NoResize, Background = Brushes.Transparent,
@@ -170,6 +171,7 @@ namespace BetterMonitor
                 if (next == Bubble.None) {
                     FloatingBounds = Rectangle.Empty;
                     _floatTimer.Stop();
+                    _floatFrost.Transition(false,true,_animate ? 160 : 0);
                     Tween(_floatScale,ScaleTransform.ScaleXProperty,_floatScale.ScaleX,.76,160);
                     Tween(_floatScale,ScaleTransform.ScaleYProperty,_floatScale.ScaleY,.67,160);
                     Tween(_floatCard,OpacityProperty,_floatCard.Opacity,0,160,delegate {
@@ -225,7 +227,8 @@ namespace BetterMonitor
                 Tween(_floatScale,ScaleTransform.ScaleYProperty,morph ? 1 : .54,1,240);
                 Tween(_floatCard,OpacityProperty,morph ? _floatCard.Opacity : 0,1,165);
                 Tween(holder,OpacityProperty,0,1,morph ? 340 : 210);
-                _floatFrost.Reveal(_animate);
+                _floatFrost.Origin=actual.Top>=_origin.Bottom ? Dock.Top : Dock.Bottom;
+                _floatFrost.Transition(true,morph,_animate ? 240 : 0);
                 if (!_float.IsVisible) _float.Show();
                 SetWindowPos(new WindowInteropHelper(_float).Handle,new IntPtr(-1),outer.X,outer.Y,outer.Width,outer.Height,0x0250);
                 _floatTimer.Start();

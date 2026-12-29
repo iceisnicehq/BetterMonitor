@@ -45,6 +45,7 @@ namespace BetterMonitor
                 SetWindowLong(handle,-20,GetWindowLong(handle,-20) | 0x08000000 | 0x80);
             };
             _surface.Clip=_mask;
+            _frost.Track(_mask);
             _surface.Children.Add(_frost);
             _surface.Children.Add(new System.Windows.Shapes.Path {
                 Data=_mask, Stroke=new SolidColorBrush(Color.FromArgb(110,143,225,199)),
@@ -104,8 +105,9 @@ namespace BetterMonitor
             _origin=new Rect(Math.Max(0,Math.Min(Width-d,center-d/2)),pos.Top<pet.Top ? Height-d : 0,d,d);
             var handle=new WindowInteropHelper(this).EnsureHandle();
             _frost.Configure(glass,settings.PluginTransparencyPercent,settings.PluginBlurRadius,0);
-            if (glass) _frost.SetSnapshot(FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height));
-            _frost.Reveal(animate);
+            _frost.Origin=pos.Top<pet.Top ? Dock.Bottom : Dock.Top;
+            if (glass && settings.PluginTransparencyPercent>0)
+                _frost.SetSnapshot(FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height));
             Notice=notice;
             Motion(true,animate);
             Show();
@@ -131,13 +133,15 @@ namespace BetterMonitor
             _mask.Rect=to;
             _surface.BeginAnimation(OpacityProperty,null);
             _lines.BeginAnimation(OpacityProperty,null);
+            int ms=!animate ? 0 : opening ? 330 : 165;
+            var ease=new QuarticEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut };
+            _frost.Transition(opening,!opening,ms,ease);
             if (!animate) {
                 if (!opening) { Hide(); _frost.ClearSnapshot(); }
                 return;
             }
-            var duration=TimeSpan.FromMilliseconds(opening ? 330 : 165);
-            var reveal=new RectAnimation(from,to,duration) { FillBehavior=FillBehavior.Stop,
-                EasingFunction=new QuarticEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut } };
+            var duration=TimeSpan.FromMilliseconds(ms);
+            var reveal=new RectAnimation(from,to,duration) { FillBehavior=FillBehavior.Stop,EasingFunction=ease };
             _mask.BeginAnimation(RectangleGeometry.RectProperty,reveal);
             _lines.BeginAnimation(OpacityProperty,new DoubleAnimation(opening ? 0 : 1,opening ? 1 : 0,
                 TimeSpan.FromMilliseconds(opening ? 250 : 95)));

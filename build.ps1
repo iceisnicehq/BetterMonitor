@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.10'
+    [string]$OutputDirectory = 'dist/v0.15.11'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +32,19 @@ try {
     )
     $applicationIcon = Join-Path $out 'BetterMonitor.ico'
     & (Join-Path $PSScriptRoot 'tools/build-icon.ps1') -Destination $applicationIcon
+    # Compile a PS 2.0 effect once, then embed it in the companion. Users need
+    # neither the SDK nor an extra shader file in their plugin directory.
+    $fxc = (Get-Command fxc.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Path
+    if (!$fxc) {
+        $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots').KitsRoot10
+        $fxc = Get-ChildItem -Path (Join-Path $kits 'bin\*\x64\fxc.exe') -File |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (!$fxc) { throw 'Install the Windows SDK with the x64 DirectX shader compiler (fxc.exe).' }
+    $shader = Join-Path $out 'GlassLens.ps'
+    & $fxc /nologo /T ps_2_0 /E main /O3 /Fo $shader ui\GlassLens.hlsl
+    if ($LASTEXITCODE) { throw 'Glass shader build failed.' }
+
     $ui = Join-Path $out 'BetterMonitor.exe'
     $argsCsc = @(
         '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/utf8output',
@@ -45,6 +58,7 @@ try {
         "/reference:$(Join-Path $out 'Microsoft.Web.WebView2.Core.dll')",
         "/reference:$(Join-Path $out 'Microsoft.Web.WebView2.Wpf.dll')"
     )
+    $argsCsc += "/resource:$shader,BetterMonitor.GlassLens.ps"
     $argsCsc += '/resource:ui/DotSurface.js,BetterMonitor.DotSurface.js'
     $argsCsc += '/resource:ui/SettingsControls.xaml,BetterMonitor.SettingsControls.xaml'
     $argsCsc += Get-ChildItem -LiteralPath 'ui' -Filter '*.cs' | ForEach-Object { $_.FullName }
@@ -104,6 +118,11 @@ try {
         if ($LASTEXITCODE) { throw 'Reset announcement test build failed.' }
         & $pillCheck $ui
         if ($LASTEXITCODE) { throw 'Reset announcement checks failed.' }
+        $lensCheck = Join-Path $out 'GlassLensTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$lensCheck" @wpfReferences tests\GlassLensTest.cs
+        if ($LASTEXITCODE) { throw 'Glass lens test build failed.' }
+        & $lensCheck $ui
+        if ($LASTEXITCODE) { throw 'Glass lens rendering checks failed.' }
         $layerCheck = Join-Path $out 'TaskbarLayerTest.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$layerCheck" @wpfReferences tests\TaskbarLayer.cs
         if ($LASTEXITCODE) { throw 'Taskbar layer test build failed.' }
@@ -161,7 +180,7 @@ try {
         Copy-Item -LiteralPath 'assets/LICENSE-LobeHub.txt','assets/LICENSE-Normalization.txt' -Destination $package
         $imageDirectory = Join-Path $package 'docs/images'
         [void][IO.Directory]::CreateDirectory($imageDirectory)
-        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png','docs/images/usage-news.png','docs/images/reset-announcement.png' -Destination $imageDirectory
+        Copy-Item -LiteralPath 'docs/images/codex-popup.png','docs/images/windows-settings.png','docs/images/hardware-popup.png','docs/images/usage-strip.png','docs/images/usage-news.png','docs/images/reset-announcement.png','docs/images/glass-comparison.png' -Destination $imageDirectory
 
         Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force
     } finally {

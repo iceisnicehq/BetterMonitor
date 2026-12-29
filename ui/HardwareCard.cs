@@ -21,7 +21,7 @@ namespace BetterMonitor
         private static readonly Brush White = ColorBrush("#F6F7F9"), Quiet = ColorBrush("#C4C8D0");
         private static readonly Brush Green = ColorBrush("#64D7B5"), Blue = ColorBrush("#84B9FF");
         private static readonly Brush Red = ColorBrush("#FF7375"), Lime = ColorBrush("#A4D85A");
-        private readonly FrostBackdrop _frost = new FrostBackdrop(true);
+        internal readonly FrostBackdrop Frost = new FrostBackdrop(true);
         private readonly StackPanel _traffic = new StackPanel(), _readings = new StackPanel();
         private readonly TextBlock _total, _up, _down, _sent, _received;
         private readonly Meter _cpu, _ram, _gpu, _disk, _board;
@@ -114,7 +114,7 @@ namespace BetterMonitor
         internal HardwareCard()
         {
             Width = 356; TextElement.SetFontFamily(this,new FontFamily("Segoe UI"));
-            Children.Add(_frost);
+            Children.Add(Frost);
             var panel = _readings; panel.Margin = new Thickness(18,6,18,14);
             var header = new DockPanel { Margin = new Thickness(0,10,0,11) };
             _total = Text("",17,White,true);
@@ -165,13 +165,11 @@ namespace BetterMonitor
             InvalidateMeasure();
         }
 
-        internal void Backdrop(Preferences p, BitmapSource bitmap, bool animate)
+        internal void Backdrop(Preferences p, BitmapSource bitmap, Dock origin)
         {
-            _frost.Configure(p.PluginGlass && bitmap != null,p.PluginTransparencyPercent,p.PluginBlurRadius,21);
-            _frost.SetSnapshot(bitmap);
-            _frost.Reveal(animate);
+            Frost.Origin=origin;
+            Frost.Configure(p.PluginGlass && bitmap != null,p.PluginTransparencyPercent,p.PluginBlurRadius,21);
+            Frost.SetSnapshot(bitmap);
         }
-
-        internal void Clear() { _frost.ClearSnapshot(); }
     }
 }

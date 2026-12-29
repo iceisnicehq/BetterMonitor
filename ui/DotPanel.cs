@@ -132,6 +132,7 @@ namespace BetterMonitor
             _card.Clip = _mask;
             Content = _card;
             _frost = new FrostBackdrop(true);
+            _frost.Track(_mask);
             _card.Children.Add(_frost);
             _body = new Grid { Margin = new Thickness(1,51,1,1), Opacity = 0, IsHitTestVisible = false };
             KeyboardNavigation.SetTabNavigation(_body,KeyboardNavigationMode.None);
@@ -188,6 +189,7 @@ namespace BetterMonitor
             if (_tint != tint || _blur != blur) {
                 _tint = tint; _blur = blur;
                 _frost.Configure(tint > 0, tint, blur, 27);
+                if (_floatFrost!=null) _floatFrost.Configure(tint>0,tint,blur,0);
                 if (tint == 0) _backdrop = null;
             }
             _dotAvatar = avatar;
@@ -329,6 +331,7 @@ namespace BetterMonitor
         {
             Bounds = next;
             _facingDown = next.Top >= _anchor.Bottom;
+            _frost.Origin=_facingDown ? Dock.Top : Dock.Bottom;
             _card.RenderTransformOrigin = new Point(
                 Math.Max(0, Math.Min(1, (_origin.Left + _origin.Width / 2.0 - next.Left) / next.Width)), _facingDown ? 0 : 1);
             Width = next.Width / _dpi; Height = next.Height / _dpi;
@@ -394,7 +397,8 @@ namespace BetterMonitor
             _openedAt = _lifetime.ElapsedMilliseconds;
             SetLayout(_expanded, true);
             RefreshPet();
-            if (!reversing) { _frost.Reveal(_animate); Show(); }
+            _frost.Transition(true,reversing,_animate ? 265 : 0);
+            if (!reversing) Show();
             var handle = new WindowInteropHelper(this).Handle;
             SetWindowPos(handle, new IntPtr(-1), Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height, 0x0240);
             SetForegroundWindow(handle); Activate();
@@ -430,6 +434,7 @@ namespace BetterMonitor
             int ticket = ++_generation;
             MovePet(false);
             _hiddenAt = _lifetime.ElapsedMilliseconds;
+            _frost.Transition(false,true,_animate ? 175 : 0);
             Tween(_scale, ScaleTransform.ScaleXProperty, _scale.ScaleX, .42, 170);
             Tween(_scale, ScaleTransform.ScaleYProperty, _scale.ScaleY, .34, 175);
             Tween(_slide, TranslateTransform.YProperty, _slide.Y, _facingDown ? -8 : 8, 180);

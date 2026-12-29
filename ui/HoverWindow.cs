@@ -68,6 +68,7 @@ namespace BetterMonitor
             // A shared animated geometry keeps the glass, rail and color in
             // registration without laying out the native readings every frame.
             var body = new Grid { Clip = _shape };
+            Frost.Track(_shape);
             body.Children.Add(Frost);
             _frontPet.Background=_backPet.Background=_portrait;
             _frontPet.Visibility=_backPet.Visibility=Visibility.Collapsed;
@@ -131,8 +132,9 @@ namespace BetterMonitor
             _divider.Visibility=Attached ? Visibility.Visible : Visibility.Collapsed;
             // Keep the native readings live, even at zero transparency.
             // Only the new area behind the reset date needs a glass backdrop.
+            Frost.LeftInset=Attached ? Math.Max(0,width-TailWidth) : 0;
             if (Attached) {
-                double seam = Math.Max(0,width-TailWidth);
+                double seam = Frost.LeftInset;
                 var mask = new LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(1,0) };
                 mask.GradientStops.Add(new GradientStop(Colors.Transparent,seam/width));
                 mask.GradientStops.Add(new GradientStop(Colors.White,(seam+5)/width));
@@ -207,8 +209,9 @@ namespace BetterMonitor
                         TimeSpan.FromMilliseconds(milliseconds*(opening ? .55 : .4))) {
                         BeginTime=TimeSpan.FromMilliseconds(opening && !resume ? milliseconds*.35 : 0) });
             }
-            if (milliseconds <= 0) return;
             var ease = new CubicEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut };
+            Frost.Transition(opening,resume,milliseconds,ease);
+            if (milliseconds <= 0) return;
             var duration = TimeSpan.FromMilliseconds(milliseconds);
             _shape.BeginAnimation(RectangleGeometry.RectProperty,
                 new RectAnimation(from,target,duration) { EasingFunction=ease });
@@ -416,8 +419,10 @@ namespace BetterMonitor
                 new Point(Math.Max(0,Math.Min(1,(item.Left + item.Width*.5-pos.Left)/pos.Width)), pos.Top < item.Top ? 1 : 0);
             new WindowInteropHelper(this).EnsureHandle();
             if (!resume) {
-                var bitmap = glass ? FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height) : null;
-                if (Hardware != null) Hardware.Backdrop(p,bitmap,animate);
+                var bitmap = glass && p.PluginTransparencyPercent>0 ? FrostSnapshot.Capture(pos.Left,pos.Top,pos.Width,pos.Height) : null;
+                Dock origin=pos.Bottom<=item.Top ? Dock.Bottom : pos.Top>=item.Bottom ? Dock.Top :
+                    pos.Right<=item.Left ? Dock.Right : Dock.Left;
+                if (Hardware != null) Hardware.Backdrop(p,bitmap,origin);
                 else {
                     Rect local = !ring.IsEmpty && pos.Contains(ring) && pos.IntersectsWith(item)
                         ? new Rect((ring.Left-pos.Left)/scale,(ring.Top-pos.Top)/scale,ring.Width/scale,ring.Height/scale)
@@ -425,7 +430,8 @@ namespace BetterMonitor
                     Usage.SetLayout(Width,Height,local,headroom);
                     Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
                     Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,(Height-headroom)/2);
-                    Usage.Frost.SetSnapshot(bitmap); Usage.Frost.Reveal(animate);
+                    Usage.Frost.Origin=origin;
+                    Usage.Frost.SetSnapshot(bitmap);
                 }
             }
             if (resume && Usage != null) Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
@@ -505,6 +511,7 @@ namespace BetterMonitor
             _reveal.Rect = new Rect(0,0,Width,Height);
             if (strip) Usage.Morph(opening,resume,ms);
             else {
+                Hardware.Frost.Transition(opening,resume,ms);
                 double offset = _panel.RenderTransformOrigin.Y > 0 ? 9 : -9;
                 _slide.BeginAnimation(TranslateTransform.YProperty,Move(resume ? _slide.Y : offset,opening ? 0 : offset,ms));
                 _zoom.BeginAnimation(ScaleTransform.ScaleXProperty,Move(resume ? _zoom.ScaleX : .96,opening ? 1 : .96,ms));
@@ -518,7 +525,7 @@ namespace BetterMonitor
             if (!opening) fade.Completed += delegate {
                 if (ticket != _turn || Showing) return;
                 Hide();
-                if (Hardware != null) Hardware.Clear(); else Usage.Frost.ClearSnapshot();
+                (Hardware!=null ? Hardware.Frost : Usage.Frost).ClearSnapshot();
             };
             BeginAnimation(OpacityProperty,fade);
         }

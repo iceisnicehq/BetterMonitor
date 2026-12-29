@@ -530,6 +530,7 @@ namespace BetterMonitor
             _popup.Width = widthDip; _popup.Height = heightDip; _popup.UpdateLayout();
             int width = (int)Math.Round(widthDip * scale), height = (int)Math.Round(heightDip * scale);
             _popupBounds = StatisticsBounds(dot,work,width,height,gap);
+            _popover.SetFrostOrigin(_popupBounds.Top>=dot.Bottom ? Dock.Top : Dock.Bottom);
             _dot.SetStatisticsBounds(_popupBounds);
             _popup.Left = _popupBounds.Left / scale; _popup.Top = _popupBounds.Top / scale;
             IntPtr hwnd = new WindowInteropHelper(_popup).EnsureHandle();
@@ -611,6 +612,7 @@ namespace BetterMonitor
         private void ApplyPopupMotion()
         {
             _popup.Opacity = _motion;
+            _popover.SetFrostMotion(_motion);
             _popover.ContentMotion.Y = 10 * (1 - _motion);
             _popover.ContentMotion.X = 0;
         }
@@ -926,6 +928,7 @@ namespace BetterMonitor
                 !SystemParameters.HighContrast && IsTransparencyEnabled();
             int transparency = _preferences == null ? 35 : _preferences.PluginTransparencyPercent;
             int blur = _preferences == null ? 24 : _preferences.PluginBlurRadius;
+            _dot.GlassAllowed=_glassEnabled;
             _popover.SetFrost(_glassEnabled, transparency, blur);
             if (!_glassEnabled) ReleasePopupBackdrop();
         }

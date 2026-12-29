@@ -229,6 +229,9 @@ namespace BetterMonitor
         internal void SetFrostSnapshot(System.Windows.Media.Imaging.BitmapSource snapshot)
         { _frost.SetSnapshot(snapshot); }
 
+        internal void SetFrostOrigin(Dock origin) { _frost.Origin=origin; }
+        internal void SetFrostMotion(double amount) { _frost.SetOpenness(amount); }
+
         internal void ClearFrostSnapshot()
         { _frost.ClearSnapshot(); }
 
