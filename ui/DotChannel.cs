@@ -23,7 +23,8 @@ namespace BetterMonitor
         internal const int AlwaysReadyOffset = ItemOffset + TaskbarTargets.Count * 16;
         internal const int TaskbarHoverOffset = AlwaysReadyOffset + 4;
         internal const int IdleSaverOffset = TaskbarHoverOffset + 4;
-        internal const int RequestBytes = IdleSaverOffset + 4;
+        internal const int EdgeBrightnessOffset = IdleSaverOffset + 4;
+        internal const int RequestBytes = EdgeBrightnessOffset + 4;
         internal static string ProfilePath {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                       "BetterMonitor", "DotWebView"); }
@@ -172,6 +173,7 @@ namespace BetterMonitor
             _out.Write(DotProtocol.StatsOffset+20,prefs.DotKeepReadySeconds);
             _out.Write(DotProtocol.AlwaysReadyOffset,prefs.DotAlwaysReady ? 1 : 0);
             _out.Write(DotProtocol.IdleSaverOffset,prefs.DotIdleSaver ? 1 : 0);
+            _out.Write(DotProtocol.EdgeBrightnessOffset,prefs.GlassEdgeBrightness);
             if (!_needsFrame || source == null || source.Capacity < IconPublisher.MapSize) return;
             int id = source.ReadInt32(124);
             if ((id & 1) != 0 || id == _imageId) return;
@@ -298,6 +300,7 @@ namespace BetterMonitor
             _panel.WarmOnHover = _in.ReadInt32(stats+16) != 0;
             _panel.KeepReadySeconds = Math.Max(5,Math.Min(300,_in.ReadInt32(stats+20)));
             _panel.ReduceIdleMemory = _in.ReadInt32(DotProtocol.IdleSaverOffset) != 0;
+            _panel.EdgeBrightness = _in.ReadInt32(DotProtocol.EdgeBrightnessOffset);
             bool hover = _in.ReadInt32(DotProtocol.TaskbarHoverOffset) != 0;
             _panel.SetTaskbarHover(hover && _panel.WarmOnHover);
             int request = _in.ReadInt32(8);

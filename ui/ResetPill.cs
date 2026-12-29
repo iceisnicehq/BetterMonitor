@@ -87,6 +87,7 @@ namespace BetterMonitor
         {
             Rectangle pos=DotPanel.BubbleBounds(pet,work,scale,126,48);
             if (pos.Width<1 || pos.Height<1) return false;
+            _frost.EdgeBrightness=settings.GlassEdgeBrightness;
             string date=notice.ShortDate;
             if (Notice!=null && IsVisible && pos==_position && _caption.Text==notice.AnnouncementTitle &&
                 _when.Text==date && Notice.Target==notice.Target && (Notice.SourcePost==null)==(notice.SourcePost==null)) {
@@ -135,7 +136,7 @@ namespace BetterMonitor
             _lines.BeginAnimation(OpacityProperty,null);
             int ms=!animate ? 0 : opening ? 330 : 165;
             var ease=new QuarticEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut };
-            _frost.Transition(opening,!opening,ms,ease);
+            _frost.Transition(opening,!opening,ms,ease,Math.Abs(to.Width-from.Width));
             if (!animate) {
                 if (!opening) { Hide(); _frost.ClearSnapshot(); }
                 return;

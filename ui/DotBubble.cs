@@ -72,7 +72,7 @@ namespace BetterMonitor
             _floatScale = new ScaleTransform();
             _floatCard = new Grid { Background = Brushes.Transparent, RenderTransform = _floatScale,
                 RenderTransformOrigin = new Point(.5,1) };
-            _floatFrost = new FrostBackdrop(true);
+            _floatFrost = new FrostBackdrop(true) { EdgeBrightness=_frost.EdgeBrightness };
             _floatMask = new RectangleGeometry { RadiusX = 21, RadiusY = 21 };
             _floatCard.Clip = _floatMask;
             _floatFrost.Track(_floatMask);

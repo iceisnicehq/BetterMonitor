@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -80,6 +81,31 @@ internal static class GlassLensTest
         Check(Red(120,22)<half,"The transparency control has no effect.");
     }
 
+    static void Lighting()
+    {
+        // The rim should remain visible on dark wallpaper without lifting
+        // the attachment point, changing the centre, or flattening the arc.
+        Configure(35,24);
+        var brightness=frost.GetType().GetProperty("EdgeBrightness",Members);
+        Call("SetSnapshot",Sample((x,y)=>Color.FromRgb(28,28,28)));
+        brightness.SetValue(frost,0,null);
+        Draw();
+        int dim=Red(120,1), side=Red(1,60), centre=Red(120,60);
+        var image=((Border)((Grid)frost).Children[0]).Background;
+        brightness.SetValue(frost,60,null);
+        Draw();
+        int normal=Red(120,1);
+        Check(normal>dim+50 && Red(1,60)>side+35 && Red(120,8)<normal-20,
+            "The polished rim disappeared against a dark background.");
+        brightness.SetValue(frost,100,null);
+        Draw();
+        Check(Red(120,1)>normal+20 && Red(120,119)<4 && Red(120,60)==centre,
+            "Edge light leaked into the black anchor or the interior.");
+        Check(ReferenceEquals(image,((Border)((Grid)frost).Children[0]).Background),
+            "Changing a highlight rebuilt the frosted texture.");
+        brightness.SetValue(frost,60,null);
+    }
+
     static void Refraction()
     {
         // A red line 6–9 DIPs in from the top must stretch all the way to
@@ -150,6 +176,58 @@ internal static class GlassLensTest
         } finally { pill.Close(); }
     }
 
+    static void RevealTiming(Assembly app)
+    {
+        var type=app.GetType("BetterMonitor.GlassLens+EdgeReveal",true);
+        var cubic=new CubicEase { EasingMode=EasingMode.EaseOut };
+        var reveal=(IEasingFunction)Activator.CreateInstance(type,Members,null,new object[]{cubic,192d},null);
+        Check(reveal.Ease(.25)==0 && Math.Abs(reveal.Ease(.5)-.5)<.001 && reveal.Ease(1)==1,
+            "An expanding strip must light up over its last 48 DIPs.");
+    }
+
+    [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process,uint kind);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr source);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr value);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr value);
+
+    static void Capture(Assembly app)
+    {
+        // A private GDI bitmap stands in for the desktop. Test a nonzero
+        // offset, an odd width, orientation and lifetime after deleting the DC.
+        var copy=app.GetType("BetterMonitor.FrostSnapshot",true).GetMethod("CopyRegion",BindingFlags.Static|BindingFlags.NonPublic);
+        BitmapSource sample;
+        using (var input=new System.Drawing.Bitmap(61,27,System.Drawing.Imaging.PixelFormat.Format32bppRgb)) {
+            using (var g=System.Drawing.Graphics.FromImage(input)) {
+                g.Clear(System.Drawing.Color.Navy);
+                g.FillRectangle(System.Drawing.Brushes.Red,3,7,31,9);
+                g.FillRectangle(System.Drawing.Brushes.Lime,33,15,1,1);
+            }
+            var dc=CreateCompatibleDC(IntPtr.Zero);
+            var handle=input.GetHbitmap();
+            var before=SelectObject(dc,handle);
+            try {
+                sample=(BitmapSource)copy.Invoke(null,new object[]{dc,3,7,31,9});
+                Check(copy.Invoke(null,new object[]{dc,0,0,Int32.MaxValue,5})==null,"An overflowing frame was accepted.");
+                using (var process=System.Diagnostics.Process.GetCurrentProcess()) {
+                    uint start=GetGuiResources(process.Handle,0);
+                    for (int i=0;i<64;i++)
+                        Check(copy.Invoke(null,new object[]{dc,0,0,31,9})!=null,"Repeated GDI capture failed.");
+                    Check(GetGuiResources(process.Handle,0)<=start+2,"Repeated captures leaked GDI objects.");
+                }
+            } finally { SelectObject(dc,before); DeleteDC(dc); DeleteObject(handle); }
+        }
+        Check(sample!=null && sample.IsFrozen && sample.PixelWidth==31 && sample.PixelHeight==9,
+            "The captured image must be independent of the GDI buffer.");
+        var converted=new FormatConvertedBitmap(sample,PixelFormats.Pbgra32,null,0);
+        var bytes=new byte[31*9*4]; converted.CopyPixels(bytes,31*4,0);
+        for (int i=0;i<bytes.Length;i+=4) {
+            bool last=i==bytes.Length-4;
+            Check(bytes[i]==0 && bytes[i+1]==(last?255:0) && bytes[i+2]==(last?0:255) && bytes[i+3]==255,
+                "Invalid color, orientation or alpha in captured image.");
+        }
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static WeakReference DiscardedEffect(Assembly app)
     {
@@ -162,11 +240,11 @@ internal static class GlassLensTest
             var app=Assembly.LoadFrom(Path.GetFullPath(args[0]));
             frost=(FrameworkElement)Activator.CreateInstance(app.GetType("BetterMonitor.FrostBackdrop",true));
             root=new Grid(); root.Children.Add(frost);
-            Shade(); Refraction(); MovingEdge(); QuickReopen(app);
+            Shade(); Lighting(); Refraction(); MovingEdge(); QuickReopen(app); RevealTiming(app); Capture(app);
             var unused=DiscardedEffect(app);
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
             Check(!unused.IsAlive,"A shared shader retained a dismissed effect.");
-            Console.WriteLine("Glass fade, refraction at 1x and 2x, animated contour, blur, opt-out, cleanup and quick reopen passed.");
+            Console.WriteLine("Glass capture, edge brightness, 1x and 2x refraction, reveal timing, animated contour, blur, opt-out and cleanup passed.");
             return 0;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
     }

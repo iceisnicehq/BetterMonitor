@@ -91,6 +91,7 @@ namespace BetterMonitor
         public bool HardwareTemperatures { get; set; }
         public bool HardwareBars { get; set; }
         public bool PluginGlass { get; set; }
+        public int GlassEdgeBrightness { get; set; }
         public bool RefreshCodexLimits { get; set; }
         // Public tracker access is independent of the signed-in Codex quota reader.
         public bool ShowResetNews { get; set; }
@@ -137,6 +138,7 @@ namespace BetterMonitor
             DotTransparencyPercent = 26; DotBlurRadius = 44;
             PluginTransparencyPercent = 35;
             PluginBlurRadius = 24;
+            GlassEdgeBrightness = 60;
             RefreshCodexLimits = true;
             NotifyResetAnnouncements = true;
             ShowNetwork = true; ShowCpu = true; ShowRam = true; ShowGpu = true;
@@ -169,7 +171,7 @@ namespace BetterMonitor
                 ShowActivitySweep = ShowActivitySweep, ShowQuotaRing = ShowQuotaRing, FollowWindowsAnimations = FollowWindowsAnimations, IconAutoReload = IconAutoReload,
                 CompactTrayTip = CompactTrayTip, HardwareHover = HardwareHover, HardwareTraffic = HardwareTraffic,
                 HardwareTemperatures = HardwareTemperatures, HardwareBars = HardwareBars,
-                PluginGlass = PluginGlass, PluginShowIdleUsage = PluginShowIdleUsage,
+                PluginGlass = PluginGlass, GlassEdgeBrightness = GlassEdgeBrightness, PluginShowIdleUsage = PluginShowIdleUsage,
                 DotTransparencyPercent = DotTransparencyPercent, DotBlurRadius = DotBlurRadius,
                 PluginTransparencyPercent = PluginTransparencyPercent, PluginBlurRadius = PluginBlurRadius,
                 RefreshCodexLimits = RefreshCodexLimits, ShowResetNews = ShowResetNews,
@@ -265,6 +267,7 @@ namespace BetterMonitor
             DotBlurRadius = Math.Max(0, Math.Min(60, DotBlurRadius));
             PluginTransparencyPercent = Math.Max(0, Math.Min(85, PluginTransparencyPercent));
             PluginBlurRadius = Math.Max(0, Math.Min(60, PluginBlurRadius));
+            GlassEdgeBrightness = Math.Max(0, Math.Min(100, GlassEdgeBrightness));
             PluginAgentGap = Math.Max(0, Math.Min(24, PluginAgentGap));
             PluginFontSizePt = Math.Max(0, Math.Min(24, PluginFontSizePt));
             StripScalePercent = Math.Max(80, Math.Min(150, StripScalePercent == 0 ? 100 : StripScalePercent));

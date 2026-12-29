@@ -172,9 +172,12 @@ internal static class MonitorViews
             Call(type,channel,"Poll",prefs,null);
             Assert(view.ReadInt32(offset("IdleSaverOffset"))==1 && view.ReadInt32(offset("AlwaysReadyOffset"))==0,
                 "The memory options did not reach the controller.");
+            Assert(view.ReadInt32(offset("EdgeBrightnessOffset"))==60,"Dot did not receive the default edge brightness.");
+            prefs.GetType().GetProperty("GlassEdgeBrightness").SetValue(prefs,0,null);
             prefs.GetType().GetProperty("DotIdleSaver").SetValue(prefs,false,null);
             Call(type,channel,"Poll",prefs,null);
             Assert(view.ReadInt32(offset("IdleSaverOffset"))==0,"A live change of the reading preference was lost.");
+            Assert(view.ReadInt32(offset("EdgeBrightnessOffset"))==0,"Zero brightness did not reach Dot.");
             Call(type,channel,"SetTaskbarHover",false,prefs);
             Assert(view.ReadInt32(offset("TaskbarHoverOffset"))==1,"A click during startup lost its hover.");
             reply.Write(28,1);
@@ -372,6 +375,20 @@ internal static class MonitorViews
             var sections=(System.Collections.IList)Read(win,"_sections");
             Assert(sections.Count>=7,"Missing settings page.");
             var query=(System.Windows.Controls.TextBox)Read(win,"_search");
+            query.Text="glass edge brightness";
+            Assert(Read(win,"_firstResult")!=null,"Settings search missed the edge brightness slider.");
+            query.Text="";
+            var glass=(System.Windows.Controls.CheckBox)Read(win,"_glass");
+            var edge=(System.Windows.Controls.Slider)Read(win,"_glassEdgeBrightness");
+            var frost=Read(Read(Read(win,"_stripDemo"),"_strip"),"Frost");
+            Func<int> previewLevel=()=>(int)frost.GetType().GetProperty("EdgeBrightness",All).GetValue(frost,null);
+            Assert(edge.IsEnabled && edge.Value==60 && previewLevel()==60,"Unexpected glass preview default.");
+            edge.Value=83;
+            Assert(previewLevel()==83,"The preview lost the brightness change.");
+            glass.IsChecked=false;
+            Assert(!edge.IsEnabled && Read(frost,"_lens")==null,"Turning off glass must also disable edge lighting.");
+            glass.IsChecked=true;
+            Assert(edge.IsEnabled && edge.Value==83 && previewLevel()==83,"Re-enabling glass changed the selected level.");
             query.Text="upcoming Codex resets";
             Assert(Read(win,"_firstResult")!=null,"Settings search missed the reset news switch.");
             query.Text="";

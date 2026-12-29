@@ -17,6 +17,8 @@ namespace BetterMonitor
         private static readonly DependencyProperty CoreProperty=Constant("Core",1);
         private static readonly DependencyProperty OpticsProperty=Constant("Optics",2);
         private static readonly DependencyProperty AxisProperty=Constant("Axis",3);
+        private static readonly DependencyProperty RimGainProperty=DependencyProperty.Register(
+            "RimGain",typeof(double),typeof(GlassLens),new UIPropertyMetadata(0d,PixelShaderConstantCallback(5)));
         private static readonly DependencyProperty OpennessProperty=DependencyProperty.Register(
             "Openness",typeof(double),typeof(GlassLens),new UIPropertyMetadata(1d,PixelShaderConstantCallback(4)));
 
@@ -43,10 +45,10 @@ namespace BetterMonitor
             UpdateShaderValue(InputProperty);
             UpdateShaderValue(CanvasProperty); UpdateShaderValue(CoreProperty);
             UpdateShaderValue(OpticsProperty); UpdateShaderValue(AxisProperty);
-            UpdateShaderValue(OpennessProperty);
+            UpdateShaderValue(OpennessProperty); UpdateShaderValue(RimGainProperty);
         }
 
-        internal void Layout(Size canvas,Rect bounds,double radius,Dock origin,double leftInset,double transmission)
+        internal void Layout(Size canvas,Rect bounds,double radius,Dock origin,double leftInset,double transmission,double edgeLight)
         {
             if (canvas.Width<=0 || canvas.Height<=0 || bounds.IsEmpty || bounds.Width<=0 || bounds.Height<=0) return;
             double w=bounds.Width, h=bounds.Height;
@@ -56,7 +58,7 @@ namespace BetterMonitor
             double band=Math.Max(1,Math.Min(18,r*.72));
             SetValue(CanvasProperty,new Point4D(canvas.Width,canvas.Height,1/canvas.Width,1/canvas.Height));
             SetValue(CoreProperty,new Point4D(bounds.X+w*.5,bounds.Y+h*.5,w*.5-r,h*.5-r));
-            SetValue(OpticsProperty,new Point4D(r,1/band,band*.43,transmission));
+            SetValue(OpticsProperty,new Point4D(r,1/band,band*.414,transmission));
             Point4D axis;
             switch (origin) {
                 case Dock.Top: axis=new Point4D(0,1/h,-bounds.Top/h,0); break;
@@ -68,6 +70,9 @@ namespace BetterMonitor
                 case Dock.Right: axis=new Point4D(-1/w,0,bounds.Right/w,0); break;
                 default: axis=new Point4D(0,-1/h,bounds.Bottom/h,0); break;
             }
+            SetValue(RimGainProperty,Math.Min(1,2.2*transmission));
+            axis.X*=canvas.Width; axis.Y*=canvas.Height;
+            axis.W=edgeLight;
             SetValue(AxisProperty,axis);
         }
 
@@ -76,9 +81,29 @@ namespace BetterMonitor
             set { SetValue(OpennessProperty,value); }
         }
 
-        internal void Transition(bool opening,bool resume,int milliseconds,IEasingFunction ease)
+        // Vorssaint keeps the island black until the final 48 points of
+        // motion. Apply the same rule to the growing axis, in WPF DIPs.
+        private sealed class EdgeReveal : IEasingFunction
+        {
+            private readonly IEasingFunction _motion;
+            private readonly double _scale;
+            internal EdgeReveal(IEasingFunction motion,double travel)
+            {
+                _motion=motion;
+                _scale=travel/48;
+            }
+            public double Ease(double time)
+            {
+                return Math.Max(0,1-(1-_motion.Ease(time))*_scale);
+            }
+        }
+
+        internal void Transition(bool opening,bool resume,int milliseconds,IEasingFunction ease,double travel)
         {
             double from=resume ? Openness : opening ? 0 : 1;
+            // A reversal must continue from the light already on screen.
+            if (opening && from==0 && travel>48) ease=new EdgeReveal(ease,travel);
+            if (!opening) milliseconds=Math.Min(milliseconds,90);
             BeginAnimation(OpennessProperty,null);
             Openness=opening ? 1 : 0;
             if (milliseconds>0 && from!=Openness)

@@ -168,6 +168,7 @@ namespace BetterMonitor
         internal void Backdrop(Preferences p, BitmapSource bitmap, Dock origin)
         {
             Frost.Origin=origin;
+            Frost.EdgeBrightness=p.GlassEdgeBrightness;
             Frost.Configure(p.PluginGlass && bitmap != null,p.PluginTransparencyPercent,p.PluginBlurRadius,21);
             Frost.SetSnapshot(bitmap);
         }

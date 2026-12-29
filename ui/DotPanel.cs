@@ -182,6 +182,13 @@ namespace BetterMonitor
             InstallActivityTracking();
         }
 
+        internal int EdgeBrightness {
+            set {
+                _frost.EdgeBrightness=value;
+                if (_floatFrost!=null) _floatFrost.EdgeBrightness=value;
+            }
+        }
+
         internal void Configure(bool motion, int tint, int blur, bool avatar)
         {
             bool refresh = motion != _animate || _dotAvatar != avatar;
@@ -397,7 +404,8 @@ namespace BetterMonitor
             _openedAt = _lifetime.ElapsedMilliseconds;
             SetLayout(_expanded, true);
             RefreshPet();
-            _frost.Transition(true,reversing,_animate ? 265 : 0);
+            double startScaleY=reversing ? _scale.ScaleY : .29;
+            _frost.Transition(true,reversing,_animate ? 265 : 0,null,Height*(1-startScaleY));
             if (!reversing) Show();
             var handle = new WindowInteropHelper(this).Handle;
             SetWindowPos(handle, new IntPtr(-1), Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height, 0x0240);
@@ -405,7 +413,7 @@ namespace BetterMonitor
             _buttonDown = PointerDown(); _outside.Start();
             MovePet(true);
             Tween(_scale, ScaleTransform.ScaleXProperty, reversing ? _scale.ScaleX : .35, 1, 260);
-            Tween(_scale, ScaleTransform.ScaleYProperty, reversing ? _scale.ScaleY : .29, 1, 265);
+            Tween(_scale, ScaleTransform.ScaleYProperty, startScaleY, 1, 265);
             Tween(_slide, TranslateTransform.YProperty, reversing ? _slide.Y : (_facingDown ? -9 : 9), 0, 250);
             Tween(_card, OpacityProperty, reversing ? _card.Opacity : 0, 1, 155);
             if (showThread && !_showSite && !_permissionPending && !Dictating) Request("expand");

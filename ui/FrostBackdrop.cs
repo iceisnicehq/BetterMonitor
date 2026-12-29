@@ -19,7 +19,7 @@ namespace BetterMonitor
         private RectangleGeometry _contour;
         private Dock _origin=Dock.Bottom;
         private double _cornerRadius=22, _leftInset;
-        private int _transparencyPercent=35, _blurRadius=24;
+        private int _transparencyPercent=35, _blurRadius=24, _edgeBrightness=60;
         private bool _enabled;
 
         public FrostBackdrop() : this(false) { }
@@ -50,6 +50,14 @@ namespace BetterMonitor
             set { if (_leftInset!=value) { _leftInset=value; UpdateLens(); } }
         }
 
+        internal int EdgeBrightness {
+            get { return _edgeBrightness; }
+            set {
+                int next=Math.Max(0,Math.Min(100,value));
+                if (_edgeBrightness!=next) { _edgeBrightness=next; UpdateLens(); }
+            }
+        }
+
         internal Dock Origin {
             get { return _origin; }
             set { if (_origin!=value) { _origin=value; UpdateLens(); } }
@@ -74,10 +82,10 @@ namespace BetterMonitor
 
         public void ClearSnapshot() { SetSnapshot(null); }
 
-        internal void Transition(bool opening,bool resume,int milliseconds,IEasingFunction ease=null)
+        internal void Transition(bool opening,bool resume,int milliseconds,IEasingFunction ease=null,double travel=0)
         {
             if (_lens!=null)
-                _lens.Transition(opening,resume,milliseconds,ease ?? new CubicEase { EasingMode=EasingMode.EaseOut });
+                _lens.Transition(opening,resume,milliseconds,ease ?? new CubicEase { EasingMode=EasingMode.EaseOut },travel);
         }
 
         internal void SetOpenness(double amount)
@@ -139,7 +147,7 @@ namespace BetterMonitor
             if (_lens==null) return;
             var bounds=_contour==null ? new Rect(RenderSize) : _contour.Rect;
             double radius=_contour==null ? _cornerRadius : Math.Min(_contour.RadiusX,_contour.RadiusY);
-            _lens.Layout(RenderSize,bounds,radius,_origin,LeftInset,_transparencyPercent/100.0);
+            _lens.Layout(RenderSize,bounds,radius,_origin,LeftInset,_transparencyPercent/100.0,_edgeBrightness/100.0);
         }
 
         private void UpdateClip()

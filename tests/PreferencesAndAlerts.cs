@@ -74,6 +74,7 @@ internal static class PreferencesAndAlerts
         Require(fresh.HardwareHover && fresh.HardwareTraffic && fresh.HardwareTemperatures && fresh.HardwareBars, "Unexpected hardware defaults.");
         Require(fresh.Thresholds["ram"] == 95, "New settings should alert at 95% memory.");
         Require(fresh.PluginGlass && !fresh.PluginShowIdleUsage, "The default popup should use glass and hide idle providers.");
+        Require(fresh.GlassEdgeBrightness == 60, "Glass edge brightness should default to 60%.");
         Require(fresh.IconPath == "" && fresh.WorkingIconPath == "" && fresh.GlowColor == "#7C3AED", "Unexpected default icon source or color.");
         Require(fresh.GlowIntensity == 80 && fresh.GlowRadius == 4 && fresh.IconSize == 0 && fresh.IconSpeed == 100, "Unexpected default icon appearance.");
         Require(fresh.ShowQuotaRing && !fresh.FollowWindowsAnimations && fresh.IconAutoReload, "Unexpected default icon behavior.");
@@ -81,6 +82,7 @@ internal static class PreferencesAndAlerts
         Require(fresh.PluginTransparencyPercent == 35 && fresh.PluginBlurRadius == 24, "Unexpected glass defaults.");
         fresh.PluginTransparencyPercent = 51;
         fresh.PluginBlurRadius = 0;
+        fresh.GlassEdgeBrightness = 0;
         fresh.PluginShowIdleUsage = true;
         fresh.IconPath = "C:\\icons\\idle.webp";
         fresh.WorkingIconPath = "C:\\icons\\working.gif";
@@ -115,6 +117,7 @@ internal static class PreferencesAndAlerts
         var saved = Preferences.Load();
         Require(saved.Providers.Length == 0, "System-only selection must persist.");
         Require(saved.Clone().PluginTransparencyPercent == 51 && saved.Clone().PluginBlurRadius == 0, "Glass settings were lost.");
+        Require(saved.GlassEdgeBrightness == 0 && saved.Clone().GlassEdgeBrightness == 0, "An explicit zero glass edge brightness should persist and clone.");
         Require(!saved.Clone().PluginGlass && saved.Clone().PluginShowIdleUsage, "Popup preferences did not survive loading and cloning.");
         Require(saved.Placement == "floating" && !saved.LockPosition, "Floating position selection did not persist.");
         Require(saved.ShowResetNews && saved.Clone().ShowResetNews, "The reset feed switch did not persist.");
@@ -145,6 +148,7 @@ internal static class PreferencesAndAlerts
     {
         File.WriteAllText(Path.Combine(Preferences.SettingsDirectory, "settings.json"), "{\"Placement\":\"tray\",\"Animations\":false}");
         var migrated = Preferences.Load();
+        Require(migrated.GlassEdgeBrightness == 60, "Legacy settings should receive the glass edge brightness default.");
         Require(!migrated.ShowResetNews, "Legacy installations must not start contacting a third-party feed.");
         Require(migrated.NotifyResetAnnouncements, "Legacy settings should receive the reset announcement pill default.");
         Require(migrated.CompactTrayTip && migrated.HardwareHover && migrated.HardwareTemperatures && migrated.DotWarmOnHover && migrated.DotIdleSaver && !migrated.DotAlwaysReady && migrated.DotKeepReadySeconds==15, "Legacy settings should pick up conversation loading defaults.");
@@ -155,9 +159,13 @@ internal static class PreferencesAndAlerts
         Require(!migrated.Animations && migrated.IconPath == "" && migrated.WorkingIconPath == "", "Legacy settings did not migrate.");
         Require(migrated.ShowActivitySweep && migrated.GlowColor == "#7C3AED" && migrated.IconSpeed == 100 && migrated.IconAutoReload, "Legacy icon defaults were lost.");
         migrated.GlowColor = "invalid"; migrated.GlowIntensity = 130; migrated.GlowRadius = 0;
+        migrated.GlassEdgeBrightness = -1;
         migrated.IconSize = 90; migrated.IconSpeed = 1; migrated.IconPath = "  icon.png  ";
         migrated.Validate();
         Require(migrated.ShowActivitySweep && migrated.GlowColor == "#7C3AED" && migrated.GlowIntensity == 100 && migrated.GlowRadius == 1, "Icon glow bounds were not applied.");
+        Require(migrated.GlassEdgeBrightness == 0, "Glass edge brightness lower bound was not applied.");
+        migrated.GlassEdgeBrightness = 101; migrated.Validate();
+        Require(migrated.GlassEdgeBrightness == 100, "Glass edge brightness upper bound was not applied.");
         Require(migrated.IconSize == 64 && migrated.IconSpeed == 25 && migrated.IconPath == "icon.png", "Icon size, speed or path bounds were not applied.");
         migrated.IconSize = 0; migrated.Validate();
         Require(migrated.IconSize == 0, "Automatic icon sizing was lost.");

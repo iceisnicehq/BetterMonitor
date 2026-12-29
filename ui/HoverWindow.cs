@@ -210,7 +210,7 @@ namespace BetterMonitor
                         BeginTime=TimeSpan.FromMilliseconds(opening && !resume ? milliseconds*.35 : 0) });
             }
             var ease = new CubicEase { EasingMode=opening ? EasingMode.EaseOut : EasingMode.EaseInOut };
-            Frost.Transition(opening,resume,milliseconds,ease);
+            Frost.Transition(opening,resume,milliseconds,ease,Math.Abs(target.Width-from.Width));
             if (milliseconds <= 0) return;
             var duration = TimeSpan.FromMilliseconds(milliseconds);
             _shape.BeginAnimation(RectangleGeometry.RectProperty,
@@ -429,6 +429,7 @@ namespace BetterMonitor
                         : Rect.Empty;
                     Usage.SetLayout(Width,Height,local,headroom);
                     Usage.SetPet(pixels,p.PetLayout,p.PetRingOpacity,p.PluginAgentGap,calling);
+                    Usage.Frost.EdgeBrightness=p.GlassEdgeBrightness;
                     Usage.Frost.Configure(glass,p.PluginTransparencyPercent,p.PluginBlurRadius,(Height-headroom)/2);
                     Usage.Frost.Origin=origin;
                     Usage.Frost.SetSnapshot(bitmap);

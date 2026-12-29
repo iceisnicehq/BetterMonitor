@@ -90,7 +90,11 @@ internal static class ResetPillTest
             Check((Style(handle,-20)&0x080000a0)==0x08000080 && !pill.ShowActivated && GetForegroundWindow()!=handle,
                 "The announcement must receive its own click without taking focus.");
             int ticket=(int)Field(pill,"_transition");
+            prefs.GetType().GetProperty("GlassEdgeBrightness").SetValue(prefs,87,null);
             show(true);
+            var glass=Field(pill,"_frost");
+            Check((int)glass.GetType().GetProperty("EdgeBrightness",All).GetValue(glass,null)==87,
+                "The visible announcement retained the previous edge brightness.");
             Check((int)Field(pill,"_transition")==ticket,"A repeated poll restarted the animation.");
             await Task.Delay(480);
             var when=(TextBlock)Field(pill,"_when");

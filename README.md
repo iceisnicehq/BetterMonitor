@@ -228,11 +228,13 @@ Click the pet, then the chart button, for full statistics and the scrollable cha
 
 Turn on **Frosted glass** under **BetterMonitor → Options → Taskbar**. The glass starts black beside the pet and clears toward the far edge. The taskbar strip opens to the right. A panel above the taskbar clears toward the top. The rim bends the desktop behind it while the numbers, chat and controls stay sharp.
 
+**Glass edge brightness** adjusts the reflections and clarity around the rim. It starts at **60%** and the taskbar preview updates as you drag the slider. Choose **0%** for a subdued rim. The setting applies to the taskbar, hardware, statistics, Dot and floating pills.
+
 **Transparency** controls how much of the desktop shows at the far end. **Blur strength** softens the interior. The **ChatGPT Dot** page controls the conversation, reply previews and call controls separately from the taskbar. Set transparency to zero for a solid background. Turn off **Animations** for the same glass without the opening motion.
 
 ![The hardware panel before and after the glass update, rendered on the same sample desktop](docs/images/glass-comparison.png)
 
-BetterMonitor takes one in-memory sample when a panel opens, reuses it as the outline moves and discards it on dismissal. The refracted image refreshes on the next opening. The effect runs locally without a screen recording or a WebView. The design follows [Vorssaint’s notch shading](https://github.com/vorssaint/vorssaint-utils/blob/21781eed37f3344795974cf7c8a3cfc9eccc7e5a/Sources/Vorssaint/UI/Notch/NotchComponents.swift#L622-L675) and [Apple’s explanation of lensing](https://developer.apple.com/videos/play/wwdc2025/219/).
+BetterMonitor takes one in-memory sample when a panel opens, reuses it as the outline moves and discards it on dismissal. The refracted image refreshes on the next opening. The effect runs locally without a screen recording or a WebView. The design follows [Vorssaint’s notch shading](https://github.com/vorssaint/vorssaint-utils/blob/21781eed37f3344795974cf7c8a3cfc9eccc7e5a/Sources/Vorssaint/UI/Notch/NotchComponents.swift#L622-L675) and [glass transition timing](https://github.com/vorssaint/vorssaint-utils/blob/21781eed37f3344795974cf7c8a3cfc9eccc7e5a/Sources/Vorssaint/Services/Notch/NotchSupport.swift#L3169-L3203). [Apple’s explanation of lensing](https://developer.apple.com/videos/play/wwdc2025/219/) and [Kube’s refraction study](https://kube.io/blog/liquid-glass-css-svg/) informed the edge profile.
 
 ### Agent providers
 
@@ -266,10 +268,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and the Wind
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.11/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.11/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.11/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.11/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.11/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.12/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.12/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.12/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.12/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.12/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

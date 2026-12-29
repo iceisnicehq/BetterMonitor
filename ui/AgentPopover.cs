@@ -224,7 +224,10 @@ namespace BetterMonitor
         }
 
         internal void SetFrost(bool enabled, int transparencyPercent, int blurRadius)
-        { _frost.Configure(enabled, transparencyPercent, blurRadius, CornerRadius.TopLeft); }
+        {
+            _frost.EdgeBrightness=_preferences.GlassEdgeBrightness;
+            _frost.Configure(enabled,transparencyPercent,blurRadius,CornerRadius.TopLeft);
+        }
 
         internal void SetFrostSnapshot(System.Windows.Media.Imaging.BitmapSource snapshot)
         { _frost.SetSnapshot(snapshot); }

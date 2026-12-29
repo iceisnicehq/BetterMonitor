@@ -21,7 +21,7 @@ namespace BetterMonitor
         private readonly Dictionary<string, TextBox> _roots = new Dictionary<string, TextBox>();
         private TextBox _padding, _gap, _font, _delay;
         private readonly CheckBox _animations, _glass, _idleUsage;
-        private readonly Slider _transparency, _blur, _dotTransparency, _dotBlur;
+        private readonly Slider _transparency, _blur, _dotTransparency, _dotBlur, _glassEdgeBrightness;
         private readonly CheckBox _refreshLimits, _notifyLowQuota, _resetNews, _resetPill;
         private readonly Slider _lowQuota;
         private readonly CheckBox _dotExpanded, _dotAvatar, _dotShortcut, _dotPreview;
@@ -76,6 +76,9 @@ namespace BetterMonitor
             Surface(page,display,true);
             Group(page,"Appearance");
             _glass = Switch(page,"\uE91B","Frosted glass","Fade from black to glass with a refractive edge on Dot, usage and hardware.",_draft.PluginGlass);
+            var glassEdgeSettings = new StackPanel { IsEnabled = _draft.PluginGlass };
+            page.Children.Add(glassEdgeSettings);
+            _glassEdgeBrightness = SliderRow(glassEdgeSettings,"\uE706","Glass edge brightness",_draft.GlassEdgeBrightness,100,"%");
             _animations = Switch(page,"\uE768","Animations","Animate the taskbar pet, transitions and live meters.",_draft.Animations);
             _followWindows = Switch(page,"\uE7F8","Follow Windows animation settings","Pause motion when Windows animations are off.",_draft.FollowWindowsAnimations);
             _delay = NumberRow(page,"\uE823","Hover delay","How long to wait before showing a taskbar popup.",_draft.HoverDelayMs,5000,"ms");
@@ -126,7 +129,16 @@ namespace BetterMonitor
             var dotGlass = new StackPanel { IsEnabled=_draft.PluginGlass }; page.Children.Add(dotGlass);
             _dotTransparency = SliderRow(dotGlass,"\uE790","Dot transparency",_draft.DotTransparencyPercent,85,"%");
             _dotBlur = SliderRow(dotGlass,"\uE7B3","Dot blur strength",_draft.DotBlurRadius,60," DIP");
-            _glass.Click += delegate { glassSettings.IsEnabled=dotGlass.IsEnabled=_glass.IsChecked==true; };
+            Action previewGlass=delegate {
+                bool on=_glass.IsChecked==true;
+                glassEdgeSettings.IsEnabled=glassSettings.IsEnabled=dotGlass.IsEnabled=on;
+                _stripDemo.PreviewGlass(on,(int)_transparency.Value,(int)_glassEdgeBrightness.Value);
+            };
+            _glass.Checked+=delegate { previewGlass(); };
+            _glass.Unchecked+=delegate { previewGlass(); };
+            _glassEdgeBrightness.ValueChanged+=delegate { previewGlass(); };
+            _transparency.ValueChanged+=delegate { previewGlass(); };
+            previewGlass();
             var note = Label("Use the chart button in Dot for full statistics. Click elsewhere to close them.",13,false);
             note.Margin = new Thickness(2,13,0,9); page.Children.Add(note);
 
@@ -381,6 +393,7 @@ namespace BetterMonitor
                 _draft.NotifyLowQuota = _notifyLowQuota.IsChecked == true;
                 _draft.Animations = _animations.IsChecked == true;
                 _draft.PluginGlass = _glass.IsChecked == true;
+                _draft.GlassEdgeBrightness = (int)_glassEdgeBrightness.Value;
                 _draft.PluginTransparencyPercent = (int)_transparency.Value;
                 _draft.PluginBlurRadius = (int)_blur.Value;
                 ReadSheetOptions();

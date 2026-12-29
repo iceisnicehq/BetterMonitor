@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 
 namespace BetterMonitor
 {
@@ -23,6 +24,7 @@ namespace BetterMonitor
         private readonly UsageStrip _strip = new UsageStrip();
         private byte[] _lastPet;
         private bool _resize;
+        private int _previewTransparency=-1;
         private readonly Border _background = new Border { Background=new SolidColorBrush(Color.FromRgb(8,9,12)),
             CornerRadius=new CornerRadius(UsageStrip.MinimumHeight/2) };
         public TaskbarPreview()
@@ -37,6 +39,23 @@ namespace BetterMonitor
             _strip.SetLayout(Width,Height,new Rect(4,4,28,28));
             _strip.Frost.Configure(false,0,0,Height/2);
             Children.Add(_strip);
+        }
+
+        internal void PreviewGlass(bool enabled,int transparency,int brightness)
+        {
+            // Use the settings card's neutral color in the preview. Moving
+            // the brightness slider only changes a shader constant.
+            _strip.Frost.EdgeBrightness=brightness;
+            int value=enabled && !SystemParameters.HighContrast ? transparency : 0;
+            if (value==_previewTransparency) return;
+            _previewTransparency=value;
+            _strip.Frost.Origin=Dock.Left;
+            _strip.Frost.Configure(value>0,value,0,Height/2);
+            if (value>0) {
+                var sample=BitmapSource.Create(1,1,96,96,PixelFormats.Bgr32,null,new byte[]{48,46,46,0},4);
+                sample.Freeze();
+                _strip.Frost.SetSnapshot(sample);
+            }
         }
 
         internal void SetNotice(ResetNotice notice)
