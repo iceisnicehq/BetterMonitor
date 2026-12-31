@@ -29,6 +29,9 @@ namespace BetterMonitor
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                       "BetterMonitor", "DotWebView"); }
         }
+        internal const int WarmOnHover = 1, PauseAutomaticLoads = 2;
+        internal const int AccessPending = 64, ConversationReady = 128;
+        internal const int PanelProcessOffset = 36;
         internal const int ReplyBytes = 64;
         internal static string Name(string token) { return @"Local\BetterMonitor.Dot." + token; }
         internal static bool Elevated()
@@ -58,8 +61,8 @@ namespace BetterMonitor
         private MemoryMappedFile _commands, _status;
         private MemoryMappedViewAccessor _out, _in;
         private readonly byte[] _image = new byte[16384];
-        private int _imageId, _request, _lastReply, _sequence;
-        private bool _needsFrame, _prepared, _taskbarHover, _canWarm;
+        private int _imageId, _request, _publishedRequest, _lastReply, _sequence;
+        private bool _needsFrame, _prepared, _taskbarHover, _canWarm, _pausePreload;
         private readonly Stopwatch _age = new Stopwatch();
         internal bool Open { get; private set; }
         internal bool Usage { get; private set; }
@@ -77,7 +80,7 @@ namespace BetterMonitor
                 (_in == null || _in.ReadInt32(28) != _request)) return;
             _taskbarHover = hovering;
             // Do not create a browser profile for someone who only checks usage.
-            _canWarm = hovering && prefs.DotWarmOnHover && !prefs.DotAlwaysReady &&
+            _canWarm = hovering && !_pausePreload && prefs.DotWarmOnHover && !prefs.DotAlwaysReady &&
                 Directory.Exists(DotProtocol.ProfilePath);
             if (_out != null) _out.Write(DotProtocol.TaskbarHoverOffset, _canWarm ? 1 : 0);
             else if (_canWarm) Prepare(prefs);
@@ -145,10 +148,28 @@ namespace BetterMonitor
                 _out.Write(DotProtocol.CenterOffset,center);
                 _needsFrame = true;
                 Publish(preferences, source);
-                Thread.MemoryBarrier();
-                _out.Write(8, ++_request);
+                ++_request;
                 if (start) StartPanel();
+                PublishToggle();
             } catch (Exception ex) { Fail(ex); }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int processId);
+
+        // Explorer launches a normal-user panel for an elevated host. Wait for
+        // that specific process to register before it can observe the click.
+        // Hover preloads never request activation. A denied grant must still
+        // allow a panel to open without reclaiming focus on subsequent ticks.
+        private void PublishToggle()
+        {
+            if (_publishedRequest == _request || _in == null) return;
+            int pid = _in.ReadInt32(DotProtocol.PanelProcessOffset);
+            if (pid == 0 && _in.ReadInt32(4) == 0) return;
+            if (pid > 0 && (_in.ReadInt32(8) & 1) == 0) AllowSetForegroundWindow(pid);
+            Thread.MemoryBarrier();
+            _out.Write(8, _request);
+            _publishedRequest = _request;
         }
 
         internal void SetStatisticsBounds(Rectangle bounds) { SendArea(DotProtocol.StatsOffset,bounds); }
@@ -169,7 +190,8 @@ namespace BetterMonitor
             _out.Write(44, prefs.DotUseAvatar ? 1 : 0);
             _out.Write(48, prefs.DotExpanded ? 1 : 0);
             _out.Write(60, prefs.DotReplyPreview ? 1 : 0);
-            _out.Write(DotProtocol.StatsOffset+16,prefs.DotWarmOnHover ? 1 : 0);
+            _out.Write(DotProtocol.StatsOffset+16,_pausePreload ? DotProtocol.PauseAutomaticLoads :
+                prefs.DotWarmOnHover ? DotProtocol.WarmOnHover : 0);
             _out.Write(DotProtocol.StatsOffset+20,prefs.DotKeepReadySeconds);
             _out.Write(DotProtocol.AlwaysReadyOffset,prefs.DotAlwaysReady ? 1 : 0);
             _out.Write(DotProtocol.IdleSaverOffset,prefs.DotIdleSaver ? 1 : 0);
@@ -200,7 +222,7 @@ namespace BetterMonitor
             try {
                 if (_in == null) {
                     if (_age.ElapsedMilliseconds > 12000) { Fail(null); return; }
-                    if ((_sequence & 1) == 0) {
+                    if (_publishedRequest != _request || (_sequence & 1) == 0) {
                         try {
                             _status = MemoryMappedFile.OpenExisting(DotProtocol.Name(_token) + ".status", MemoryMappedFileRights.Read);
                             _in = _status.CreateViewAccessor(0, DotProtocol.ReplyBytes, MemoryMappedFileAccess.Read);
@@ -212,7 +234,12 @@ namespace BetterMonitor
                     if (heartbeat == -1) { Dispose(); return; }
                     if (heartbeat != _lastReply) { _lastReply = heartbeat; _age.Restart(); }
                     else if (_age.ElapsedMilliseconds > 15000) { Fail(null); return; }
-                    int state = _in.ReadInt32(8);
+                    PublishToggle();
+                int state = _in.ReadInt32(8);
+                // Remember only whether another hover can preload. A verified
+                // conversation clears this even across panel lifetimes.
+                if ((state & DotProtocol.AccessPending) != 0) _pausePreload = true;
+                else if ((state & DotProtocol.ConversationReady) != 0) _pausePreload = false;
                     // Only retire in response to the last acknowledged toggle.
                     // A click racing the idle timeout must open a new panel.
                     if ((state & 8) != 0 && _in.ReadInt32(28) == _request &&
@@ -241,7 +268,7 @@ namespace BetterMonitor
             if (_in != null) { _in.Dispose(); _in = null; }
             if (_commands != null) { _commands.Dispose(); _commands = null; }
             if (_status != null) { _status.Dispose(); _status = null; }
-            _lastReply = _imageId = _request = _sequence = 0;
+            _lastReply = _imageId = _request = _publishedRequest = _sequence = 0;
             Open = Usage = Calling = false; Bounds = Rectangle.Empty;
         }
     }
@@ -274,6 +301,8 @@ namespace BetterMonitor
             if (_in.ReadInt32(0) != DotProtocol.Header) throw new InvalidDataException();
             _status = MemoryMappedFile.CreateNew(name + ".status", DotProtocol.ReplyBytes);
             _out = _status.CreateViewAccessor();
+            using (var process = Process.GetCurrentProcess())
+                _out.Write(DotProtocol.PanelProcessOffset, process.Id);
             _panel = new DotPanel();
             _poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
             _poll.Tick += Tick;
@@ -297,7 +326,9 @@ namespace BetterMonitor
                 int at = DotProtocol.ItemOffset + kind*16;
                 _panel.TaskbarAreas[kind] = new Rectangle(_in.ReadInt32(at),_in.ReadInt32(at+4),_in.ReadInt32(at+8),_in.ReadInt32(at+12));
             }
-            _panel.WarmOnHover = _in.ReadInt32(stats+16) != 0;
+            int preload = _in.ReadInt32(stats+16);
+            _panel.WarmOnHover = preload == DotProtocol.WarmOnHover;
+            _panel.PreloadBlockedByHost = preload == DotProtocol.PauseAutomaticLoads;
             _panel.KeepReadySeconds = Math.Max(5,Math.Min(300,_in.ReadInt32(stats+20)));
             _panel.ReduceIdleMemory = _in.ReadInt32(DotProtocol.IdleSaverOffset) != 0;
             _panel.EdgeBrightness = _in.ReadInt32(DotProtocol.EdgeBrightnessOffset);
@@ -322,7 +353,9 @@ namespace BetterMonitor
             }
             DotProtocol.WriteBounds(_out, _panel.Open ? _panel.Bounds : _panel.FloatingBounds);
             _out.Write(8, (_panel.Open ? 1 : 0) | (_panel.ShowUsage ? 2 : 0) | (_panel.Calling ? 4 : 0) |
-                          (_panel.CanRetire ? 8 : 0) | (_panel.NeedsFrame ? 16 : 0) | (_panel.FloatingBounds.IsEmpty ? 0 : 32));
+                          (_panel.CanRetire ? 8 : 0) | (_panel.NeedsFrame ? 16 : 0) | (_panel.FloatingBounds.IsEmpty ? 0 : 32) |
+                (_panel.PausePreload ? DotProtocol.AccessPending : 0) |
+                (_panel.ConversationReady ? DotProtocol.ConversationReady : 0));
             _out.Write(28, _handled);
             _out.Write(32, hover ? 1 : 0);
             _out.Write(4, ++_beat);

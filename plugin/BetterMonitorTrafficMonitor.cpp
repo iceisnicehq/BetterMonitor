@@ -321,7 +321,7 @@ public:
         case TMI_DESCRIPTION: return L"Hardware readings, agent usage and ChatGPT Dot";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.15.12";
+        case TMI_VERSION: return L"0.15.13";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -419,12 +419,14 @@ public:
     void draw(Item& item, HDC dc, int x, int y, int w, int h, bool darkMode);
     int click(void* hwnd, ItemKind kind) {
         ensure_mapping();
+        // Windows grants foreground rights to the process receiving the click.
+        // Pass them to our own helper before it can consume this request.
+        poll_and_start_helper(true);
         if (state_) {
             if (auto* layout = item_layout(state_)) InterlockedExchange(&layout->clicked, static_cast<LONG>(kind));
             InterlockedExchange64(&state_->clickWindow, reinterpret_cast<LONG64>(hwnd));
             InterlockedIncrement(&state_->clickRequests);
         }
-        poll_and_start_helper();
         return 1;
     }
 private:
@@ -451,12 +453,18 @@ private:
         state_->fontPt = 0;
         state_->animations = 1;
     }
-    void poll_and_start_helper() {
+    void poll_and_start_helper(bool clicked = false) {
         std::lock_guard<std::mutex> guard(helperMutex_);
         if (g_stop.load(std::memory_order_relaxed) || !state_) return;
         const ULONGLONG now = GetTickCount64();
         if (childProcess_) {
-            if (WaitForSingleObject(childProcess_, 0) == WAIT_TIMEOUT) return;
+            if (WaitForSingleObject(childProcess_, 0) == WAIT_TIMEOUT) {
+                if (clicked) {
+                    const DWORD pid = GetProcessId(childProcess_);
+                    if (pid) AllowSetForegroundWindow(pid);
+                }
+                return;
+            }
             CloseHandle(childProcess_);
             childProcess_ = nullptr;
             // A companion that exited mid-hover no longer owns the outline.
@@ -480,6 +488,7 @@ private:
                            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             childProcess_ = pi.hProcess;
+            if (clicked) AllowSetForegroundWindow(pi.dwProcessId);
             childLaunchedAt_ = now;
         } else {
             restartDelayMs_ = std::min(restartDelayMs_ * 2, 8000u);

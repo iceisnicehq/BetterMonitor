@@ -54,10 +54,14 @@ namespace BetterMonitor
                 if (down && !_buttonDown && Open) PointerPressed(System.Windows.Forms.Cursor.Position);
                 _buttonDown = down;
             };
+            Activated += delegate { if (_wantComposerFocus) FocusComposer(); };
+            PreviewKeyDown += delegate { _wantComposerFocus = false; };
             PreviewMouseDown += delegate {
+                _wantComposerFocus = false;
                 if (ShowUsage && !_usage.IsMouseOver) ToggleUsage();
             };
             Deactivated += delegate {
+                _wantComposerFocus = false;
                 if (!Open || _disposed || _permissionPending || _lifetime.ElapsedMilliseconds - _openedAt < 100) return;
                 var point = System.Windows.Forms.Cursor.Position;
                 if (IsTriggerOrStatistics(point)) return;

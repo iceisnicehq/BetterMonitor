@@ -54,6 +54,11 @@ namespace BetterMonitor
                 ReleaseSurface();
                 return;
             }
+            if (_accessPage && (!Open || !_expanded) && CacheExpired && canPrepare && NoPendingWork) {
+                // A native draft survives even when its verification page expires.
+                ReleaseSurface();
+                return;
+            }
             if (ChangeController && !_sleeping && _lowTarget) RecordDotActivity();
             if (canPrepare && (CacheExpired || ChangeController) && CanSleep) {
                 if (_memoryTargets && _sleeping && !_retirable) {
@@ -73,7 +78,7 @@ namespace BetterMonitor
                 }
             }
             if (_loaded || _error) _preloadPending = false;
-            if (_preloadPending && canPrepare && NoPendingWork && _entry.Text.Length == 0) {
+            if (_preloadPending && !PausePreload && !PreloadBlockedByHost && canPrepare && NoPendingWork && _entry.Text.Length == 0) {
                 if (!Open && !IsVisible) {
                     _preloadPending = false;
                     _unopenedHover = !_alwaysReady;
@@ -90,12 +95,14 @@ namespace BetterMonitor
                 ReleaseSurface();
         }
 
-        private bool NoPendingWork {
+        private bool NoInteractiveWork {
             get {
                 return !Calling && !_starting && !_inAction && !_permissionPending && !Dictating &&
                     !_waiting && _intent == null;
             }
         }
+
+        private bool NoPendingWork { get { return NoInteractiveWork && !_following; } }
 
         // A click is likely while the pointer is over the pet. Give the
         // ready page four seconds before reducing its working set, even if

@@ -29,7 +29,7 @@ namespace BetterMonitor
         private string _reply;
         private int _floatGeneration;
         private long _replyUntil, _waitingSince;
-        private bool _waiting, _preview = true;
+        private bool _waiting, _following, _preview = true;
         internal bool PreviewReplies {
             set {
                 if (_preview == value) return;
@@ -45,18 +45,23 @@ namespace BetterMonitor
         {
             if (!_waiting) _waitingSince = _lifetime.ElapsedMilliseconds;
             _waiting = true;
+            _following = false;
             _reply = null;
             UpdateBubble();
         }
 
-        private void Reply(string text)
+        private void Reply(string text, bool brief = false, bool follow = false)
         {
             _waiting = false;
+            _following = follow;
             if (!_expanded || !Open) {
-                _reply = String.IsNullOrWhiteSpace(text) ? "New reply" : text;
-                _replyUntil = _lifetime.ElapsedMilliseconds + 18000;
+                _reply = _preview && !String.IsNullOrWhiteSpace(text) ? text : "New reply";
+                _replyUntil = _lifetime.ElapsedMilliseconds + (brief ? 3500 : 18000);
             }
+            bool replacing = _mode == Bubble.Reply;
             UpdateBubble();
+            if (replacing && _mode == Bubble.Reply && _animate)
+                Tween(_previewText,OpacityProperty,.25,1,160);
         }
 
         private void ShowFromBubble()

@@ -75,7 +75,7 @@ internal static class DotFixture
             property("Open",true); set("_expanded",true);
             require(!flag("CanSleep"),"Do not suspend visible conversation.");
             set("_expanded",false);
-            foreach(string field in new[]{"_waiting","_starting","_recording","_inAction","_navigating"}) {
+            foreach(string field in new[]{"_waiting","_following","_starting","_recording","_inAction","_navigating"}) {
                 set(field,true); require(!flag("CanSleep"),"Unfinished work allowed suspension: "+field); set(field,false);
             }
             property("Calling",true); await sleep();
@@ -170,6 +170,11 @@ internal static class DotFixture
             require(normal(),"Click did not restore normal memory immediately.");
             age(); update(true); update(false); require(normal(),"New page activity did not release the memory hint.");
             property("Open",false); panel.Hide();
+            set("_following",true); update(true);
+            require(low() && !core.IsSuspended && !(bool)type.GetProperty("CanSleep",all).GetValue(panel,null),
+                "A follow-up needs a live, low-memory document.");
+            require(await core.ExecuteScriptAsync("2+2")=="4","The hidden follow-up document stopped processing scripts.");
+            set("_following",false);
             await (Task)type.GetMethod("SuspendIdle",all).Invoke(panel,null);
             require(low() && !core.IsSuspended && !view.IsVisible,"Hidden timed cache mixed memory APIs.");
             set("_hiddenAt",-20000L);
@@ -181,6 +186,52 @@ internal static class DotFixture
         } finally { ((IDisposable)panel).Dispose(); }
     }
 
+    // Serve a synthetic interstitial on the fixture origin. Bind the real
+    // response and completion handlers, with only the expected URL replaced.
+    private static async Task TestAccessPage()
+    {
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        const string url = "https://dot.fixture.test/dots/check";
+        var app = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BetterMonitor.exe"));
+        var type = app.GetType("BetterMonitor.DotPanel",true);
+        using (var panel=(IDisposable)Activator.CreateInstance(type,all,null,new object[]{null},null)) {
+            Action<string,object> set=(name,value)=>type.GetField(name,all).SetValue(panel,value);
+            Func<string,bool> flag=name=>(bool)type.GetField(name,all).GetValue(panel);
+            var ready=new TaskCompletionSource<bool>();
+            var observe=(EventHandler<CoreWebView2WebResourceResponseReceivedEventArgs>)Delegate.CreateDelegate(
+                typeof(EventHandler<CoreWebView2WebResourceResponseReceivedEventArgs>),panel,type.GetMethod("ObserveDocument",all));
+            EventHandler<CoreWebView2NavigationCompletedEventArgs> complete=delegate(object sender, CoreWebView2NavigationCompletedEventArgs e) {
+                try {
+                    set("_documentId",e.NavigationId);
+                    type.GetMethod("NavigationCompleted",all).Invoke(panel,new object[]{sender,e});
+                    ready.TrySetResult(true);
+                } catch (Exception ex) { ready.TrySetException(ex); }
+            };
+            try {
+                set("_web",_view); set("_loaded",true); set("_navigating",true);
+                set("_preloading",true); set("_openingDocument",url);
+                _core.WebResourceResponseReceived+=observe;
+                _core.NavigationCompleted+=complete;
+                _core.Navigate(url);
+                if (await Task.WhenAny(ready.Task,Task.Delay(5000))!=ready.Task || !await ready.Task)
+                    throw new Exception("Verification fixture did not load.");
+                if (!flag("_accessPage") || flag("_expanded") || !flag("_loaded") || flag("_error"))
+                    throw new Exception("A challenge header must hold one page quietly on hover.");
+                await Check("typeof window.__betterMonitorDot==='undefined' && document.title==='Local check'");
+                type.GetProperty("Open",all).SetValue(panel,true,null);
+                type.GetMethod("Request",all).Invoke(panel,new object[]{"expand"});
+                if (!flag("_expanded") || !flag("_showSite") || _core.Source!=url || !_view.Focusable)
+                    throw new Exception("Opening messages did not reveal the original access page.");
+                await Check("document.title==='Local check' && performance.getEntriesByType('navigation').length===1");
+                Console.WriteLine("WebView2 challenge header, quiet preload and reuse of the held page passed.");
+            } finally {
+                _core.WebResourceResponseReceived-=observe;
+                _core.NavigationCompleted-=complete;
+                set("_web",null);
+            }
+        }
+    }
+
     private static async Task Test(string source, string profile)
     {
         var env = await CoreWebView2Environment.CreateAsync(null,profile,
@@ -189,6 +240,12 @@ internal static class DotFixture
         _core = _view.CoreWebView2;
         _core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
         _core.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e) {
+            if (e.Request.Uri=="https://dot.fixture.test/dots/check") {
+                var check = Encoding.UTF8.GetBytes("<!doctype html><title>Local check</title>");
+                e.Response = env.CreateWebResourceResponse(new MemoryStream(check),403,"Forbidden",
+                    "Content-Type: text/html; charset=utf-8\r\ncf-mitigated: challenge");
+                return;
+            }
             var bytes = Encoding.UTF8.GetBytes(e.Request.Uri=="https://dot.fixture.test/dots" ? Page : "");
             e.Response = env.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: text/html; charset=utf-8");
         };
@@ -214,7 +271,7 @@ internal static class DotFixture
         await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=4 class=""message-row"" data-dot-message><span class=""message-text"">Rea</span></div>'); bm('inspect').waiting");
         await Check("conversation.lastChild.firstChild.textContent='Ready'; bm('inspect',{preview:true}).waiting");
         await Check("(window.nowMs+=840)>0");
-        await Check("bm('inspect').answered && !bm('inspect').snippet && bm('inspect',{preview:true}).snippet==='Ready' && typeof bm('inspect').watchId==='string'");
+        await Check("bm('inspect').answered && !bm('inspect').snippet && bm('inspect',{preview:true}).snippet==='Ready' && typeof bm('inspect').watchId==='string' && !bm('inspect').brief");
         await Check("window.watchA=bm('inspect').watchId; ed.textContent=''; bm('stage','Next') && bm('send','Next') && sends===2 && bm('inspect').waiting");
         await Check("bm('ack',watchA)===false && bm('inspect').waiting");
         await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=5 class=""message-row"" data-dot-message><span class=""message-text"">abc</span></div>'); bm('inspect').waiting");
@@ -225,20 +282,40 @@ internal static class DotFixture
         await Check("conversation.lastChild.querySelector('[data-activity-inline]').remove(); bm('inspect').waiting");
         await Check("window.nowMs+=400; bm('inspect').waiting");
         await Check("(window.nowMs+=300)>0");
-        await Check("window.watchB=bm('inspect',{preview:true}).watchId; bm('inspect').answered && watchB!==watchA && bm('inspect',{preview:true}).snippet==='xyz'");
-        await Check("bm('ack',watchA)===false && bm('inspect').answered && bm('ack',watchB) && !bm('inspect').answered && !bm('inspect').waiting");
-        await Check("ed.textContent=''; bm('stage','Third') && bm('send','Third') && sends===3 && bm('inspect').waiting");
-        await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=6 class=""message-row"" data-dot-message><span data-activity-inline></span></div><div data-message-id=7 class=""message-row"" data-dot-message><span class=""message-text"">Final</span></div>'); bm('inspect').waiting");
+        await Check("window.watchB=bm('inspect',{preview:true}).watchId; bm('inspect').answered && watchB!==watchA && bm('inspect',{preview:true}).snippet==='xyz' && bm('inspect').watchId===watchB");
+        await Check("bm('ack',watchA)===false && bm('inspect').answered && bm('ack',watchB) && !bm('inspect').answered && bm('inspect').following");
+        await Check("conversation.lastChild.firstChild.textContent='Got it'; bm('inspect').following");
+        await Check("window.nowMs+=700; bm('inspect',{preview:true}).answered && bm('inspect').brief && bm('inspect',{preview:true}).snippet==='Got it' && bm('inspect').watchId!==watchB");
+        await Check("window.watchC=bm('inspect').watchId; bm('ack',watchB)===false && bm('ack',watchC) && bm('inspect').following");
+        await Check("conversation.insertBefore(conversation.lastChild,conversation.firstChild); bm('inspect').following");
+        await Check("conversation.insertAdjacentHTML('beforeend','<div data-message-id=8 class=\"message-row self\">Later outgoing</div>'); !bm('inspect').following && !bm('inspect').answered");
+        await Check("ed.textContent=''; bm('stage','Third') && bm('send','Third') && sends===3 && (window.thirdSentAt=nowMs)>0 && bm('inspect').waiting");
+        await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=6 class=""message-row"" data-dot-message><span class=""message-text"">Got it</span></div><div data-message-id=7 class=""message-row"" data-dot-message><span class=""message-text"">Final</span></div>'); bm('inspect').waiting");
         await Check("window.nowMs+=800; conversation.lastChild.firstChild.textContent=''; bm('inspect').waiting");
         await Check("conversation.lastChild.firstChild.textContent='Final'; bm('inspect').waiting");
-        await Check("window.nowMs+=800; bm('inspect',{preview:true}).snippet==='Final' && bm('ack',bm('inspect').watchId)");
+        await Check("window.nowMs+=800; bm('inspect',{preview:true}).snippet==='Final' && bm('ack',bm('inspect').watchId) && bm('inspect').following");
+        await Check("conversation.lastChild.remove(); bm('inspect').following && !bm('inspect').answered");
+        await Check("window.nowMs=thirdSentAt+180000; window.expired=bm('inspect'); expired.finished && !expired.following && !expired.interrupted");
+        await Check("ed.textContent=''; bm('stage','Fourth') && bm('send','Fourth') && sends===4 && bm('inspect').waiting");
+        await Check("conversation.insertAdjacentHTML('beforeend','<div data-message-id=11 class=\"message-row self\">Later outgoing</div>'); !bm('inspect').waiting && !bm('inspect').following && !bm('inspect').answered");
+        // First the service acknowledges a task. The result arrives separately,
+        // well past both the brief popup and the ordinary 15-second cache.
+        await Check("ed.textContent=''; bm('stage','Fifth') && bm('send','Fifth') && sends===5 && bm('inspect').waiting");
+        await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=12 class=""message-row"" data-dot-message><span class=""message-text"">Got it.</span></div>'); bm('inspect').waiting");
+        await Check("window.nowMs+=900; window.first=bm('inspect',{preview:true}); first.brief && first.snippet==='Got it.' && bm('ack',first.watchId)");
+        await Check("window.nowMs+=47000; bm('inspect').following && !bm('inspect').answered");
+        await Check(@"conversation.insertAdjacentHTML('beforeend','<div data-message-id=13 class=""message-row"" data-dot-message><span data-activity-inline>Working</span></div><div data-message-id=14 class=""message-row"" data-dot-message><span class=""message-text"">Report is ready</span></div>'); bm('inspect').following");
+        await Check("window.nowMs+=800; window.last=bm('inspect',{preview:true}); last.answered && !last.brief && last.snippet==='Report is ready' && !bm('inspect').snippet && !bm('ack',first.watchId) && bm('ack',last.watchId)");
+        await Check("window.nowMs+=1000; !bm('inspect').answered && bm('inspect').following");
+        await Check("history.pushState({},'', '/dots/another'); window.expired=bm('inspect'); expired.finished && !expired.interrupted && !expired.snippet");
         await Check("bm('start') && !bm('start') && bm('inspect').end && calls===1");
         await Check("bm('mute') && bm('inspect').muted && bm('unmute') && !bm('inspect').muted");
         await Check("bm('end') && bm('inspect').start && !bm('inspect').end");
         await TestRetention();
         await TestReadingMemory(env);
         await Check("history.pushState({},'', '/other'); !bm('start') && !bm('inspect') && calls===1");
-        Console.WriteLine("Offline Dot fixture passed: drafts, attachments, no duplicate send, route changes, reply watch identity, same-length revisions, busy and empty stability reset, separate activity rows, privacy, call, mute, unmute and end.");
+        await TestAccessPage();
+        Console.WriteLine("Offline Dot fixture passed: drafts, attachments, no duplicate send, route changes, reply identity, delayed follow-up, revisions, quiet expiry, activity rows, privacy, call, mute, unmute and end.");
     }
 
     [STAThread] public static int Main(string[] args)

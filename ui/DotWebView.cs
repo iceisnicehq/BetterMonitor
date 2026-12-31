@@ -31,7 +31,7 @@ namespace BetterMonitor
         // remains closed for drafts, sends, attachments and voice.
         private bool EarlyExpansion {
             get {
-                return _domReady && Open && !_expanded && !_showSite && _intent == "expand" &&
+                return _domReady && !_accessPage && Open && !_expanded && !_showSite && _intent == "expand" &&
                     !_permissionPending && !_inAction && _entry.Text.Length == 0;
             }
         }
@@ -52,6 +52,9 @@ namespace BetterMonitor
             public bool waiting { get; set; }
             public bool interrupted { get; set; }
             public bool answered { get; set; }
+            public bool following { get; set; }
+            public bool finished { get; set; }
+            public bool brief { get; set; }
             public string watchId { get; set; }
             public string snippet { get; set; }
         }
@@ -94,6 +97,7 @@ namespace BetterMonitor
             if (_disposed) return;
             _lastUse = _lifetime.ElapsedMilliseconds;
             if (_error) ReleaseSurface();
+            if (_accessPage && !_navigating) { HoldAccessPage(); return; }
             if (_loaded) { ResumeSurface(); Inspect(); return; }
             _loaded = true;
             _navigationAt = _lastUse;
@@ -106,7 +110,7 @@ namespace BetterMonitor
             try {
                 using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("BetterMonitor.DotSurface.js"))
                 using (var reader = new StreamReader(stream)) _bridge = reader.ReadToEnd();
-                _web = new WebView2CompositionControl { DefaultBackgroundColor = System.Drawing.Color.Transparent };
+                _web = new WebView2CompositionControl { DefaultBackgroundColor = System.Drawing.Color.Transparent, Focusable = _expanded };
                 _body.Children.Add(_web);
                 string folder = DotProtocol.ProfilePath;
                 view = _web;
@@ -199,10 +203,17 @@ namespace BetterMonitor
             if (_sleeping) ResumeSurface();
             RecordDotActivity();
             if (_ready) CancelIntent();
+            _following = false;
             if (_waiting) Reply("Open Dot to check the conversation.");
             ResetVoice();
             ++_navigation;
             _documentId = e.NavigationId;
+            _accessPage = false;
+            _openingDocument = IsDotPage(e.Uri) ? e.Uri : null;
+            var browser = (CoreWebView2)sender;
+            browser.WebResourceResponseReceived -= ObserveDocument;
+            if (_openingDocument != null) browser.WebResourceResponseReceived += ObserveDocument;
+            _inspectTimer.Start();
             _domReady = false;
             _firstReadyAt = 0;
             _navigating = true;
@@ -217,6 +228,12 @@ namespace BetterMonitor
             if (_disposed || _web == null || sender != _web.CoreWebView2 || e.NavigationId != _documentId ||
                 e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
             _navigating = false;
+            _openingDocument = null;
+            _web.CoreWebView2.WebResourceResponseReceived -= ObserveDocument;
+            if (_accessPage || (e.HttpStatusCode == 403 && IsDotPage(_web.CoreWebView2.Source))) {
+                HoldAccessPage();
+                return;
+            }
             if (!e.IsSuccess && e.HttpStatusCode == 0) { FailSurface("Check your connection, then try again."); return; }
             if (e.HttpStatusCode >= 500) { FailSurface("ChatGPT is temporarily unavailable."); return; }
             if (e.HttpStatusCode == 403) {
@@ -232,7 +249,10 @@ namespace BetterMonitor
             FinishBootstrap();
             _inspectTimer.Stop();
             ResetVoice();
+            _following = false;
             if (_waiting) Reply("Dot disconnected. Open to check the conversation.");
+            _accessPage = false;
+            _openingDocument = null;
             _error = true; _ready = _starting = Calling = _navigating = _showSite = false;
             CancelIntent();
             ShowConversation(false); UpdateToolbar();
@@ -255,6 +275,7 @@ namespace BetterMonitor
                 return;
             }
             CancelIntent();
+            _following = false;
             if (_waiting) Reply("Open Dot to check the conversation.");
             _showSite = true;
             // Prepare the expanded body even when sign-in arrives after dismissal.
@@ -268,7 +289,7 @@ namespace BetterMonitor
         private async Task<string> Query(string action, string argument = null)
         {
             var core = _web == null ? null : _web.CoreWebView2;
-            if (core == null || !IsDotPage(core.Source) || _error || _disposed || _sleeping) return null;
+            if (core == null || _accessPage || !IsDotPage(core.Source) || _error || _disposed || _sleeping) return null;
             if (_navigating && (action != "inspect" || !EarlyExpansion)) return null;
             int nav = _navigation;
             if (!_installed) {
@@ -319,6 +340,7 @@ namespace BetterMonitor
         private async void Inspect()
         {
             if (_busy || _disposed || _error || _sleeping || _web == null || _web.CoreWebView2 == null) return;
+            if (_accessPage && !_navigating) { _inspectTimer.Stop(); return; }
             _busy = true;
             try {
                 long now = _lifetime.ElapsedMilliseconds;
@@ -360,18 +382,24 @@ namespace BetterMonitor
                 }
                 _ready = surface.ready;
                 if (_ready && _firstReadyAt == 0) { _firstReadyAt = now; RecordDotActivity(); }
-                _showSite = false;
+                if (_ready) ConversationAvailable();
                 ObserveVoice(surface);
                 if (surface.modal && Open && !_expanded && _intent != null) {
                     CancelIntent(); ShowConversation(true);
                 }
                 if (surface.waiting) WaitingForReply();
                 else if (surface.answered) {
-                    Reply(surface.snippet);
-                    await Query("ack",surface.watchId);
-                    if (_disposed || nav != _navigation) return;
-                } else if (surface.interrupted || (_waiting && now - _waitingSince > 180000))
-                    Reply("Open Dot to check the conversation.");
+                    // A second send may supersede this delivery during the
+                    // asynchronous round trip. Only show an accepted preview.
+                    string accepted = await Query("ack",surface.watchId);
+                    if (_disposed || nav != _navigation || accepted != "true") return;
+                    Reply(surface.snippet, surface.brief, true);
+                } else {
+                    _following = surface.following;
+                    if (surface.finished && _waiting) { _waiting = false; UpdateBubble(); }
+                    if (surface.interrupted || (_waiting && now - _waitingSince > 180000))
+                        Reply("Open Dot to check the conversation.");
+                }
                 UpdateReadingMemory(surface.idle);
                 if (_intent != null && (Open || _intent == "send") && !_inAction && !_permissionPending) {
                     await FulfillIntent();
@@ -430,10 +458,13 @@ namespace BetterMonitor
         {
             ++_navigation; ++_idleRevision;
             _firstReadyAt = 0;
+            _accessPage = false;
+            _openingDocument = null;
             _domReady = _memoryTargets = _lowTarget = _unopenedHover = false;
             _controllerReadingMode = null;
             FinishBootstrap();
             _inspectTimer.Stop();
+            _following = false;
             // No future inspection can complete a reply on this surface.
             if (_waiting && !_disposed) Reply("Open Dot to check the conversation.");
             if (_permissionPending) ResolveMicrophone(false);

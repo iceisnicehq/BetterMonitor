@@ -244,7 +244,8 @@ namespace BetterMonitor
         {
             if (_expanded == large) return;
             _expanded = large;
-            if (large) RecordDotActivity();
+            if (_web != null) _web.Focusable = large;
+            if (large) { _wantComposerFocus = false; RecordDotActivity(); }
             _lastUse = _lifetime.ElapsedMilliseconds;
             _body.IsHitTestVisible = large;
             _compact.IsHitTestVisible = !large;
@@ -281,6 +282,35 @@ namespace BetterMonitor
 
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+        [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr window);
+
+        private bool _wantComposerFocus;
+        private void FocusComposer()
+        {
+            if (!_wantComposerFocus || _disposed || !Open || _expanded || _permissionPending ||
+                !IsActive || !_entry.IsVisible || !_entry.IsEnabled || _entry.IsReadOnly) return;
+            IntPtr handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero || GetForegroundWindow() != handle) return;
+            // WPF can retain logical focus (and a caret) while Windows still
+            // directs keystrokes to a previously focused composition control.
+            if (GetFocus() != handle) SetFocus(handle);
+            if (GetFocus() == handle && Keyboard.Focus(_entry) == _entry)
+                _wantComposerFocus = false;
+        }
+
+        private void FinishOpeningFocus()
+        {
+            FocusComposer();
+            if (!_wantComposerFocus) return;
+            // On a cold open WM_ACTIVATE may follow Show(). Do not retry
+            // activation or take focus back after a click, Tab or dismissal.
+            int ticket = _generation;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate {
+                if (ticket == _generation) FocusComposer();
+            }));
+        }
 
         private void SetLayout(bool large, bool opening = false)
         {
@@ -401,6 +431,7 @@ namespace BetterMonitor
             PrepareForOpen(showThread);
             if (_expanded && !showThread) ShowConversation(false);
             Open = true; ++_generation; UpdateBubble();
+            _wantComposerFocus = !showThread;
             _openedAt = _lifetime.ElapsedMilliseconds;
             SetLayout(_expanded, true);
             RefreshPet();
@@ -409,7 +440,7 @@ namespace BetterMonitor
             if (!reversing) Show();
             var handle = new WindowInteropHelper(this).Handle;
             SetWindowPos(handle, new IntPtr(-1), Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height, 0x0240);
-            SetForegroundWindow(handle); Activate();
+            if (GetForegroundWindow() != handle) SetForegroundWindow(handle);
             _buttonDown = PointerDown(); _outside.Start();
             MovePet(true);
             Tween(_scale, ScaleTransform.ScaleXProperty, reversing ? _scale.ScaleX : .35, 1, 260);
@@ -417,8 +448,8 @@ namespace BetterMonitor
             Tween(_slide, TranslateTransform.YProperty, reversing ? _slide.Y : (_facingDown ? -9 : 9), 0, 250);
             Tween(_card, OpacityProperty, reversing ? _card.Opacity : 0, 1, 155);
             if (showThread && !_showSite && !_permissionPending && !Dictating) Request("expand");
-            else if (_expanded) { if (_web != null) _web.Focus(); }
-            else _entry.Focus();
+            else if (_expanded) { if (IsActive && _web != null) _web.Focus(); }
+            else FinishOpeningFocus();
             if (_loaded && !_error) Inspect();
         }
 
@@ -431,7 +462,7 @@ namespace BetterMonitor
                 Notice("Finish or cancel dictation before hiding Dot.");
                 return;
             }
-            Open = false;
+            Open = _wantComposerFocus = false;
             _warm.Stop(); _hoverWarm.Stop(); _outside.Stop(); _avatarClock.Stop();
             if (_intent != "send") CancelIntent();
             if (_sleeping && NoPendingWork && _entry.Text.Length != 0) {

@@ -166,12 +166,14 @@ TrafficMonitor controls the taskbar window's placement, size and notification ic
 Click **Agent status**, the quota, or the count. Your local GIF stays on the taskbar and provides the starting frame for the animation into Dot. Use **Ctrl + Alt + .** to toggle it when the shortcut is available. Right-click still opens TrafficMonitor’s menu.
 
 1. On first use, select the up arrow and sign in to [ChatGPT Dot](https://chatgpt.com/dots) inside the panel. Select **Back to Dot** if you land on a different page. Your ChatGPT account needs access to [Dots](https://learn.chatgpt.com/docs/dots/channels).
-2. Type in the compact panel. Press **Enter** to send or **Shift + Enter** for a new line. Select **+** for attachments or the microphone for dictation. The conversation remains available if a site control changes or if a web draft needs your attention.
-3. Hide the conversation by clicking outside, pressing **Esc**, selecting **×**, or clicking the taskbar item again. Three animated dots show a pending reply. Select the reply preview to reopen the conversation. To keep message text off your desktop, disable **Show reply text**.
+2. Click the taskbar item and start typing. The compact panel gives the message box keyboard focus. Press **Enter** to send or **Shift + Enter** for a new line. Select **+** for attachments or the microphone for dictation. The conversation remains available if a site control changes or if a web draft needs your attention.
+3. Hide the conversation by clicking outside, pressing **Esc**, selecting **×**, or clicking the taskbar item again. Three animated dots show a pending reply. A short acknowledgment such as “Got it” appears briefly. A later result from the same request gets its own 18-second preview. Select the preview to reopen the conversation. To keep message text off your desktop, disable **Show reply text**.
 4. Use the phone to start a voice call. Approve microphone access in the panel if prompted. Hiding the panel keeps the call running. The floating call bar shows elapsed time and has mute and hang-up controls. Select the timer to return. **Use the red handset to end the call.** Exiting TrafficMonitor also closes the session.
 5. Use the up and down arrows to expand or shrink the conversation. The chart button opens **Show statistics** above Dot. Click the Dot menu or outside the panel to dismiss statistics. The panel fits below Dot when a top taskbar leaves no room above.
 
 Open **Plug-in Manage → BetterMonitor → Options → ChatGPT Dot** to choose the starting size, avatar, reply privacy, shortcut, transparency and blur. Turn off **Use ChatGPT’s Dot avatar when available** for your local animation in the compact view. The allowance ring and local GIF playlists stay independent of the conversation.
+
+If the embedded chat asks for verification, complete it inside the panel. BetterMonitor pauses automatic loads until the conversation is available again. A check can still appear when the site requires one. If it interrupts a send, check the thread before sending the preserved draft again. BetterMonitor never retries it for you.
 
 ### Memory and privacy
 
@@ -185,6 +187,8 @@ Choose how to load chat under **Plug-in Manage → BetterMonitor → Options →
 - **Always ready** is off by default. It loads the conversation at startup and keeps the idle page suspended between opens. It uses additional memory and overrides both the reading mode and the timeout. Switching it off restores your preferences.
 
 WebView2's [low-memory target](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.memoryusagetargetlevel) lets the page continue running. BetterMonitor checks the page again before releasing a timed chat. With the reading option off, Always ready on, or an older runtime, BetterMonitor uses [suspension](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.trysuspendasync) for a hidden, idle page. Changes between these modes wait for an idle page. Calls, dictation, drafts and pending replies can keep the session active.
+
+After a send, BetterMonitor watches that conversation for up to **three minutes** so an acknowledgment cannot hide a later answer. This can keep the hidden page alive past the ordinary cache timeout. When supported and enabled, the idle page uses WebView2’s low-memory mode during that wait. A new send replaces the previous watch. Switching conversations ends it.
 
 An idle, hidden conversation can return unused resident memory to Windows. Committed memory can remain higher, and active chat can use substantially more RAM. There is no fixed memory cap. BetterMonitor does not save a separate copy of the transcript. A cold start still depends on the network.
 
@@ -268,10 +272,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and the Wind
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.12/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.12/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.12/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.12/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.12/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.13/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.13/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.13/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.13/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.13/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

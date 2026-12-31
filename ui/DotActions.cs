@@ -43,6 +43,13 @@ namespace BetterMonitor
                 _lifetime.ElapsedMilliseconds - _requestedAt < 20000;
         }
 
+        private void ClearTransferredDraft(string draft)
+        {
+            if (_entry.Text != draft) return;
+            _clearing = true;
+            try { _entry.Clear(); } finally { _clearing = false; }
+        }
+
         private async Task FulfillIntent()
         {
             int ticket = _gesture;
@@ -62,7 +69,8 @@ namespace BetterMonitor
                 }
                 if (Open) ShowConversation(true);
                 if (action == "expand" && String.IsNullOrWhiteSpace(draft)) {
-                    _web.Focus(); await Query("focus"); return;
+                    if (Open && IsActive && _expanded) { _web.Focus(); await Query("focus"); }
+                    return;
                 }
                 // A failed transfer leaves the native draft intact. Do not retry
                 // a send after sign-in, a navigation or a timeout.
@@ -72,19 +80,25 @@ namespace BetterMonitor
                         if (Current(ticket)) Notice("Your text is still in compact view. Check the conversation draft.");
                         return;
                     }
-                    _clearing = true;
-                    try { _entry.Clear(); } finally { _clearing = false; }
+                    // ChatGPT may redirect to a check while its Send button
+                    // enables. Keep the native copy until the click succeeds.
+                    if (action != "send") ClearTransferredDraft(draft);
                     await Task.Delay(140);
                 }
                 if (!Current(ticket)) return;
-                if (Open) _web.Focus();
-                if (action == "expand") { await Query("focus"); return; }
+                if (Open && IsActive && _expanded) _web.Focus();
+                if (action == "expand") {
+                    if (Open && IsActive && _expanded) await Query("focus");
+                    return;
+                }
                 bool clicked = await Query(action, action == "send" ? draft : null) == "true";
                 if (clicked && action == "dictate" && Current(ticket))
                     _dictationUntil = _lifetime.ElapsedMilliseconds + 10000;
-                else if (clicked && action == "send") WaitingForReply();
-                else if (!clicked && Current(ticket))
-                    Notice(action == "send" ? "Check the draft and send it in ChatGPT." : "Use the control in the conversation.");
+                else if (clicked && action == "send" && Current(ticket)) {
+                    ClearTransferredDraft(draft);
+                    WaitingForReply();
+                } else if (!clicked && Current(ticket))
+                    Notice(action == "send" ? "Send wasn’t confirmed. Check the conversation before retrying." : "Use the control in the conversation.");
             } finally {
                 _inAction = false;
                 if (_gesture == ticket) _intent = null;

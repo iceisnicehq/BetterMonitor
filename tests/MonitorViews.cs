@@ -149,6 +149,54 @@ internal static class MonitorViews
             if (!(bool)Read(dot,"_expanded")) errors.Add("Hidden sign-in did not prepare the conversation on reopen.");
             Assert(Read(dot,"_web")==null,"The lifecycle fixture must never create WebView2.");
         }
+        using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
+            Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(dot,value);
+            var entry=(System.Windows.Controls.TextBox)Read(dot,"_entry");
+            type.GetProperty("Open",All).SetValue(dot,true,null);
+            set("_loaded",true); set("_preloading",true);
+            Call(type,dot,"HoldAccessPage");
+            Assert(!(bool)Read(dot,"_expanded") && (bool)Read(dot,"_loaded"),
+                "A background access check interrupted the compact composer or discarded its page.");
+            entry.Text="Untouched draft";
+            Call(type,dot,"Request","send");
+            Assert((bool)Read(dot,"_showSite") && (bool)Read(dot,"_expanded") && Read(dot,"_intent")==null &&
+                entry.Text=="Untouched draft" && !entry.IsReadOnly,"Verification lost a draft or queued a blind send.");
+            set("_accessPage",false); set("_ready",true);
+            Call(type,dot,"ConversationAvailable");
+            Assert(!(bool)Read(dot,"_expanded") && !(bool)Read(dot,"_showSite") && Read(dot,"_intent")==null &&
+                entry.Text=="Untouched draft","A completed check must return to the unsent draft.");
+            entry.Clear();
+            Call(type,dot,"WaitingForReply");
+            Call(type,dot,"Reply","Got it.",true,true);
+            long brief=(long)Read(dot,"_replyUntil");
+            Assert((bool)Read(dot,"_following") && !(bool)Read(dot,"_waiting") && (string)Read(dot,"_reply")=="Got it.",
+                "An acknowledgement ended the watch or left the waiting indicator active.");
+            set("_replyUntil",0L);
+            Call(type,dot,"UpdateBubble");
+            Assert(Read(dot,"_reply")==null && (bool)Read(dot,"_following"),"A popup timeout ended follow-up tracking.");
+            Call(type,dot,"Reply","Report is ready",false,true);
+            Assert((string)Read(dot,"_reply")=="Report is ready" && (long)Read(dot,"_replyUntil")-brief>=14000L,
+                "The full result did not replace the brief preview for the normal duration.");
+            Call(type,dot,"ReleaseSurface");
+            Assert(!(bool)Read(dot,"_following"),"A closed document kept a follow-up watch alive.");
+        }
+        using (var dot=(IDisposable)Activator.CreateInstance(type,All,null,new object[]{face},null)) {
+            Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(dot,value);
+            Func<string,bool> flag=name=>(bool)type.GetProperty(name,All).GetValue(dot,null);
+            set("_loaded",true); set("_intent","expand");
+            Call(type,dot,"HoldAccessPage");
+            set("_hiddenAt",-4000L);
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(!flag("CanRetire") && (bool)Read(dot,"_loaded"),
+                "A displayed verification page expired at the short sign-in timeout.");
+            set("_hiddenAt",-18000L);
+            Call(type,dot,"ApplyRetention",false,true);
+            Assert(!(bool)Read(dot,"_loaded") && flag("PausePreload"),
+                "A closed verification page failed to expire or allowed another background attempt.");
+            type.GetProperty("Open",All).SetValue(dot,true,null);
+            ((System.Windows.Controls.TextBox)Read(dot,"_entry")).Text="Keep this draft";
+            Assert(!flag("CanPrepareDraft"),"Typing retried an unresolved check in the background.");
+        }
         Assert(errors.Count==0,String.Join(" ",errors));
     }
 
@@ -166,10 +214,18 @@ internal static class MonitorViews
             Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(channel,value);
             set("_taskbarHover",true); set("_canWarm",true);
             Call(type,channel,"CreateChannel");
-            set("_in",reply); set("_request",1);
-            reply.Write(4,1);
+            set("_in",reply);
             var view=(MemoryMappedViewAccessor)Read(channel,"_out");
             Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(8)==0,"Preloading requested a visible panel.");
+            Call(type,channel,"Toggle",new System.Drawing.Rectangle(5,5,50,24),25,96,prefs,null);
+            Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(8)==0,"A cold click was visible before the panel registered.");
+            using (var process=System.Diagnostics.Process.GetCurrentProcess())
+                reply.Write(offset("PanelProcessOffset"),process.Id);
+            Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(8)==1,"The panel missed its first click after registration.");
+            reply.Write(4,1);
             Assert(view.ReadInt32(offset("IdleSaverOffset"))==1 && view.ReadInt32(offset("AlwaysReadyOffset"))==0,
                 "The memory options did not reach the controller.");
             Assert(view.ReadInt32(offset("EdgeBrightnessOffset"))==60,"Dot did not receive the default edge brightness.");
@@ -181,7 +237,13 @@ internal static class MonitorViews
             Call(type,channel,"SetTaskbarHover",false,prefs);
             Assert(view.ReadInt32(offset("TaskbarHoverOffset"))==1,"A click during startup lost its hover.");
             reply.Write(28,1);
+            reply.Write(8,offset("AccessPending"));
+            Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(offset("StatsOffset")+16)==offset("PauseAutomaticLoads"),"A verification page allowed more hover requests.");
             Call(type,channel,"SetTaskbarHover",false,prefs);
+            reply.Write(8,offset("ConversationReady"));
+            Call(type,channel,"Poll",prefs,null);
+            Assert(view.ReadInt32(offset("StatsOffset")+16)==1,"Successful verification left preloading disabled.");
             Assert(view.ReadInt32(offset("TaskbarHoverOffset"))==0,"A completed click held the hover indefinitely.");
             reply.Write(8,8); reply.Write(32,1);
             Call(type,channel,"Poll",prefs,null);

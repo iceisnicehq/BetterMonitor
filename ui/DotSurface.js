@@ -123,7 +123,7 @@
   function arm() {
     const known = rows();
     watch = {
-      id:newWatchId(), path:location.pathname, sentAt:Date.now(), known:new Set(known.map(e=>e.dataset.messageId)),
+      path:location.pathname, sentAt:Date.now(), known:new Set(known.map(e=>e.dataset.messageId)),
       last:known.length ? known[known.length-1].dataset.messageId : null
     };
   }
@@ -141,45 +141,69 @@
     const c = e.target.closest('[data-dot-composer]');
     if (trusted() && e.isTrusted && c && e.target.closest('button') && e.target.closest('button') === inComposer(c,'send')) arm();
   },true);
+  function finishWatch(interrupted) {
+    const unanswered = !watch.delivered;
+    watch = null;
+    return interrupted && unanswered ? {interrupted:true} : {finished:true};
+  }
+  // This hint only changes how long a notification stays visible. Every
+  // answer, in any language, gets the same chance to receive a follow-up.
+  const briefReply = text => /^(?:got it|okay|ok|understood|working on it|i['’]m (?:working on it|checking)|one moment|поняла?|принято|сейчас проверю)[.!… ]*$/i.test(text);
   function replyState(preview) {
     if (!watch) return {};
-    const now = Date.now(), age = now - watch.sentAt;
-    if (location.pathname !== watch.path || age > 180000 || (!watch.self && age > 20000)) {
-      watch = null;
-      return {interrupted:true};
-    }
+    const now = Date.now();
+    if (location.pathname !== watch.path || now - watch.sentAt >= 180000) return finishWatch(true);
+    const idle = watch.delivered ? {following:true} : {waiting:true};
     const items = rows();
-    let user = watch.self && items.find(e=>e.dataset.messageId === watch.self);
-    if (!user) {
+    let user;
+    if (watch.self) {
+      user = items.findIndex(e=>e.dataset.messageId === watch.self);
+    } else {
       const after = watch.last ? items.findIndex(e=>e.dataset.messageId === watch.last) : -1;
-      if (watch.last && after === -1) return {waiting:true};
-      user = items.slice(after+1).find(e=>e.classList.contains('self') && !watch.known.has(e.dataset.messageId));
-      if (!user) return {waiting:true};
-      watch.self = user.dataset.messageId;
+      user = watch.last && after === -1 ? -1 : items.findIndex((e,i)=>
+        i>after && e.classList.contains('self') && !watch.known.has(e.dataset.messageId));
+      if (user >= 0) watch.self = items[user].dataset.messageId;
     }
-    // A thinking indicator may stay in a separate row after the answer appears.
-    // Skip activity and empty placeholders. A gap restarts the stability timer.
-    let response, text = '';
-    for (const row of items.slice(items.indexOf(user)+1)) {
-      if (!row.hasAttribute('data-dot-message') || row.classList.contains('self') ||
-          watch.known.has(row.dataset.messageId) || row.querySelector('[data-activity-inline]')) continue;
-      const body = row.querySelector('.message-text');
-      text = body ? body.innerText.trim().replace(/\s+/g,' ') : '';
-      if (text || row.querySelector('.message-bubble img,video,audio')) { response = row; break; }
-    }
-    if (!response) {
+    if (user < 0) {
+      // A virtualized transcript can briefly unmount the anchor. Never
+      // substitute some other self row or replay history during that gap.
       watch.candidate = null;
-      watch.lastChange = 0;
-      return {waiting:true};
+      watch.missingSince ??= watch.self ? now : watch.sentAt;
+      return now - watch.missingSince >= 20000 ? finishWatch(true) : idle;
     }
-    const stamp = JSON.stringify([response.dataset.messageId, text]);
-    if (watch.candidate !== stamp) {
-      watch.candidate = stamp;
-      watch.lastChange = now;
-      return {waiting:true};
+    watch.missingSince = null;
+
+    // Prefer the newest substantive response. Once delivered, older rows
+    // cannot displace it if the list is re-rendered or an activity row moves.
+    let latest;
+    const older = [];
+    for (let i=user+1; i<items.length; ++i) {
+      const row = items[i], id = row.dataset.messageId;
+      if (row.classList.contains('self')) return finishWatch(false);
+      if (!row.hasAttribute('data-dot-message') || watch.known.has(id) || row.querySelector('[data-activity-inline]')) continue;
+      const body = row.querySelector('.message-text');
+      const text = body ? body.innerText.trim().replace(/\s+/g,' ') : '';
+      if (!text && !row.querySelector('.message-bubble img,video,audio')) continue;
+      if (latest) older.push(latest.id);
+      latest = {id, text};
     }
-    if (now - watch.lastChange < 650) return {waiting:true};
-    return {answered:true, watchId:watch.id, snippet:preview ? Array.from(text).slice(0,160).join('') : ''};
+    const matches = prior => prior && prior.id === latest.id && prior.text === latest.text;
+    if (!latest || matches(watch.delivered)) {
+      watch.candidate = null;
+      return idle;
+    }
+    if (!matches(watch.candidate)) {
+      watch.candidate = {...latest, since:now};
+      return idle;
+    }
+    if (now - watch.candidate.since < 650) return idle;
+    if (!watch.candidate.watchId) {
+      watch.candidate.watchId = newWatchId();
+      for (const id of older) watch.known.add(id);
+      if (watch.delivered && watch.delivered.id !== latest.id) watch.known.add(watch.delivered.id);
+    }
+    return {answered:true, watchId:watch.candidate.watchId, brief:briefReply(latest.text),
+      snippet:preview ? Array.from(latest.text).slice(0,160).join('') : ''};
   }
 
   // A native submit is a single explicit user gesture. Never replace a draft
@@ -226,7 +250,11 @@
       };
     }
     if (action === 'ack') {
-      if (typeof text === 'string' && watch?.id === text) { watch = null; return true; }
+      if (typeof text === 'string' && watch?.candidate?.watchId === text) {
+        watch.delivered = watch.candidate;
+        watch.candidate = null;
+        return true;
+      }
       return false;
     }
     if (action === 'appearance') {

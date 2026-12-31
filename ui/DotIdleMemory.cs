@@ -79,9 +79,18 @@ namespace BetterMonitor
 
         private void UpdateReadingMemory(bool pageIdle)
         {
-            if (!_memoryTargets || _sleeping || !Open || !_expanded) return;
+            if (!_memoryTargets || _sleeping) return;
+            // Follow-ups need a running document, even after the first
+            // preview disappears. Use Low without suspending its scripts.
+            if (_following && !Open && !IsVisible && ReadingEnabled && pageIdle &&
+                _ready && !_navigating && !_showSite && !_error && NoInteractiveWork && _entry.Text.Length == 0 &&
+                !_web.CoreWebView2.IsDocumentPlayingAudio) {
+                SetLowTarget(true);
+                return;
+            }
+            if (!Open || !_expanded) return;
             if (!pageIdle || !_ready || _navigating || _error || _showSite ||
-                !ReadingEnabled || !NoPendingWork || _entry.Text.Length != 0 ||
+                !ReadingEnabled || !NoInteractiveWork || _entry.Text.Length != 0 ||
                 _web.CoreWebView2.IsDocumentPlayingAudio) {
                 RecordDotActivity();
                 return;
