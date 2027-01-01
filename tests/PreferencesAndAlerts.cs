@@ -71,7 +71,7 @@ internal static class PreferencesAndAlerts
         Require(fresh.NotifyResetAnnouncements, "The reset announcement pill should be on by default.");
         Require(fresh.DotWarmOnHover && fresh.DotIdleSaver && !fresh.DotAlwaysReady && fresh.DotKeepReadySeconds == 15, "Unexpected Dot session defaults.");
         Require(fresh.CompactTrayTip, "Compact tray tooltip should default on.");
-        Require(fresh.HardwareHover && fresh.HardwareTraffic && fresh.HardwareTemperatures && fresh.HardwareBars, "Unexpected hardware defaults.");
+        Require(fresh.HardwareHover && fresh.RecoverSensorErrors && fresh.HardwareTraffic && fresh.HardwareTemperatures && fresh.HardwareBars, "Unexpected hardware defaults.");
         Require(fresh.Thresholds["ram"] == 95, "New settings should alert at 95% memory.");
         Require(fresh.PluginGlass && !fresh.PluginShowIdleUsage, "The default popup should use glass and hide idle providers.");
         Require(fresh.GlassEdgeBrightness == 60, "Glass edge brightness should default to 60%.");
@@ -96,6 +96,7 @@ internal static class PreferencesAndAlerts
         fresh.NotifyResetAnnouncements = false;
         fresh.CompactTrayTip = false;
         fresh.HardwareHover = fresh.HardwareBars = fresh.HardwareTemperatures = fresh.HardwareTraffic = false;
+        fresh.RecoverSensorErrors = false;
         fresh.DotWarmOnHover = false; fresh.DotIdleSaver = false; fresh.DotAlwaysReady = true; fresh.DotKeepReadySeconds = 300;
         fresh.DotBlurRadius = 37; fresh.DotTransparencyPercent = 20;
         fresh.LockPosition = false;
@@ -124,6 +125,7 @@ internal static class PreferencesAndAlerts
         Require(!saved.NotifyResetAnnouncements && !saved.Clone().NotifyResetAnnouncements, "The reset announcement pill setting did not persist and clone.");
         Require(!saved.CompactTrayTip && !saved.Clone().CompactTrayTip, "Tray tooltip option did not persist.");
         Require(!saved.HardwareHover && !saved.HardwareBars && !saved.HardwareTemperatures && !saved.HardwareTraffic, "Hardware controls did not persist.");
+        Require(!saved.RecoverSensorErrors && !saved.Clone().RecoverSensorErrors, "Sensor recovery setting did not persist and clone.");
         Require(!saved.DotWarmOnHover && !saved.DotIdleSaver && saved.DotAlwaysReady && saved.DotKeepReadySeconds==300, "Conversation loading did not persist.");
         Require(!saved.Clone().DotIdleSaver && saved.Clone().DotAlwaysReady && saved.Clone().DotKeepReadySeconds==300, "Conversation loading did not clone.");
         Require(saved.DotExpanded && !saved.DotUseAvatar && !saved.DotShortcut && !saved.DotReplyPreview && saved.DotBlurRadius == 37 && saved.DotTransparencyPercent == 20, "Dot options did not persist.");
@@ -151,7 +153,7 @@ internal static class PreferencesAndAlerts
         Require(migrated.GlassEdgeBrightness == 60, "Legacy settings should receive the glass edge brightness default.");
         Require(!migrated.ShowResetNews, "Legacy installations must not start contacting a third-party feed.");
         Require(migrated.NotifyResetAnnouncements, "Legacy settings should receive the reset announcement pill default.");
-        Require(migrated.CompactTrayTip && migrated.HardwareHover && migrated.HardwareTemperatures && migrated.DotWarmOnHover && migrated.DotIdleSaver && !migrated.DotAlwaysReady && migrated.DotKeepReadySeconds==15, "Legacy settings should pick up conversation loading defaults.");
+        Require(migrated.CompactTrayTip && migrated.HardwareHover && migrated.RecoverSensorErrors && migrated.HardwareTemperatures && migrated.DotWarmOnHover && migrated.DotIdleSaver && !migrated.DotAlwaysReady && migrated.DotKeepReadySeconds==15, "Legacy settings should pick up conversation loading defaults.");
         Require(!migrated.DotExpanded && migrated.DotUseAvatar && migrated.DotShortcut && migrated.DotReplyPreview && migrated.DotBlurRadius == 44 && migrated.DotTransparencyPercent == 26, "Missing Dot option defaults were not applied to legacy settings.");
         Require(migrated.LowQuotaPercent == 15 && migrated.NotifyLowQuota, "Missing default quota warning.");
         Require(migrated.PetLayout == PetLayer.Depth && migrated.PetRingOpacity == 68, "Missing default pet layer.");

@@ -25,6 +25,7 @@ namespace BetterMonitor
         private readonly string _mappingName;
         private readonly int _parentPid;
         private readonly Process _parent;
+        private readonly SensorRecovery _recovery = new SensorRecovery();
         private readonly MemoryMappedFile _mapping;
         private readonly MemoryMappedViewAccessor _access;
         private readonly IconPublisher _icons;
@@ -128,7 +129,20 @@ namespace BetterMonitor
                 host = new PluginHost(mappingName, pid, logoGeometry);
                 host._app.Run();
             } catch (Exception ex) { Trace.WriteLine("TrafficMonitor companion could not start: " + ex.Message); }
-            finally { if (host != null) host.Dispose(); }
+            finally {
+                if (host != null) {
+                    try { host.Dispose(); }
+                    finally { host._recovery.Finish(); }
+                }
+            }
+        }
+
+        private bool SensorsHealthy()
+        {
+            if (!HardwareSample.Fresh(_access,GetTickCount())) return false;
+            var frame = HardwareSample.Read(_access,0);
+            return frame != null && HardwareSample.Percent(frame[HardwareSample.Gpu]) &&
+                HardwareSample.Temperature(frame[HardwareSample.GpuTemp]);
         }
 
         private void Poll(object sender, EventArgs e)
@@ -136,12 +150,17 @@ namespace BetterMonitor
             if (_disposed) return;
             try {
                 if (_parent.HasExited || _access.ReadInt32(8) != 0) { Dispose(); _app.Shutdown(); return; }
+                if (_recovery.Closing && _recovery.Poll(_parent,_transitionClock.ElapsedMilliseconds,true,false,null)) return;
                 if (_engine == null && _transitionClock.ElapsedMilliseconds >= _nextEngineStart) StartEngine();
                 uint settings = ReadUInt32(12), clicks = ReadUInt32(16);
                 if (settings != _settingsCounter) { ShowOptionsDialog(); _settingsCounter = settings; _access.Write(20, settings); }
                 WriteConfig();
                 UpdateOptionsPreview();
                 _dot.Poll(_preferences, _access);
+                long now = _transitionClock.ElapsedMilliseconds;
+                if (_recovery.Due(now) && _recovery.Poll(_parent,now,_preferences.RecoverSensorErrors,
+                    clicks != _clickCounter || (_options != null && _options.IsVisible) || !_dot.SafeToRestart,
+                    SensorsHealthy)) return;
                 if (_dot.Usage && _popover.SetResetNotice(CurrentNews) && _shown && _popup.IsVisible)
                     PositionPopup();
                 if (_lastDotBounds != _dot.Bounds) {
@@ -400,7 +419,7 @@ namespace BetterMonitor
 
         private void ToggleDot(bool click)
         {
-            if (_disposed) return;
+            if (_disposed || _recovery.Closing) return;
             _ignorePet = _pointerItem; HideHover();
             if (_resetPill!=null && _resetPill.IsVisible) _resetPill.Dismiss(false);
             IntPtr reported = click ? new IntPtr(_access.ReadInt64(88)) : IntPtr.Zero;

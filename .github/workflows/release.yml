@@ -45,11 +45,12 @@ jobs:
         run: |
           ./tests/test-official-host.ps1
           "hash=$((Get-FileHash portable/BetterMonitor-win-x64.zip).Hash)" >> $env:GITHUB_OUTPUT
-      - name: Test the packaged collector and the optional temperature DLL
+      - name: Test sensor recovery, the packaged collector and the optional temperature DLL
         shell: pwsh
         run: |
           $check = Join-Path $env:RUNNER_TEMP 'component-check'
           Expand-Archive -LiteralPath 'portable/BetterMonitor-TrafficMonitor-x64.zip' -DestinationPath "$check/agents"
+          ./tests/test-sensor-recovery.ps1 -OutputDirectory "$check/agents/plugins/BetterMonitor"
           $engine = "$check/agents/plugins/BetterMonitor/bettermonitor-engine.exe"
           foreach ($case in 'metadata-fixtures','provider-fixtures','quota-refresh') {
             python "tests/$case.py" $engine

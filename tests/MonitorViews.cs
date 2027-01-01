@@ -212,6 +212,8 @@ internal static class MonitorViews
         using (var status=MemoryMappedFile.CreateNew(null,64))
         using (var reply=status.CreateViewAccessor()) {
             Action<string,object> set=(name,value)=>type.GetField(name,All).SetValue(channel,value);
+            Func<bool> safe=()=>(bool)type.GetProperty("SafeToRestart",All).GetValue(channel,null);
+            Assert(safe(),"An unused Dot channel blocked sensor recovery.");
             set("_taskbarHover",true); set("_canWarm",true);
             Call(type,channel,"CreateChannel");
             set("_in",reply);
@@ -236,7 +238,12 @@ internal static class MonitorViews
             Assert(view.ReadInt32(offset("EdgeBrightnessOffset"))==0,"Zero brightness did not reach Dot.");
             Call(type,channel,"SetTaskbarHover",false,prefs);
             Assert(view.ReadInt32(offset("TaskbarHoverOffset"))==1,"A click during startup lost its hover.");
+            reply.Write(8,offset("IdleForRestart"));
+            Assert(!safe(),"A pending Dot click allowed an automatic restart.");
             reply.Write(28,1);
+            Assert(safe(),"An acknowledged suspended Dot session blocked recovery.");
+            reply.Write(8,offset("IdleForRestart")|4);
+            Assert(!safe(),"A call allowed an automatic restart.");
             reply.Write(8,offset("AccessPending"));
             Call(type,channel,"Poll",prefs,null);
             Assert(view.ReadInt32(offset("StatsOffset")+16)==offset("PauseAutomaticLoads"),"A verification page allowed more hover requests.");
@@ -330,6 +337,21 @@ internal static class MonitorViews
             Func<string,bool> flag=name=>(bool)type.GetProperty(name,All).GetValue(dot,null);
             set("_hiddenAt",-6000L);
             Assert(flag("CanRetire"),"An empty native panel should exit early.");
+            Assert(flag("IdleForRestart"),"An empty hidden session did not allow recovery.");
+            foreach (string field in new[]{"_waiting","_following","_starting","_recording","_inAction"}) {
+                set(field,true);
+                Assert(!flag("IdleForRestart"),"Protected Dot activity allowed restart: "+field);
+                set(field,false);
+            }
+            var editor=(System.Windows.Controls.TextBox)Read(dot,"_entry");
+            editor.Text="Unsaved draft";
+            Assert(!flag("IdleForRestart"),"A native draft allowed a restart.");
+            editor.Clear();
+            set("_loaded",true); set("_ready",true); set("_sleeping",true); set("_retirable",true);
+            Assert(flag("IdleForRestart"),"A suspended session prevented recovery.");
+            set("_memoryTargets",true);
+            Assert(!flag("IdleForRestart"),"A live browser's stale draft check allowed a restart.");
+            set("_memoryTargets",false); set("_loaded",false); set("_ready",false); set("_sleeping",false); set("_retirable",false);
             Call(type,dot,"ApplyRetention",false,true);
             Assert(Read(dot,"_web")==null && !(bool)Read(dot,"_preloadPending"),"Timed mode started a browser on its own.");
             Call(type,dot,"ApplyRetention",true,false);
@@ -469,6 +491,12 @@ internal static class MonitorViews
             var hoverToggle=(System.Windows.Controls.CheckBox)Read(win,"_hardwareHover");
             hoverToggle.IsChecked=false;
             Assert(tray.IsEnabled,"Native tray preference must be independent of hardware hover.");
+            query.Text="recover sensor errors";
+            Assert(Read(win,"_firstResult")!=null,"Settings search missed the sensor recovery switch.");
+            var recoveryToggle=(System.Windows.Controls.CheckBox)Read(win,"_recoverSensorErrors");
+            Assert(recoveryToggle.IsChecked==true && recoveryToggle.IsEnabled,"Sensor recovery should default on and stay available independently of the hardware popup.");
+            recoveryToggle.IsChecked=false;
+            Assert(!recoveryToggle.IsChecked.GetValueOrDefault() && !hoverToggle.IsChecked.GetValueOrDefault(),"Sensor recovery must be independently configurable from hardware hover.");
             query.Text="always ready";
             Assert(Read(win,"_firstResult")!=null,"Settings search missed the always ready toggle.");
             query.Text="";

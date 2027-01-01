@@ -104,6 +104,16 @@ namespace BetterMonitor
 
         private bool NoPendingWork { get { return NoInteractiveWork && !_following; } }
 
+        // A retained Always ready page is safe only when actually suspended.
+        // A live page can still acquire a web draft after its last idle report.
+        internal bool IdleForRestart {
+            get {
+                return !Open && !IsVisible && !_disposed && NoPendingWork && !_taskbarHover &&
+                    _entry.Text.Length == 0 && _reply == null && (!_loaded ||
+                    (_ready && !_showSite && !_navigating && !_memoryTargets && _sleeping && _retirable));
+            }
+        }
+
         // A click is likely while the pointer is over the pet. Give the
         // ready page four seconds before reducing its working set, even if
         // the cursor stays parked on the taskbar for hours.

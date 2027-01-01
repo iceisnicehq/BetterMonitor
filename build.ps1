@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [string]$OutputDirectory = 'dist/v0.15.13'
+    [string]$OutputDirectory = 'dist/v0.15.14'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +91,11 @@ try {
             & $newsCheck
             if ($LASTEXITCODE) { throw "$component checks failed." }
         }
+        $sensorCheck = Join-Path $out 'SensorRecoveryTest.exe'
+        & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$sensorCheck" ui\SensorRecovery.cs tests\SensorRecoveryTest.cs
+        if ($LASTEXITCODE) { throw 'Sensor recovery test build failed.' }
+        & $sensorCheck
+        if ($LASTEXITCODE) { throw 'Sensor recovery checks failed.' }
         $dotCheck = Join-Path $out 'DotBoundsAndNavigationTest.exe'
         & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$dotCheck" "/reference:$ui" /reference:System.Drawing.dll tests\DotBoundsAndNavigation.cs
         if ($LASTEXITCODE) { throw 'Dot test build failed.' }

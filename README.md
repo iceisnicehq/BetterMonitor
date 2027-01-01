@@ -42,6 +42,10 @@ Hover over a system reading for current network rates, daily traffic, CPU freque
 
 Under **Hardware**, choose whether to show network traffic, temperatures and usage bars. Taskbar clicks, double-click actions and system notifications remain under TrafficMonitor’s control.
 
+**Hardware → Recover sensor errors** is on by default. After a GPU driver update, TrafficMonitor V1.86 can get stuck on an error from its sensor thread. BetterMonitor recognizes the single-OK dialogs **Error getting hardware monitoring data!** and **Index was outside the bounds of the array.** It dismisses the first error so the reader can try again. A repeat within 15 seconds can trigger one orderly restart, after a short delay. BetterMonitor waits for settings, drafts, calls, and pending replies. If you already chose Exit, it clears the stranded dialog and leaves TrafficMonitor closed.
+
+A restarted copy needs five minutes of healthy GPU readings before it can automatically restart again. Other dialogs are left alone. This feature runs in the existing helper and uses the installed TrafficMonitor executable. It never resets a driver or force-quits a process.
+
 **Hardware → Compact tray tooltip** is on by default for TrafficMonitor V1.86. Hover over the existing TrafficMonitor icon in the Windows notification area. The arrows show upload and download, and each available temperature appears next to its device’s usage. For example, `GPU 13% · 38°C` fits on one line. Missing sensors are omitted.
 
 The [Windows tray tooltip](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw#members) has room for 127 characters plus its terminator. [TrafficMonitor V1.86](https://github.com/zhongyang219/TrafficMonitor/blob/V1.86/TrafficMonitor/TrafficMonitorDlg.cpp#L645-L678) can exceed that limit with separate temperature labels. BetterMonitor updates just the tray text after TrafficMonitor refreshes it. Menu entries, history labels, alerts and the taskbar popup are independent. Switch this option off and save to restore the host text on its next refresh. Other host versions retain their original tooltip.
@@ -272,10 +276,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and the Wind
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.13/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.13/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.13/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.13/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.13/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.14/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.14/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.14/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.14/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.14/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

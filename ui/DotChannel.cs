@@ -30,7 +30,7 @@ namespace BetterMonitor
                                       "BetterMonitor", "DotWebView"); }
         }
         internal const int WarmOnHover = 1, PauseAutomaticLoads = 2;
-        internal const int AccessPending = 64, ConversationReady = 128;
+        internal const int AccessPending = 64, ConversationReady = 128, IdleForRestart = 256;
         internal const int PanelProcessOffset = 36;
         internal const int ReplyBytes = 64;
         internal static string Name(string token) { return @"Local\BetterMonitor.Dot." + token; }
@@ -69,6 +69,13 @@ namespace BetterMonitor
         internal bool Calling { get; private set; }
         internal Rectangle Bounds { get; private set; }
         internal bool GlassAllowed=true;
+        internal bool SafeToRestart {
+            get {
+                return _out == null || (_in != null && !Open && !Calling && _age.ElapsedMilliseconds < 1200 &&
+                    _publishedRequest == _request && _in.ReadInt32(28) == _request &&
+                    (_in.ReadInt32(8) & (DotProtocol.IdleForRestart | 1 | 4)) == DotProtocol.IdleForRestart);
+            }
+        }
         internal event Action LaunchFailed;
 
         // Start on the qualifying tick. A failed launch waits for a new
@@ -355,7 +362,8 @@ namespace BetterMonitor
             _out.Write(8, (_panel.Open ? 1 : 0) | (_panel.ShowUsage ? 2 : 0) | (_panel.Calling ? 4 : 0) |
                           (_panel.CanRetire ? 8 : 0) | (_panel.NeedsFrame ? 16 : 0) | (_panel.FloatingBounds.IsEmpty ? 0 : 32) |
                 (_panel.PausePreload ? DotProtocol.AccessPending : 0) |
-                (_panel.ConversationReady ? DotProtocol.ConversationReady : 0));
+                (_panel.ConversationReady ? DotProtocol.ConversationReady : 0) |
+                (_panel.IdleForRestart ? DotProtocol.IdleForRestart : 0));
             _out.Write(28, _handled);
             _out.Write(32, hover ? 1 : 0);
             _out.Write(4, ++_beat);
