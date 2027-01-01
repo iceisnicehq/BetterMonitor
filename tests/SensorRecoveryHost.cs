@@ -101,9 +101,13 @@ internal static class SensorRecoveryHost
                 ",\"ShowResetNews\":false,\"DotShortcut\":false,\"DotAlwaysReady\":false,\"DotWarmOnHover\":false,\"Providers\":[]}");
             using (var helper=Process.Start(start)) {
                 Require(Wait(()=>view.ReadInt32(104)!=-777,7000),"Companion did not start");
-                if (mode=="guard" || mode=="disabled") {
+                if (mode=="guard") {
                     using (var dialog=new Dialog(Second,"OK",false))
-                        Require(!Wait(()=>closed||dialog.Dismissed,mode=="guard"?5300:1500),"Loop guard or opt-out failed");
+                        Require(Wait(()=>dialog.Dismissed,3500),"Startup sensor error stayed visible under the restart guard");
+                    Require(!Wait(()=>closed,5300),"A second full restart bypassed the loop guard");
+                } else if (mode=="disabled") {
+                    using (var dialog=new Dialog(Second,"OK",false))
+                        Require(!Wait(()=>closed||dialog.Dismissed,1500),"Opt-out failed");
                 } else if (orphan) {
                     using (var dialog=new Dialog(First,"OK",false))
                         Require(Wait(()=>dialog.Dismissed,3500),"An orphan dialog was left behind");

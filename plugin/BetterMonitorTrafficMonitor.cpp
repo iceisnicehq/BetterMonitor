@@ -20,6 +20,7 @@
 #include "vendor/PluginInterface.h"
 #include "mark.h"
 #include "TrayTip.h"
+#include "QuietSensors.h"
 namespace {
 constexpr std::uint32_t kMagic = 0x424D3033;
 // Preserve the original 128-byte control block for older companions.
@@ -308,6 +309,7 @@ public:
     void DataRequired() override {
         ensure_mapping();
         auto* host = app_.load(std::memory_order_acquire);
+        if (host) bm_sensor::QuietDialogs::on_sample();
         if (state_) {
             auto* snapshot = reinterpret_cast<HardwareSnapshot*>(reinterpret_cast<std::uint8_t*>(state_) + kLegacyMappingSize);
             publish_hardware_snapshot(snapshot, host);
@@ -321,7 +323,7 @@ public:
         case TMI_DESCRIPTION: return L"Hardware readings, agent usage and ChatGPT Dot";
         case TMI_AUTHOR: return L"BetterMonitor";
         case TMI_COPYRIGHT: return L"Copyright (c) BetterMonitor";
-        case TMI_VERSION: return L"0.15.14";
+        case TMI_VERSION: return L"0.15.15";
         case TMI_URL: return L"https://github.com/iceisnicehq/BetterMonitor";
         default: return L"";
         }
@@ -329,6 +331,9 @@ public:
     void OnInitialize(ITrafficMonitor* app) override {
         ensure_mapping();
         if (state_) tray_.initialize(app, reinterpret_cast<bm_tray::State*>(reinterpret_cast<BYTE*>(state_) + kTrayOffset));
+        const auto version = app && app->GetAPIVersion() >= 0 ? app->GetVersion() : nullptr;
+        if (state_ && version && wcscmp(version, L"1.86") == 0)
+            bm_sensor::QuietDialogs::initialize(mappingName_.c_str());
         app_.store(app, std::memory_order_release);
     }
     void OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* value) override {

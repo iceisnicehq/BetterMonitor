@@ -44,7 +44,9 @@ Under **Hardware**, choose whether to show network traffic, temperatures and usa
 
 **Hardware → Recover sensor errors** is on by default. After a GPU driver update, TrafficMonitor V1.86 can get stuck on an error from its sensor thread. BetterMonitor recognizes the single-OK dialogs **Error getting hardware monitoring data!** and **Index was outside the bounds of the array.** It dismisses the first error so the reader can try again. A repeat within 15 seconds can trigger one orderly restart, after a short delay. BetterMonitor waits for settings, drafts, calls, and pending replies. If you already chose Exit, it clears the stranded dialog and leaves TrafficMonitor closed.
 
-A restarted copy needs five minutes of healthy GPU readings before it can automatically restart again. Other dialogs are left alone. This feature runs in the existing helper and uses the installed TrafficMonitor executable. It never resets a driver or force-quits a process.
+With the matching V1.86 plugin and helper, the sensor thread can handle these two messages before they take keyboard focus. On automatic restart, the plugin guards the main and taskbar windows against activation for the first three seconds. Recovery continues during fullscreen play. BetterMonitor does not send input to other applications or change Windows security or sound settings. Windows and graphics drivers can still display their own alerts.
+
+The existing helper starts the same installed executable at its current permission level. An already elevated helper can restart the monitor without another administrator prompt. Installation and a manual restart may still need approval. The restarted monitor needs five minutes of healthy GPU readings before it can automatically restart again. Other dialogs are left alone. BetterMonitor never resets a driver or force-quits a process.
 
 **Hardware → Compact tray tooltip** is on by default for TrafficMonitor V1.86. Hover over the existing TrafficMonitor icon in the Windows notification area. The arrows show upload and download, and each available temperature appears next to its device’s usage. For example, `GPU 13% · 38°C` fits on one line. Missing sensors are omitted.
 
@@ -276,10 +278,10 @@ Install the x64 MSVC Rust toolchain, Visual Studio C++ Build Tools, and the Wind
 .\build.ps1 -Test
 .\tools\build-plugin.ps1 -Temperatures -Test
 .\tools\test-dot.ps1
-py -3.11 tests/metadata-fixtures.py dist/v0.15.14/bettermonitor-engine.exe
-py -3.11 tests/provider-fixtures.py dist/v0.15.14/bettermonitor-engine.exe
-py -3.11 tests/quota-refresh.py dist/v0.15.14/bettermonitor-engine.exe
-py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.14/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.14/BetterMonitor-win-x64.zip
+py -3.11 tests/metadata-fixtures.py dist/v0.15.15/bettermonitor-engine.exe
+py -3.11 tests/provider-fixtures.py dist/v0.15.15/bettermonitor-engine.exe
+py -3.11 tests/quota-refresh.py dist/v0.15.15/bettermonitor-engine.exe
+py -3.11 tools/package-trafficmonitor.py --addon dist/v0.15.15/BetterMonitor-TrafficMonitor-x64.zip --out dist/v0.15.15/BetterMonitor-win-x64.zip
 ```
 
 `test-dot.ps1` exercises the embedded controls with a disposable WebView2 profile and a local test page. It uses no ChatGPT account, microphone or actual conversation. The packaging script accepts Python 3.11 or newer. It checks the SHA-256 of the pinned upstream ZIP. Pass `--host PATH` to supply a local copy. The plugin-only build does not require the host download.

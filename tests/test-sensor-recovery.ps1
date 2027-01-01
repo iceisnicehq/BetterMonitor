@@ -1,7 +1,7 @@
 ﻿# Run on an isolated Windows test desktop. Only the fixture's own host
 # and companion are started. No hardware library or collector is copied.
 [CmdletBinding()]
-param([string]$OutputDirectory = 'dist/v0.15.14')
+param([string]$OutputDirectory = 'dist/v0.15.15')
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $source=(Resolve-Path -LiteralPath $OutputDirectory).ProviderPath

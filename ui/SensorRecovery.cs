@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace BetterMonitor
 {
@@ -13,11 +14,20 @@ namespace BetterMonitor
     internal sealed class SensorRecoveryPolicy
     {
         private long _first = -1, _last, _healthySince = -1, _lastCheck;
+        private int _lastSignalFrame;
+        internal bool QuietPending { get; private set; }
         internal bool CoolingDown { get; private set; }
 
         internal SensorRecoveryPolicy(bool restarted) { CoolingDown = restarted; }
 
-        internal SensorAction Observe(long now, bool error, bool hasMain, bool busy, bool healthy)
+        internal void ResetIncident()
+        {
+            _first = -1;
+            QuietPending = false;
+        }
+
+        internal SensorAction Observe(long now, bool error, bool hasMain, bool busy, bool healthy,
+            bool quiet = false, int frame = 0)
         {
             // A new helper inherits this guard from the restarted host. A
             // permanently broken reader cannot restart the app repeatedly.
@@ -28,21 +38,27 @@ namespace BetterMonitor
                 else if (_healthySince < 0) _healthySince = now;
                 else if (now - _healthySince >= 300000) CoolingDown = false;
             }
-            if (!error) {
-                if (now - _last > 15000) _first = -1;
-                return SensorAction.None;
+            if (now - _last > 15000) ResetIncident();
+            if (!hasMain || CoolingDown) {
+                ResetIncident();
+                return error ? SensorAction.Dismiss : SensorAction.None;
             }
-            // Respect Exit. Release a stranded message without relaunching.
-            if (!hasMain) return SensorAction.Dismiss;
-            if (CoolingDown) return SensorAction.None;
-            bool first = _first < 0 || now - _last > 15000;
-            _last = now;
-            if (first) {
-                _first = now;
-                return SensorAction.Dismiss;
+            if (error) {
+                _last = now;
+                if (_first < 0) {
+                    _first = now;
+                    return SensorAction.Dismiss;
+                }
+                // A native notification is a pulse, unlike a blocking dialog.
+                // Keep a repeat pending until we see a newer healthy sample,
+                // or for up to 15 seconds from the last real failure.
+                if (quiet) { QuietPending = true; _lastSignalFrame = frame; }
+            } else {
+                if (healthy && frame != _lastSignalFrame && QuietPending) ResetIncident();
+                if (!QuietPending) return SensorAction.None;
             }
             if (busy || now - _first < 4000) return SensorAction.None;
-            _first = -1;
+            ResetIncident();
             return SensorAction.Restart;
         }
 
@@ -66,15 +82,35 @@ namespace BetterMonitor
         private Process _closing;
         private FileStream _image;
         private bool _unsupported, _verified;
+        private readonly string _signalName;
+        private Semaphore _sensorErrors;
+
+        internal SensorRecovery(string mappingName) { _signalName = mappingName + ".SensorError"; }
+
+        private void StopListening()
+        {
+            if (_sensorErrors != null) { _sensorErrors.Dispose(); _sensorErrors = null; }
+            _policy.ResetIncident();
+        }
+
+        internal void Disable()
+        {
+            if (!Closing) { StopListening(); _armed = IntPtr.Zero; }
+        }
+
         internal bool Closing { get { return _closing != null; } }
         internal bool Due(long now) { return !_unsupported && now >= _nextCheck; }
 
         // Called by the existing companion timer. No new resident service or
         // global input hook. Inspect only a matching dialog in our own host.
-        internal bool Poll(Process parent, long now, bool enabled, bool busy, Func<bool> healthy)
+        internal bool Poll(Process parent, long now, bool enabled, bool busy, Func<int> healthyFrame)
         {
             if (_unsupported) return false;
-            if (!enabled && !Closing) { _armed = IntPtr.Zero; _nextCheck = now + 750; return false; }
+            if (!enabled && !Closing) {
+                Disable();
+                _nextCheck = now + 750;
+                return false;
+            }
             if (now < _nextCheck) return Closing;
             _nextCheck = now + (Closing ? 200 : 750);
             try {
@@ -92,8 +128,16 @@ namespace BetterMonitor
                     if (HostPath(parent) == null) { _unsupported = true; return false; }
                     _verified = true;
                 }
+                // The native worker ends known messages before Windows can
+                // activate them. Retain the visible-dialog fallback for a
+                // first sample, an older DLL, or a failed local filter.
+                if (_sensorErrors == null) _sensorErrors = new Semaphore(0,2,_signalName);
+                bool reported = _sensorErrors.WaitOne(0);
+                int frame = (_policy.CoolingDown || _policy.QuietPending || reported) && healthyFrame != null
+                    ? healthyFrame() : 0;
                 IntPtr dialog = FindError(id);
-                if (dialog != IntPtr.Zero || _armed != IntPtr.Zero) _main = FindOwned(id,HostClass);
+                bool error = reported || dialog != IntPtr.Zero;
+                if (error || _policy.QuietPending || _armed != IntPtr.Zero) _main = FindOwned(id,HostClass);
                 if (_main == IntPtr.Zero) _armed = IntPtr.Zero;
                 // Modal dialogs can disable their owner. Allow Windows to
                 // finish dismissing the sensor error before requesting Exit.
@@ -111,9 +155,8 @@ namespace BetterMonitor
                     if (HasOtherDialog(id,dialog) || parent.HasExited) return false;
                     return BeginClose(parent,now);
                 }
-                var action = _policy.Observe(now,dialog != IntPtr.Zero,_main != IntPtr.Zero,busy,
-                    _policy.CoolingDown && healthy != null && healthy());
-                if (action == SensorAction.None || !CloseError(id,dialog)) return false;
+                var action = _policy.Observe(now,error,_main != IntPtr.Zero,busy,frame != 0,reported,frame);
+                if (action == SensorAction.None || (dialog != IntPtr.Zero && !CloseError(id,dialog))) return false;
                 if (action == SensorAction.Restart) {
                     _armed = _main;
                     _armUntil = now + 2000;
@@ -164,7 +207,7 @@ namespace BetterMonitor
         // On normal exit, a manual close or an unrecognized dialog this is a no-op.
         internal void Finish()
         {
-            if (!Closing) return;
+            if (!Closing) { StopListening(); return; }
             try {
                 var timer = Stopwatch.StartNew();
                 while (!_closing.WaitForExit(150)) {
@@ -174,7 +217,7 @@ namespace BetterMonitor
                 string path = _image.Name;
                 if (AnotherHostExists(_closing.Id)) return;
                 var start = new ProcessStartInfo(path) {
-                    WorkingDirectory=Path.GetDirectoryName(path), UseShellExecute=false,
+                    WorkingDirectory=Path.GetDirectoryName(path), UseShellExecute=false, CreateNoWindow=true,
                     WindowStyle=ProcessWindowStyle.Hidden
                 };
                 start.EnvironmentVariables[Guard] = "1";
@@ -200,6 +243,7 @@ namespace BetterMonitor
 
         private void Release()
         {
+            StopListening();
             if (_image != null) _image.Dispose();
             if (_closing != null) _closing.Dispose();
             _image = null;
@@ -247,17 +291,28 @@ namespace BetterMonitor
             int buttons=0;
             EnumChildWindows(w,delegate(IntPtr child,IntPtr arg) {
                 string cls=ClassName(child);
-                if (cls == "Button") ++buttons;
-                if ((cls != "Static" && cls != "Button") || !IsWindowVisible(child)) return true;
+                if ((cls != "Static" && cls != "Button") || !IsWindowVisible(child)) {
+                    buttons = -1;
+                    return false;
+                }
                 var text=new StringBuilder(160);
                 IntPtr copied;
-                if (SendMessageTimeout(child,0x000D,(IntPtr)text.Capacity,text,2,100,out copied) == IntPtr.Zero)
-                    return true;
+                if (SendMessageTimeout(child,0x000D,(IntPtr)text.Capacity,text,2,100,out copied) == IntPtr.Zero) {
+                    buttons = -1;
+                    return false;
+                }
                 if (cls == "Button") {
+                    ++buttons;
                     int control=GetDlgCtrlID(child);
                     ok = (control==1 || control==2) && IsWindowEnabled(child) &&
                         text.ToString().Trim().Equals("OK",StringComparison.OrdinalIgnoreCase);
-                } else if (SensorRecoveryPolicy.KnownError(text.ToString().Trim())) match=true;
+                } else if (text.Length != 0) {
+                    if (match || !SensorRecoveryPolicy.KnownError(text.ToString().Trim())) {
+                        buttons = -1;
+                        return false;
+                    }
+                    match = true;
+                }
                 return true;
             },IntPtr.Zero);
             return match && ok && buttons==1 ? w : IntPtr.Zero;

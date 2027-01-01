@@ -94,7 +94,7 @@ namespace BetterMonitor
 
             page = NewSection("Hardware","\uE770","#A9D7FD").Body;
             _compactTrayTip = Switch(page,"\uE9F9","Compact tray tooltip","Pair usage and temperatures on TrafficMonitor’s tray icon. Turn off to restore its original text.",_draft.CompactTrayTip);
-            _recoverSensorErrors = Switch(page,"\uE72C","Recover sensor errors","Restart TrafficMonitor if a sensor error repeats. Wait for Dot and settings to close.",_draft.RecoverSensorErrors);
+            _recoverSensorErrors = Switch(page,"\uE72C","Recover sensor errors","Handle known sensor errors in the background. Restart when idle if errors repeat.",_draft.RecoverSensorErrors);
             _hardwareHover = Switch(page,"\uE9D9","Hardware popup","Show live readings over the taskbar. The original tooltip has its own switch in TrafficMonitor.",_draft.HardwareHover);
             var hardware = new StackPanel { IsEnabled=_draft.HardwareHover };
             page.Children.Add(hardware);

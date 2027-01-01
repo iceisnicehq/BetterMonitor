@@ -4,5 +4,5 @@ using System.Reflection;
 [assembly: AssemblyTitle("BetterMonitor")]
 [assembly: AssemblyProduct("BetterMonitor")]
 [assembly: AssemblyDescription("System and coding agent monitor for Windows")]
-[assembly: AssemblyVersion("0.15.14.0")]
-[assembly: AssemblyFileVersion("0.15.14.0")]
+[assembly: AssemblyVersion("0.15.15.0")]
+[assembly: AssemblyFileVersion("0.15.15.0")]

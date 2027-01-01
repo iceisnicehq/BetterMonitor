@@ -51,6 +51,7 @@ jobs:
           $check = Join-Path $env:RUNNER_TEMP 'component-check'
           Expand-Archive -LiteralPath 'portable/BetterMonitor-TrafficMonitor-x64.zip' -DestinationPath "$check/agents"
           ./tests/test-sensor-recovery.ps1 -OutputDirectory "$check/agents/plugins/BetterMonitor"
+          ./tests/test-quiet-recovery.ps1 -PluginFolder "$check/agents/plugins"
           $engine = "$check/agents/plugins/BetterMonitor/bettermonitor-engine.exe"
           foreach ($case in 'metadata-fixtures','provider-fixtures','quota-refresh') {
             python "tests/$case.py" $engine

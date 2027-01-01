@@ -26,9 +26,28 @@ internal static class SensorRecoveryTest
         Require(poll(25500,true,false)==SensorAction.Restart,"Did not retry after protected work.");
         Require(policy.Observe(26000,true,false,false,false)==SensorAction.Dismiss,"Manual Exit caused a relaunch.");
 
+        var quiet=new SensorRecoveryPolicy(false);
+        Func<long,bool,bool,int,SensorAction> report=(now,error,busy,frame)=>
+            quiet.Observe(now,error,true,busy,frame!=0,error,frame);
+        Require(report(0,true,false,42)==SensorAction.Dismiss,"First native signal caused a restart.");
+        report(800,true,false,42);
+        Require(quiet.QuietPending,"Lost a rapid repeat.");
+        Require(report(4200,false,false,42)==SensorAction.Restart,"A stale frame incorrectly canceled recovery.");
+        report(6000,true,false,44);
+        report(7000,true,false,44);
+        Require(report(11000,false,false,46)==SensorAction.None && !quiet.QuietPending,
+            "A newer healthy reading did not cancel pending recovery.");
+        report(20000,true,true,0);
+        report(21000,true,true,0);
+        report(33000,false,true,0);
+        Require(report(37000,false,false,0)==SensorAction.None && !quiet.QuietPending,"Expired error restarted an idle host.");
+        report(38000,true,false,0);
+        quiet.ResetIncident();
+        Require(report(42500,true,false,0)==SensorAction.Dismiss,"Turning recovery back on reused a stale incident.");
+
         var guard=new SensorRecoveryPolicy(true);
         for (int i=0;i<650000;i+=1000)
-            Require(guard.Observe(i,true,true,false,false)==SensorAction.None,"Persistent errors looped through restarts.");
+            Require(guard.Observe(i,true,true,false,false)==SensorAction.Dismiss,"Persistent errors looped through restarts.");
         for (int i=650000;i<900000;i+=1000) guard.Observe(i,false,true,false,true);
         guard.Observe(1200000,false,true,false,true);
         Require(guard.CoolingDown,"Sleeping through the cooldown rearmed the restart.");

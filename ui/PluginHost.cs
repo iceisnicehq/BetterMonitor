@@ -25,7 +25,7 @@ namespace BetterMonitor
         private readonly string _mappingName;
         private readonly int _parentPid;
         private readonly Process _parent;
-        private readonly SensorRecovery _recovery = new SensorRecovery();
+        private readonly SensorRecovery _recovery;
         private readonly MemoryMappedFile _mapping;
         private readonly MemoryMappedViewAccessor _access;
         private readonly IconPublisher _icons;
@@ -81,6 +81,7 @@ namespace BetterMonitor
         private PluginHost(string name, int pid, string logoGeometry)
         {
             _mappingName = name; _parentPid = pid;
+            _recovery = new SensorRecovery(name);
             _transitionClock.Start();
             _parent = Process.GetProcessById(pid);
             _mapping = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.ReadWrite);
@@ -137,12 +138,12 @@ namespace BetterMonitor
             }
         }
 
-        private bool SensorsHealthy()
+        private int HealthySensorFrame()
         {
-            if (!HardwareSample.Fresh(_access,GetTickCount())) return false;
+            if (!HardwareSample.Fresh(_access,GetTickCount())) return 0;
             var frame = HardwareSample.Read(_access,0);
             return frame != null && HardwareSample.Percent(frame[HardwareSample.Gpu]) &&
-                HardwareSample.Temperature(frame[HardwareSample.GpuTemp]);
+                HardwareSample.Temperature(frame[HardwareSample.GpuTemp]) ? frame.Sequence : 0;
         }
 
         private void Poll(object sender, EventArgs e)
@@ -160,7 +161,7 @@ namespace BetterMonitor
                 long now = _transitionClock.ElapsedMilliseconds;
                 if (_recovery.Due(now) && _recovery.Poll(_parent,now,_preferences.RecoverSensorErrors,
                     clicks != _clickCounter || (_options != null && _options.IsVisible) || !_dot.SafeToRestart,
-                    SensorsHealthy)) return;
+                    HealthySensorFrame)) return;
                 if (_dot.Usage && _popover.SetResetNotice(CurrentNews) && _shown && _popup.IsVisible)
                     PositionPopup();
                 if (_lastDotBounds != _dot.Bounds) {
@@ -752,6 +753,7 @@ namespace BetterMonitor
             bool news=_preferences.ShowResetNews && Array.IndexOf(_preferences.Providers,"codex")>=0;
             _resetFeed.SetEnabled(news);
             if (!news) _resetNews=null;
+            if (!_preferences.RecoverSensorErrors) _recovery.Disable();
             HardwareSample.SetCompactTray(_access,_preferences.CompactTrayTip);
             WriteConfig();
             if (_shown) ShowPopup(true);
